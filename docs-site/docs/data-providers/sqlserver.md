@@ -75,6 +75,8 @@ services.AddHealthChecks()
 Define queries as reusable data request objects:
 
 ```csharp
+using Dapper;
+
 public class GetOrderByIdRequest : DataRequest<Order?>
 {
     public GetOrderByIdRequest(Guid orderId)

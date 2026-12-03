@@ -355,6 +355,8 @@ services.AddHealthChecks()
 Override the name, failure status, or tags:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 services.AddHealthChecks()
     .AddKafkaTransportHealthCheck(
         name: "kafka-transport",

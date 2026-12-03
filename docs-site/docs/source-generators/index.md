@@ -36,7 +36,10 @@ using Microsoft.Extensions.DependencyInjection;
 [AutoRegister]
 public sealed class OrderHandler : IActionHandler<CreateOrderCommand>
 {
-    // Implementation...
+    public ValueTask HandleAsync(
+        CreateOrderCommand action,
+        IMessageContext context,
+        CancellationToken cancellationToken) => ValueTask.CompletedTask;
 }
 
 // In Program.cs

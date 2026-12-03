@@ -247,7 +247,8 @@ public class AuditMiddleware : IDispatchMiddleware
             await _auditLogger.LogAsync(new AuditEntry
             {
                 MessageType = message.GetType().Name,
-                MessageId = message.MessageId,
+                // IDispatchMessage is a marker: the id lives on the context.
+                MessageId = context.MessageId,
                 UserId = context.GetUserId(),
                 TenantId = context.GetTenantId(),
                 Timestamp = startTime,

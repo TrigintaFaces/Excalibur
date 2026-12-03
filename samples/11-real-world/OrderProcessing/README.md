@@ -109,11 +109,20 @@ public sealed class CreateOrderCommandValidator : AbstractValidator<CreateOrderC
 ### 3. Saga Pattern (OrderProcessingSaga)
 
 ```csharp
+// SagaState is abstract and carries only the framework's own bookkeeping, so a saga declares
+// its own state type for the data it needs to compensate with.
+public sealed class OrderSagaState : SagaState
+{
+    public bool InventoryReserved { get; set; }
+    public bool PaymentProcessed { get; set; }
+    public string? TransactionId { get; set; }
+}
+
 public sealed class OrderProcessingSaga : IActionHandler<ProcessOrderCommand>
 {
     public async ValueTask HandleAsync(ProcessOrderCommand action, IMessageContext context, CancellationToken ct)
     {
-        var state = new SagaState();
+        var state = new OrderSagaState();
 
         try
         {
@@ -170,7 +179,7 @@ private async Task ProcessPaymentAsync(...)
 ### 5. Compensation on Failure
 
 ```csharp
-private async Task CompensateAsync(OrderAggregate order, SagaState state, ...)
+private async Task CompensateAsync(OrderAggregate order, OrderSagaState state, ...)
 {
     // Compensate in reverse order
 
@@ -241,13 +250,12 @@ services.AddExcalibur(excalibur => excalibur
 ### Use Excalibur.Saga for Persistent State
 
 ```csharp
-// Saga state persisted to database
+// Saga state persisted to database. The saga builder configures the STORE; each saga is
+// registered on IServiceCollection with both its own type and its state type.
 services.AddExcalibur(excalibur => excalibur
-    .AddSagas(sagas =>
-    {
-        sagas.UseSqlServer(sql => sql.ConnectionString(connectionString));
-        sagas.AddSaga<OrderProcessingSaga>();
-    }));
+    .AddSagas(sagas => sagas.UseSqlServer(sql => sql.ConnectionString(connectionString))));
+
+services.AddSaga<OrderProcessingSaga, OrderSagaState>();
 ```
 
 ### Use Excalibur.Dispatch.Resilience.Polly

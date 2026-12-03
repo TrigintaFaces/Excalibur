@@ -284,9 +284,9 @@ services.AddAwsSqsTransport(sqs =>
     sqs.UseRegion("us-east-1")
        .ConfigureSns(sns =>
        {
-           sns.TopicPrefix("myapp-")
-              .AutoCreateTopics(true)
-              .RawMessageDelivery(true)
+           // Topic and subscription creation is a provisioning concern:
+           // ConfigureProvisioning(p => p.CreateSnsSubscriptions = true).
+           sns.RawMessageDelivery(true)
               .MapTopic<OrderCreated>("arn:aws:sns:us-east-1:123:orders")
               .SubscribeQueue<OrderCreated>(sub =>
               {
@@ -303,9 +303,10 @@ services.AddAwsSqsTransport(sqs =>
 // Or add SNS as a separate transport
 services.AddAwsSnsTransport(sns =>
 {
+    // Raw message delivery is a subscription setting; configure it on the SQS-SNS builder's
+    // RawMessageDelivery when subscribing a queue, not on the standalone SNS transport.
     sns.TopicArn("arn:aws:sns:us-east-1:123456789:my-topic")
-       .Region("us-east-1")
-       .EnableRawMessageDelivery();
+       .Region("us-east-1");
 });
 ```
 
@@ -436,8 +437,7 @@ services.AddAwsSqsTransport(sqs =>
            ce.UseFifoFeatures = true;
            ce.DefaultMessageGroupId = "orders";
            ce.EnableContentBasedDeduplication = true;
-           ce.CompressionThreshold = 64 * 1024; // 64KB
-           ce.EnableDoDCompliance = true;
+           ce.MaxBatchSize = 10;
        });
 });
 ```

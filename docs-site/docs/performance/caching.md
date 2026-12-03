@@ -136,7 +136,6 @@ dispatch.UseCaching()
         options.Enabled = true;
         options.CacheMode = CacheMode.Hybrid;
         options.Behavior.DefaultExpiration = TimeSpan.FromMinutes(10);
-        options.Behavior.UseSlidingExpiration = true;
         options.Behavior.JitterRatio = 0.10; // 10% TTL jitter to spread expirations
     });
 ```
@@ -145,7 +144,7 @@ dispatch.UseCaching()
 
 Make actions cacheable by implementing `ICacheable<T>`. Since `ICacheable<T>` extends `IDispatchAction<T>`, your action is automatically a dispatch action that returns a result:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Caching;
 
 public class GetProductAction : ICacheable<ProductDto>
@@ -260,7 +259,7 @@ This overload **must be infallible** for a "cannot derive a key" condition: retu
 
 Use `[CacheResult]` to add caching without implementing `ICacheable<T>`:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Caching;
 
 [CacheResult(
@@ -329,7 +328,7 @@ runs once per dispatch regardless of whether the read was served from cache.
 
 Invalidate caches by key or tag using `ICacheInvalidationService`:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Caching;
 
 public sealed class UpdateProductHandler : IActionHandler<UpdateProductAction>
@@ -553,7 +552,6 @@ services.AddDispatchCaching(options =>
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `DefaultExpiration` | `TimeSpan` | 10 min | Default TTL for cached items |
-| `UseSlidingExpiration` | `bool` | `true` | Reset expiration on access |
 | `CacheTimeout` | `TimeSpan` | 200 ms | Max wait for a single distributed (L2) backend call. A read that runs longer is treated as a miss and a write that runs longer is dropped, so a slow backend degrades to a cache miss rather than slowing every request. It does **not** bound handler execution — a cached handler may take as long as its work takes without losing single-flight protection. The deadline is enforced by cancelling the backend call, so it depends on your `IDistributedCache` honouring its `CancellationToken`; a backend that ignores cancellation will still block for as long as it takes. |
 | `JitterRatio` | `double` | `0.10` | Random TTL variance (0-1) to spread expirations; not a stampede-prevention guarantee |
 | `EnableStatistics` | `bool` | `false` | Collect hit/miss/eviction metrics |

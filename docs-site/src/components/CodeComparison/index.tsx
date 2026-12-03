@@ -27,7 +27,7 @@ export interface CodeComparisonProps {
  *   beforeLabel="MediatR"
  *   afterLabel="Excalibur.Dispatch"
  *   beforeCode="services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(assembly));"
- *   afterCode="services.AddDispatch().AddHandlers(h => h.DiscoverFromEntryAssembly());"
+ *   afterCode="services.AddDispatch(dispatch => dispatch.AddHandlersFromEntryAssembly());"
  *   language="csharp"
  * />
  */

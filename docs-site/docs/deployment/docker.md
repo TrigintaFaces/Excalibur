@@ -283,12 +283,16 @@ ENTRYPOINT ["dotnet", "YourApp.dll"]
 **Program.cs configuration:**
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
+using Microsoft.Extensions.DependencyInjection;
 var builder = WebApplication.CreateBuilder(args);
 
 // Configure outbox with SQL Server storage and background processing
 builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 {
-    outbox.UseSqlServer(builder.Configuration.GetConnectionString("Default")!)
+    outbox.UseSqlServer(sql => sql.ConnectionString(
+        builder.Configuration.GetConnectionString("Default")!))
           .WithProcessing(p => p.BatchSize(100)
                                 .PollingInterval(TimeSpan.FromSeconds(30)))
           // The processor has no dead-letter default. Register NullDeadLetterQueue.Instance as
@@ -473,6 +477,8 @@ RUN dotnet publish \
 ### ASP.NET Core Health Checks
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 // Program.cs
 builder.Services.AddHealthChecks()
     .AddSqlServer(connectionString, name: "database")

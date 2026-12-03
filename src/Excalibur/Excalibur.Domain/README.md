@@ -36,14 +36,15 @@ public class Order : AggregateRoot<Guid>
     public Order(Guid id, string customerId) : base(id)
     {
         CustomerId = customerId;
-        Total = Money.Zero("USD");
+        Total = new Money(0m, "USD");
         Status = OrderStatus.Pending;
     }
 
     public void AddItem(string productId, decimal price, int quantity)
     {
-        // Domain logic
-        Total = Total.Add(new Money(price * quantity, "USD"));
+        // Domain logic. Money below is the value object this example defines, so it is combined
+        // through its own constructor.
+        Total = new Money(Total.Amount + (price * quantity), "USD");
     }
 }
 

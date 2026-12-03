@@ -216,16 +216,29 @@ public record GreetAction(string Name) : IDispatchAction<string>;
 
 public class GreetHandler : IActionHandler<GreetAction, string>
 {
-    public Task<string> HandleAsync(GreetAction action, CancellationToken ct)
-        => Task.FromResult($"Hello, {action.Name}!");
+    public ValueTask<string> HandleAsync(
+        GreetAction action, IMessageContext context, CancellationToken ct)
+        => ValueTask.FromResult($"Hello, {action.Name}!");
 }
 
 // 2. Register Dispatch — handlers are auto-discovered
 builder.Services.AddDispatch();
 var app = builder.Build();
 
-// 3. Map the action to an HTTP endpoint. The result becomes the correct
-//    HTTP status automatically — 200 on success, 400/403/500 on failure.
+// 3. Inject IDispatcher anywhere — a controller, a worker, another service.
+//    This is the everyday path, and the one to reach for first.
+public class Greeter(IDispatcher dispatcher)
+{
+    public async Task<string?> GreetAsync(string name, CancellationToken ct)
+    {
+        var result = await dispatcher.DispatchAsync(new GreetAction(name), ct);
+        return result.Succeeded ? result.ReturnValue : null;
+    }
+}
+
+// 4. Or skip the plumbing and map the action straight to an endpoint. The
+//    result becomes the correct HTTP status — 200 on success, 400/403/500 on
+//    failure — with no result-unwrapping of your own.
 app.DispatchPostAction<GreetRequest, GreetAction, string>(
     "/greet",
     (request, _) => new GreetAction(request.Name));

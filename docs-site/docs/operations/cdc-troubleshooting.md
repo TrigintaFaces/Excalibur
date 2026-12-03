@@ -130,8 +130,10 @@ WHERE Timestamp > DATEADD(DAY, -1, GETDATE());
 3. **Reset position**
 
 ```csharp
+// A SQL Server CDC position is an LSN, optionally with a sequence value inside that LSN.
+// Both are byte[] — there is no settable SequenceNumber property.
 await _cdcPositionStore.SetPositionAsync(
-    new CdcPosition { SequenceNumber = safeStart },
+    new CdcPosition(lsn: safeStartLsn, seqVal: null),
     CancellationToken.None);
 ```
 
@@ -291,6 +293,8 @@ writes. For a projection keyed per aggregate over a large store, that is one ins
 ### Health Check
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class CdcHealthCheck : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(

@@ -102,9 +102,11 @@ This guarantees that:
 - If the business operation succeeds, the message is guaranteed to be published (eventually)
 - The publisher can safely retry because the outbox processor is idempotent
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Outbox;
 
+using System.Data;
+using Dapper;
 public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IDbConnection _db;
@@ -323,6 +325,8 @@ A middleware running before the inbox stage can equally write the key into
 Everything above works cleanly when your handler's side effects are limited to database writes within a transaction. But what happens when your handler calls an external service?
 
 ```csharp
+using Dapper;
+
 public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
     public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
@@ -369,6 +373,9 @@ If the external service receives the same idempotency key twice, it ignores the 
 If the external service does not support idempotency keys, do not call it directly from your handler. Instead, store the *intent* to perform the action, and let a background process execute it:
 
 ```csharp
+using System.Data;
+
+using Dapper;
 public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
     private readonly IDbConnection _db;
@@ -422,6 +429,8 @@ Not every handler needs the overhead of deduplication. If your operation is **na
 Operations that overwrite state rather than append to it are safe to run multiple times:
 
 ```csharp
+using Dapper;
+
 // Setting a status flag - safe to repeat
 public sealed class ActivateUserHandler : IEventHandler<UserVerifiedEvent>
 {
@@ -448,6 +457,8 @@ Other naturally idempotent operations:
 If your handler can cheaply verify whether the work has already been done, a simple guard clause may be sufficient:
 
 ```csharp
+using Dapper;
+
 public sealed class CreateOrderHandler : IEventHandler<OrderCreatedEvent>
 {
     public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
@@ -523,6 +534,9 @@ services.AddInboxHostedService();
 ```
 
 ```csharp
+using System.Data;
+
+using Dapper;
 // --- Producer: Create Order handler ---
 // Uses Outbox so OrderCreated cannot be lost if the broker is down.
 // Delivery is at-least-once - the consumer below is what makes reprocessing safe.

@@ -149,6 +149,13 @@ public class MyMiddleware : IDispatchMiddleware
 
     // Or null for default ordering
     // public DispatchMiddlewareStage? Stage => null;
+
+    public ValueTask<IMessageResult> InvokeAsync(
+        IDispatchMessage message,
+        IMessageContext context,
+        DispatchRequestDelegate nextDelegate,
+        CancellationToken cancellationToken) =>
+        nextDelegate(message, context, cancellationToken);
 }
 ```
 
@@ -188,14 +195,16 @@ builder.Services.AddDispatch(dispatch =>
 Access and modify the message context:
 
 ```csharp
+using System.Data;
+
 public async ValueTask<IMessageResult> InvokeAsync(
     IDispatchMessage message,
     IMessageContext context,
     DispatchRequestDelegate next,
     CancellationToken ct)
 {
-    // Read direct properties (hot-path, preferred)
-    var userId = context.UserId;
+    // CorrelationId is a direct property; the user id comes from the identity feature.
+    var userId = context.GetUserId();          // Excalibur.Dispatch.Features
     var correlationId = context.CorrelationId;
 
     // Read/write custom items dictionary

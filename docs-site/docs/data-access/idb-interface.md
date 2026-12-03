@@ -49,6 +49,8 @@ path. Verify the chosen provider and query path with an actual NativeAOT executa
 The `IDb` interface is intentionally simple:
 
 ```csharp
+using System.Data;
+
 public interface IDb
 {
     /// <summary>
@@ -85,6 +87,9 @@ public interface IDb
 ### Basic Queries
 
 ```csharp
+using Dapper;
+using Excalibur.Data;
+
 public class OrderRepository
 {
     private readonly IDb _db;
@@ -119,6 +124,8 @@ public class OrderRepository
 ### Insert Operations
 
 ```csharp
+using Dapper;
+
 public async Task<int> CreateAsync(Order order, CancellationToken ct)
 {
     const string sql = @"
@@ -133,6 +140,8 @@ public async Task<int> CreateAsync(Order order, CancellationToken ct)
 ### Update Operations
 
 ```csharp
+using Dapper;
+
 public async Task<int> UpdateStatusAsync(
     Guid orderId,
     OrderStatus status,
@@ -154,6 +163,8 @@ public async Task<int> UpdateStatusAsync(
 ### Transaction Management
 
 ```csharp
+using Dapper;
+
 public async Task ProcessOrderAsync(Order order, CancellationToken ct)
 {
     _db.Open();
@@ -189,6 +200,8 @@ public async Task ProcessOrderAsync(Order order, CancellationToken ct)
 For encapsulated, reusable queries, use the `IDataRequest` pattern which combines query definition and execution:
 
 ```csharp
+using Dapper;
+
 public interface IDataRequest<in TConnection, TModel> : IDataRequest
 {
     /// <summary>
@@ -256,6 +269,9 @@ public class CreateActivityGroupRequest : DataRequest<int>
 ### Query Example
 
 ```csharp
+using Dapper;
+using Excalibur.Data;
+
 public class GetOrdersByDateRangeRequest : DataRequest<IEnumerable<Order>>
 {
     public GetOrdersByDateRangeRequest(
@@ -306,6 +322,10 @@ public static class DbTimeouts
 For custom connection types, use the full generic interface:
 
 ```csharp
+using System.Data;
+using Dapper;
+using Excalibur.Data;
+
 public class GetOrdersByDateRangeRequest : IDataRequest<IDbConnection, IEnumerable<Order>>
 {
     public string RequestId { get; } = Guid.NewGuid().ToString();
@@ -384,6 +404,8 @@ exception remains a fault; the resolver does not reinterpret its nested cause.
 ### Connection Extension Methods
 
 ```csharp
+using System.Data;
+
 public static class DbConnectionExtensions
 {
     /// <summary>
@@ -427,6 +449,8 @@ public async Task<IEnumerable<Order>> ExecuteManuallyAsync(
 For simple scenarios like CQRS read-side queries, serverless functions, or ad-hoc reporting where you need to run a single query without standing up a full `IDb` or `IPersistenceProvider`, use `IDataRequestResolver<TConnection>`:
 
 ```csharp
+using Dapper;
+
 public interface IDataRequestResolver<TConnection>
 {
     Task<TModel> QueryAsync<TModel>(
@@ -466,6 +490,8 @@ services.AddSqlDataRequestResolver("operational", operationalConnectionString);
 ### Usage
 
 ```csharp
+using Dapper;
+
 public class OrderQueryService
 {
     private readonly IDataRequestResolver<SqlConnection> _resolver;
@@ -502,6 +528,8 @@ public class OrderQueryService
 Dapper's multi-mapping maps joined tables to related objects:
 
 ```csharp
+using Dapper;
+
 public async Task<IEnumerable<Order>> GetOrdersWithItemsAsync(CancellationToken ct)
 {
     const string sql = @"
@@ -541,6 +569,9 @@ public async Task<IEnumerable<Order>> GetOrdersWithItemsAsync(CancellationToken 
 Execute stored procedures with Dapper:
 
 ```csharp
+using Dapper;
+
+using System.Data;
 public async Task<OrderSummary> GetOrderSummaryAsync(
     Guid customerId,
     CancellationToken ct)
@@ -559,6 +590,8 @@ public async Task<OrderSummary> GetOrderSummaryAsync(
 For bulk inserts:
 
 ```csharp
+using Dapper;
+
 public async Task BulkInsertOrdersAsync(
     IEnumerable<Order> orders,
     CancellationToken ct)
@@ -580,6 +613,8 @@ public async Task BulkInsertOrdersAsync(
 Always use `CommandDefinition` for proper cancellation support:
 
 ```csharp
+using Dapper;
+
 // Good: Supports cancellation
 await connection.QueryAsync<Order>(
     new CommandDefinition(sql, parameters, cancellationToken: ct));
@@ -593,6 +628,8 @@ await connection.QueryAsync<Order>(sql, parameters);
 Always use parameters to prevent SQL injection:
 
 ```csharp
+using Dapper;
+
 // Good: Parameterized
 const string sql = "SELECT * FROM Orders WHERE CustomerId = @CustomerId";
 await connection.QueryAsync<Order>(sql, new { CustomerId = customerId });
@@ -626,6 +663,8 @@ public class OrderService
 Check for null when expecting optional results:
 
 ```csharp
+using Dapper;
+
 public async Task<Order?> GetByIdAsync(Guid id, CancellationToken ct)
 {
     var order = await _db.Connection.QuerySingleOrDefaultAsync<Order>(

@@ -86,6 +86,7 @@ dotnet add package Excalibur.Dispatch
 ```csharp
 using Excalibur.Dispatch;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Register Dispatch with handler auto-discovery

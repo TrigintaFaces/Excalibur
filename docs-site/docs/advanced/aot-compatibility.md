@@ -40,6 +40,8 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.Dispatch.Patterns.Azure` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddAzureBlobClaimCheck`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `AzurePatternsServiceCollectionExtensions.AddAzureBlobClaimCheck`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Patterns.ClaimCheck.InMemory` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddInMemoryClaimCheck`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `InMemoryClaimCheckServiceCollectionExtensions.AddInMemoryClaimCheck`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Patterns.Hosting.Json` | Doesn't warn you | |
+| `Excalibur.Dispatch.AgentTools` | Clean | |
+| `Excalibur.Dispatch.AgentTools.AspNetCore` | Clean | |
 
 ### Middleware and Pipeline
 
@@ -74,10 +76,12 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 
 | Package | AOT Status | Notes |
 |---------|-----------|-------|
+| `Excalibur.Dispatch.Aspire` | Clean | |
 | `Excalibur.Dispatch.Hosting.AspNetCore` | Warns you | The endpoint helpers that bind a request type with `[AsParameters]` are annotated: `EndpointRouteBuilderExtensions.DispatchDeleteAction`, `EndpointRouteBuilderExtensions.DispatchGetAction`, `EndpointRouteBuilderExtensions.DispatchPostAction` and 3 more. `DispatchPostBodyAction` and every overload that takes an `actionBinder` or `eventBinder` are not, and are verified by a Native AOT publish and run; see [Minimal API Hosting Bridge](../deployment/minimal-api-bridge.md#native-aot-and-trimming). Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Hosting.AwsLambda` | Warns you | Annotated declarations include `AwsLambdaServiceCollectionExtensions.AddAwsLambdaServerless`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Hosting.AzureFunctions` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddAzureFunctionsServerless`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `AzureFunctionsServiceCollectionExtensions.AddAzureFunctionsServerless`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Hosting.GoogleCloudFunctions` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddGoogleCloudFunctionsServerless`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `GoogleCloudFunctionsServiceCollectionExtensions.AddGoogleCloudFunctionsServerless`. Other paths still require their own trim/AOT validation. |
+| `Excalibur.Dispatch.Hosting.Grpc` | Clean | |
 | `Excalibur.Dispatch.Hosting.Serverless.Abstractions` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddServerlessHosting`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `ServerlessServiceCollectionExtensions.AddServerlessHosting`. Other paths still require their own trim/AOT validation. |
 
 ### Observability
@@ -94,6 +98,8 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 | `Excalibur.Security` | Warns you | Annotated declarations include `Argon2ServiceCollectionExtensions.AddPasswordHasher`, `SecurityExcaliburBuilderExtensions.UseSecurity`, `SecurityMiddlewareExtensions.AddDispatchSecurityMiddleware` and 7 more. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Security.Aws` | **Not compatible** | Recorded dependency concern; verify the selected SDK version and application paths. This row does not establish a current native link failure. |
 | `Excalibur.Security.Azure` | Clean | |
+| `Excalibur.Security.Redis` | Clean | |
+| `Excalibur.Security.SqlServer` | Clean | |
 
 ### Compliance
 
@@ -318,7 +324,7 @@ Windows NativeAOT consumers have also exercised the public PostgreSQL and SQL Se
 | Package | AOT Status | Notes |
 |---------|-----------|-------|
 | `Excalibur.Testing` | Clean | |
-| `Excalibur.Testing.Conformance` | **Not compatible** | Test kits that read stored data back through the store under test, which deserializes reflectively. A trimmed test host is not a supported configuration |
+| `Excalibur.Testing.Conformance` | Clean | The kits declare no trim/AOT warning contract and record no suppression. That is a statement about this package's own surface only: the kits read stored data back through the store under test, which may deserialize reflectively, and a trimmed test host remains an unsupported configuration. Validate the store you are testing, not these kits. |
 
 ### Tools
 

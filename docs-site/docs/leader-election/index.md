@@ -206,7 +206,10 @@ services.AddExcalibur(excalibur => excalibur.AddLeaderElection(le => le
 
 // Kubernetes
 services.AddExcalibur(excalibur => excalibur.AddLeaderElection(le => le
-    .UseKubernetes()));
+    .UseKubernetes(k8s => k8s
+        .InCluster()
+        .LeaseName("my-app-leader")
+        .Namespace("default"))));
 
 // In-memory (testing/development)
 services.AddExcalibur(excalibur => excalibur.AddLeaderElection(le => le
@@ -259,17 +262,21 @@ Stop clears local authority before joining owned SDK operations and cleaning up 
 For scenarios where options are constructed externally (e.g., from configuration or testing):
 
 ```csharp
-var options = new LeaderElectionOptions
-{
-    LeaseDuration = TimeSpan.FromSeconds(30),
-    RenewInterval = TimeSpan.FromSeconds(10)
-};
-services.AddExcalibur(excalibur => excalibur.AddLeaderElection(options));
+services.AddExcalibur(excalibur => excalibur.AddLeaderElection(le => le
+    .UseInMemory()
+    .WithOptions(opts =>
+    {
+        opts.LeaseDuration = TimeSpan.FromSeconds(30);
+        opts.RenewInterval = TimeSpan.FromSeconds(10);
+    })));
 ```
 
 :::note
 
-The pre-built options overload uses `Options.Create()` and does not itself run host startup validation. Redis, SQL Server, PostgreSQL and Consul still validate their effective options when their provider is constructed. Prefer the builder path for startup validation and configure the complete timing budget explicitly.
+`AddLeaderElection` takes a builder callback — there is no overload accepting a pre-built
+`LeaderElectionOptions`. Configure the options through `WithOptions`, which participates in host
+startup validation. Redis, SQL Server, PostgreSQL and Consul additionally validate their effective
+options when their provider is constructed. Configure the complete timing budget explicitly.
 :::
 
 ### Available Builder Extensions
@@ -284,7 +291,7 @@ The pre-built options overload uses `Options.Create()` and does not itself run h
 | `UsePostgres(Action<IPostgresLeaderElectionBuilder>)` | `Excalibur.LeaderElection.Postgres` | PostgreSQL advisory lock-based leader election |
 | `UsePostgresFactory(opts)` | `Excalibur.LeaderElection.Postgres` | PostgreSQL factory for multiple elections |
 | `UseConsul(Action<ILeaderElectionConsulBuilder>)` | `Excalibur.LeaderElection.Consul` | Consul session-based leader election |
-| `UseKubernetes(opts?)` | `Excalibur.LeaderElection.Kubernetes` | Kubernetes Lease-based leader election |
+| `UseKubernetes(Action<ILeaderElectionKubernetesBuilder>)` | `Excalibur.LeaderElection.Kubernetes` | Kubernetes Lease-based leader election |
 | `WithHealthChecks()` | `Excalibur.LeaderElection` | Registers health check integration |
 | `WithFencingTokens()` | `Excalibur.LeaderElection` | Registers fencing support for a consumer-supplied `ILeaderElection`. Built-in providers already fence by default — see "Fencing tokens" below |
 | `WithoutFencingTokens()` | `Excalibur.LeaderElection` | Opts a built-in provider out of its on-by-default fencing-token provider |
@@ -567,12 +574,13 @@ directly if you want to scope a lease name yourself.
 public class OutboxProcessor : BackgroundService
 {
     private readonly ILeaderElection _leaderElection;
-    private readonly IOutboxStore _outbox;
+    // Draining the outbox is the processor's job; IOutboxStore is the persistence seam.
+    private readonly IOutboxProcessor _outbox;
     private readonly ILogger<OutboxProcessor> _logger;
 
     public OutboxProcessor(
         ILeaderElection leaderElection,
-        IOutboxStore outbox,
+        IOutboxProcessor outbox,
         ILogger<OutboxProcessor> logger)
     {
         _leaderElection = leaderElection;
@@ -599,7 +607,7 @@ public class OutboxProcessor : BackgroundService
                 // Only process if we're the leader
                 if (_leaderElection.IsLeader)
                 {
-                    await _outbox.ProcessPendingMessagesAsync(ct);
+                    await _outbox.DispatchPendingMessagesAsync(ct);
                 }
 
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
@@ -1164,12 +1172,12 @@ public class OutboxPublisher : BackgroundService
             {
                 if (_leaderElection.IsLeader)
                 {
-                    var messages = await _outbox.GetPendingAsync(100, ct);
+                    var messages = await _outbox.GetUnsentMessagesAsync(100, ct);
 
                     foreach (var message in messages)
                     {
                         await _messageBus.PublishAsync(message, ct);
-                        await _outbox.MarkAsPublishedAsync(message.Id, ct);
+                        await _outbox.MarkSentAsync(message.Id, ct);
                     }
                 }
 

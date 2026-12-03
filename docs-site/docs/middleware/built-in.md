@@ -266,6 +266,11 @@ The core `AuthorizationMiddleware` (`UseAuthorization()`) delegates every decisi
 The service receives the authenticated `ClaimsPrincipal` an authentication step stored in the context. Identity is taken only from that principal. Context items such as `UserId`, `Roles` or `claim:*` are never read for authorization, because inbound transport metadata is copied into the context as items and a publisher could otherwise choose the identity it is authorized as. With no authenticated principal, the message is denied unless `AllowAnonymousAccess` is set.
 
 ```csharp
+using System.Security.Claims;
+
+// AuthorizationResult exists in two namespaces; the middleware contract uses this one.
+using Excalibur.Dispatch.Middleware.Auth;
+
 public sealed class OrderAuthorizationService : IAuthorizationService
 {
     public Task<AuthorizationResult> AuthorizeAsync(
@@ -636,9 +641,13 @@ For more control, implement `ICacheable<TResult>`:
 public record GetProductQuery(string ProductId)
     : IDispatchAction<Product>, ICacheable<Product>
 {
+    // GetCacheKey is the one member with no default implementation.
+    public string GetCacheKey() => $"product:{ProductId}";
+
     public int ExpirationSeconds => 300;
 
-    public bool ShouldCache(Product? result) => result is not null;
+    // The pipeline calls ShouldCache(object?); take object? to override it.
+    public bool ShouldCache(object? result) => result is Product;
 
     public string[] GetCacheTags() => [$"product:{ProductId}"];
 }

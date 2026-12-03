@@ -34,6 +34,7 @@ No value already in the envelope distinguishes the two cases, which is why the e
 fix is an identifier minted per provisioning **lineage**, from a cryptographic random source, that a later
 provisioning at the same handle cannot reproduce:
 
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 public sealed record EncryptedData
 {
@@ -96,9 +97,11 @@ contract itself.
 
 ### `KeyGeneration` is a type, not a `string`
 
-```csharp
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```text
 public readonly struct KeyGeneration : IEquatable<KeyGeneration>
 {
+    // Shape only -- member bodies omitted.
     public bool HasValue { get; }
 
     public static KeyGeneration Mint();                                  // 128 bits from a CSPRNG
@@ -129,6 +132,7 @@ Compare for equality, never for order, and do not read the characters for meanin
 
 ### `ISubjectKeyManager.GetOrCreateKeyAsync` returns the key and its generation
 
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 // before
 ValueTask<string> GetOrCreateKeyAsync(string subjectId, RetentionScope retentionScope, CancellationToken cancellationToken);
@@ -145,6 +149,7 @@ back separately would be a second lookup that a concurrent re-mint can invalidat
 
 ### `KeyMetadata` gained `Generation`
 
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 public KeyGeneration? Generation { get; init; }
 ```

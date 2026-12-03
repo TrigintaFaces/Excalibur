@@ -48,7 +48,7 @@ Without them the registrations in Step 6 do not compile.
 
 Replace the simple `IDispatchAction` records with `CommandBase` and `QueryBase`. These add correlation tracking, tenant isolation, and transaction configuration.
 
-```csharp title="Messages/OrderCommands.cs" ignore
+```csharp title="Messages/OrderCommands.cs"
 using Excalibur.A3.Authorization;           // RequirePermissionAttribute
 using Excalibur.A3.Authorization.Requests;  // AuthorizeCommandBase<T>
 using Excalibur.Application.Requests;       // IAmAuditable
@@ -99,7 +99,7 @@ public sealed class CancelOrderCommand : AuthorizeCommandBase<bool>, IAmAuditabl
 }
 ```
 
-```csharp title="Messages/OrderQueries.cs" ignore
+```csharp title="Messages/OrderQueries.cs"
 using Excalibur.Application.Requests.Queries; // QueryBase<T>
 using OrderSystem.ReadModels;                 // OrderSummary (defined in event-sourcing tutorial Step 4)
 
@@ -182,7 +182,7 @@ public static class OrderGrants
 
 Handlers now receive structured commands. The authorization check happens in middleware *before* the handler — if the caller lacks the required grant, the handler never runs.
 
-```csharp title="Handlers/CreateOrderHandler.cs" ignore
+```csharp title="Handlers/CreateOrderHandler.cs"
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 using OrderSystem.Domain;
@@ -207,7 +207,7 @@ public sealed class CreateOrderHandler(
 }
 ```
 
-```csharp title="Handlers/CancelOrderHandler.cs" ignore
+```csharp title="Handlers/CancelOrderHandler.cs"
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 using OrderSystem.Domain;
@@ -241,11 +241,12 @@ Inject `IAuditLogger` to log security-sensitive operations explicitly. Commands 
 The grant management endpoints below are **admin-only plumbing**. If you just want to see the security flow end-to-end, skip ahead to [Step 6: Wire It Up](#step-6-wire-it-up) and come back here when you need to manage grants programmatically.
 :::
 
-```csharp title="Handlers/GrantManagementEndpoints.cs" ignore
+```csharp title="Handlers/GrantManagementEndpoints.cs"
 using Excalibur.A3.Authorization.Grants;  // AddGrantCommand, RevokeGrantCommand (from Excalibur.A3 package)
 using Excalibur.Dispatch;    // IDispatcher
 using Excalibur.Compliance;      // IAuditLogger, AuditEvent, AuditEventType, AuditOutcome
 
+using Microsoft.AspNetCore.Builder;
 namespace OrderSystem.Handlers;
 
 public static class GrantManagementEndpoints
@@ -361,6 +362,7 @@ The `Excalibur.Dispatch.Hosting.AspNetCore` package does the whole mapping in on
 
 ## Step 6: Wire It Up
 
+<!-- ignore: historical or forward-looking API -- not part of the current shipped surface -->
 ```csharp title="Program.cs" ignore
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Hosting.AspNetCore;

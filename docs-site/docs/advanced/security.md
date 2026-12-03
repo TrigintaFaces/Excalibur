@@ -249,7 +249,7 @@ builder.Services.AddExcaliburA3()
 // Or register the middleware manually if needed
 builder.Services.AddDispatch(options =>
 {
-    options.AddMiddleware<AuthorizationMiddleware>();
+    options.UseMiddleware<AuthorizationMiddleware>();
 });
 ```
 
@@ -517,7 +517,7 @@ public class OrderService
 ```csharp
 builder.Services.AddDispatch(options =>
 {
-    options.AddMiddleware<AuditLoggingMiddleware>();
+    options.UseMiddleware<AuditLoggingMiddleware>();
 });
 
 public class AuditLoggingMiddleware : IDispatchMiddleware
@@ -610,9 +610,10 @@ For disaster recovery and data sovereignty:
 ```csharp
 builder.Services.AddMultiRegionKeyManagement(options =>
 {
-    options.PrimaryRegion = "us-east-1";
-    options.ReplicaRegions = new[] { "eu-west-1", "ap-south-1" };
-    options.SyncStrategy = KeySyncStrategy.CloudNative;
+    // One primary and one secondary region, each a RegionConfiguration.
+    options.Primary = new RegionConfiguration { RegionId = "us-east-1" };
+    options.Secondary = new RegionConfiguration { RegionId = "eu-west-1" };
+    options.ReplicationMode = ReplicationMode.Asynchronous;
 });
 ```
 
@@ -642,11 +643,12 @@ builder.Configuration.AddSecretsManager(options =>
     options.SecretFilter = entry => entry.Name.StartsWith("dispatch/");
 });
 
-builder.Services.AddAwsKmsKeyManagement(options =>
-{
-    options.KeyId = configuration["AWS:KmsKeyId"];
-    options.UseFipsEndpoint = true;
-});
+// Keys are addressed by alias: the prefix plus the environment name form the alias.
+builder.Services.AddAwsKmsKeyManagement(aws => aws
+    .Region("us-east-1")
+    .KeyAliasPrefix(configuration["AWS:KmsKeyAliasPrefix"])
+    .Environment("prod")
+    .UseFipsEndpoint(true));
 ```
 
 ### HashiCorp Vault
@@ -746,7 +748,7 @@ configuration-binding overload uses reflection; on Native AOT use the `Action<Ar
 ```csharp
 builder.Services.AddDispatch(options =>
 {
-    options.AddMiddleware<ValidationMiddleware>();
+    options.UseMiddleware<ValidationMiddleware>();
 });
 
 builder.Services.AddValidatorsFromAssemblyContaining<CreateOrderCommandValidator>();

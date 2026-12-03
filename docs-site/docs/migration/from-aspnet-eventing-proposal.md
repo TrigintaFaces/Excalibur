@@ -23,7 +23,7 @@ exists today and what it is called.
 
 The ASP.NET Core proposal outlined an API style like this:
 
-```csharp title="Proposed ASP.NET Core Eventing Framework (dotnet/aspnetcore#53219)"
+```csharp  title="Proposed ASP.NET Core Eventing Framework (dotnet/aspnetcore#53219)"
 var builder = Host.CreateApplicationBuilder();
 
 builder.Services.AddEventQueues(queues => {
@@ -245,7 +245,7 @@ services.AddDispatch(dispatch =>
 services.AddSqlServerOutboxStore(options =>
 {
     options.ConnectionString = connectionString;
-    options.DefaultBatchSize = 100;
+    options.Processing.DefaultBatchSize = 100;
 });
 ```
 
@@ -496,7 +496,7 @@ builder.Services.AddOpenTelemetry()
 builder.Services.AddSqlServerOutboxStore(options =>
 {
     options.ConnectionString = connectionString;
-    options.DefaultBatchSize = 100;
+    options.Processing.DefaultBatchSize = 100;
 });
 ```
 

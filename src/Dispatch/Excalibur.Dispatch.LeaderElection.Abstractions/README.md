@@ -50,9 +50,10 @@ The primary interface for participating in leader election.
 public interface ILeaderElection
 {
     // Events
-    event EventHandler<LeaderElectionEventArgs>? OnBecameLeader;
-    event EventHandler<LeaderElectionEventArgs>? OnLostLeadership;
-    event EventHandler<LeaderChangedEventArgs>? OnLeaderChanged;
+    event EventHandler<LeaderElectionEventArgs>? BecameLeader;
+    event EventHandler<LeaderElectionEventArgs>? LostLeadership;
+    event EventHandler<LeaderChangedEventArgs>? LeaderChanged;
+    event EventHandler<LeaderElectionAcquisitionFailedEventArgs>? AcquisitionFailed;
 
     // Properties
     string CandidateId { get; }
@@ -74,9 +75,9 @@ public class MyService : BackgroundService
 
     public MyService(ILeaderElectionFactory factory)
     {
-        _election = factory.CreateElection("my-resource");
-        _election.OnBecameLeader += OnBecameLeader;
-        _election.OnLostLeadership += OnLostLeadership;
+        _election = factory.CreateElection("my-resource", candidateId: null);
+        _election.BecameLeader += OnBecameLeader;
+        _election.LostLeadership += OnLostLeadership;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -97,7 +98,7 @@ public class MyService : BackgroundService
             }
         }
 
-        await _election.StopAsync();
+        await _election.StopAsync(CancellationToken.None);
     }
 
     private void OnBecameLeader(object? sender, LeaderElectionEventArgs e)
@@ -143,7 +144,7 @@ public class HealthMonitoredService : BackgroundService
 
     public HealthMonitoredService(ILeaderElectionFactory factory)
     {
-        _election = factory.CreateHealthBasedElection("health-aware-resource");
+        _election = factory.CreateHealthBasedElection("health-aware-resource", candidateId: null);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -194,8 +195,8 @@ Factory for creating leader election instances.
 ```csharp
 public interface ILeaderElectionFactory
 {
-    ILeaderElection CreateElection(string resourceName, string? candidateId = null);
-    IHealthBasedLeaderElection CreateHealthBasedElection(string resourceName, string? candidateId = null);
+    ILeaderElection CreateElection(string resourceName, string? candidateId);
+    IHealthBasedLeaderElection CreateHealthBasedElection(string resourceName, string? candidateId);
 }
 ```
 
@@ -203,7 +204,7 @@ public interface ILeaderElectionFactory
 
 ```csharp
 services.AddExcalibur(x => x.AddLeaderElection(le => le
-    .UseConsul(opts => opts.ConsulAddress("http://localhost:8500"))
+    .UseConsul(consul => consul.Address("http://localhost:8500"))
     .WithHealthChecks()
     .WithFencingTokens()));
 ```
@@ -215,7 +216,7 @@ services.AddExcalibur(x => x.AddLeaderElection(le => le
 services.AddSingleton(sp =>
 {
     var factory = sp.GetRequiredService<ILeaderElectionFactory>();
-    return factory.CreateElection("my-resource-lock");
+    return factory.CreateElection("my-resource-lock", candidateId: null);
 });
 ```
 
@@ -257,33 +258,41 @@ identifiers are preserved as supplied.
 **Configuration Example**:
 
 ```csharp
-services.AddConsulLeaderElection(options =>
-{
-    // Lease expires after 30 seconds of no renewal
-    options.LeaseDuration = TimeSpan.FromSeconds(30);
+// The provider builder and the election options are two separate surfaces. A provider builder
+// (here Consul) configures how to reach that provider; LeaderElectionOptions configures the
+// election itself and is set through WithOptions.
+services.AddExcalibur(x => x.AddLeaderElection(le => le
+    .UseConsul(consul => consul
+        .Address("http://localhost:8500")
+        .LockKey("services/my-app/leader")
+        .SessionTtl(TimeSpan.FromSeconds(30)))
+    .WithOptions(options =>
+    {
+        // Lease expires after 30 seconds of no renewal
+        options.LeaseDuration = TimeSpan.FromSeconds(30);
 
-    // Renew lease every 10 seconds
-    options.RenewInterval = TimeSpan.FromSeconds(10);
+        // Renew lease every 10 seconds
+        options.RenewInterval = TimeSpan.FromSeconds(10);
 
-    // Retry acquiring leadership every 5 seconds
-    options.RetryInterval = TimeSpan.FromSeconds(5);
+        // Retry acquiring leadership every 5 seconds
+        options.RetryInterval = TimeSpan.FromSeconds(5);
 
-    // Additional local uncertainty budget beyond RenewInterval.
-    // This does not determine when another candidate is declared dead.
-    options.GracePeriod = TimeSpan.FromSeconds(5);
+        // Additional local uncertainty budget beyond RenewInterval.
+        // This does not determine when another candidate is declared dead.
+        options.GracePeriod = TimeSpan.FromSeconds(5);
 
-    // Unique identifier for this instance
-    options.InstanceId = $"{Environment.MachineName}-{Guid.NewGuid()}";
+        // Unique identifier for this instance
+        options.InstanceId = $"{Environment.MachineName}-{Guid.NewGuid()}";
 
-    // Enable health-based leadership
-    options.EnableHealthChecks = true;
-    options.MinimumHealthScore = 0.75; // 75% health minimum
-    options.StepDownWhenUnhealthy = true; // Auto step-down when unhealthy
+        // Enable health-based leadership
+        options.EnableHealthChecks = true;
+        options.MinimumHealthScore = 0.75; // 75% health minimum
+        options.StepDownWhenUnhealthy = true; // Auto step-down when unhealthy
 
-    // Metadata visible to other candidates
-    options.CandidateMetadata["version"] = "1.0.0";
-    options.CandidateMetadata["region"] = "us-east-1";
-});
+        // Metadata visible to other candidates
+        options.CandidateMetadata["version"] = "1.0.0";
+        options.CandidateMetadata["region"] = "us-east-1";
+    })));
 ```
 
 ---
@@ -299,12 +308,12 @@ public class LeaderAwareService
 
     public LeaderAwareService(ILeaderElectionFactory factory)
     {
-        _election = factory.CreateElection("my-resource");
+        _election = factory.CreateElection("my-resource", candidateId: null);
 
         // Subscribe to all events
-        _election.OnBecameLeader += OnBecameLeader;
-        _election.OnLostLeadership += OnLostLeadership;
-        _election.OnLeaderChanged += OnLeaderChanged;
+        _election.BecameLeader += OnBecameLeader;
+        _election.LostLeadership += OnLostLeadership;
+        _election.LeaderChanged += OnLeaderChanged;
     }
 
     private void OnBecameLeader(object? sender, LeaderElectionEventArgs e)
@@ -332,7 +341,7 @@ public class LeaderAwareService
     private void OnLeaderChanged(object? sender, LeaderChangedEventArgs e)
     {
         // Any candidate detected a leadership change
-        Console.WriteLine($"Leader changed: {e.OldLeaderId ?? "none"} → {e.NewLeaderId ?? "none"}");
+        Console.WriteLine($"Leader changed: {e.PreviousLeaderId ?? "none"} → {e.NewLeaderId ?? "none"}");
 
         // Update routing, caches, or external monitoring
     }
@@ -354,7 +363,7 @@ public class SingletonJobService : BackgroundService
 
     public SingletonJobService(ILeaderElectionFactory factory)
     {
-        _election = factory.CreateElection("singleton-job");
+        _election = factory.CreateElection("singleton-job", candidateId: null);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -372,7 +381,7 @@ public class SingletonJobService : BackgroundService
             await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
         }
 
-        await _election.StopAsync();
+        await _election.StopAsync(CancellationToken.None);
     }
 
     private async Task ProcessJobAsync()
@@ -397,9 +406,9 @@ public class ActivePassiveService : BackgroundService
 
     public ActivePassiveService(ILeaderElectionFactory factory)
     {
-        _election = factory.CreateElection("active-passive");
-        _election.OnBecameLeader += async (s, e) => await ActivateAsync();
-        _election.OnLostLeadership += async (s, e) => await DeactivateAsync();
+        _election = factory.CreateElection("active-passive", candidateId: null);
+        _election.BecameLeader += async (s, e) => await ActivateAsync();
+        _election.LostLeadership += async (s, e) => await DeactivateAsync();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -412,7 +421,7 @@ public class ActivePassiveService : BackgroundService
             await Task.Delay(1000, stoppingToken);
         }
 
-        await _election.StopAsync();
+        await _election.StopAsync(CancellationToken.None);
     }
 
     private async Task ActivateAsync()
@@ -459,7 +468,7 @@ public class HealthAwareLeaderService : BackgroundService
 
     public HealthAwareLeaderService(ILeaderElectionFactory factory)
     {
-        _election = factory.CreateHealthBasedElection("health-leader");
+        _election = factory.CreateHealthBasedElection("health-leader", candidateId: null);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -487,7 +496,7 @@ public class HealthAwareLeaderService : BackgroundService
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
 
-        await _election.StopAsync();
+        await _election.StopAsync(CancellationToken.None);
     }
 
     private async Task<(double Score, Dictionary<string, string> Metadata)> MeasureHealthAsync()
@@ -533,7 +542,7 @@ if (_election.IsLeader)
 }
 
 // Safe: Event subscriptions are thread-safe
-_election.OnBecameLeader += Handler;
+_election.BecameLeader += Handler;
 ```
 
 ---
@@ -558,12 +567,12 @@ public async Task LeaderElection_ShouldElectSingleLeader()
     var provider = services.BuildServiceProvider();
 
     var factory = provider.GetRequiredService<ILeaderElectionFactory>();
-    var election1 = factory.CreateElection("test-resource");
-    var election2 = factory.CreateElection("test-resource");
+    var election1 = factory.CreateElection("test-resource", candidateId: null);
+    var election2 = factory.CreateElection("test-resource", candidateId: null);
 
     // Act
-    await election1.StartAsync();
-    await election2.StartAsync();
+    await election1.StartAsync(CancellationToken.None);
+    await election2.StartAsync(CancellationToken.None);
     await Task.Delay(100); // Allow election to settle
 
     // Assert

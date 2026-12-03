@@ -43,8 +43,8 @@ builder.Services.AddDispatch(dispatch =>
     dispatch.UseObservability(options =>
     {
         options.Enabled = true;
-        options.ServiceName = "my-dispatch-service";
-        options.ServiceVersion = "1.0.0";
+        options.Export.ServiceName = "my-dispatch-service";
+        options.Export.ServiceVersion = "1.0.0";
     });
 });
 ```
@@ -63,9 +63,11 @@ builder.Services.AddDispatch(dispatch =>
   "Dispatch": {
     "Observability": {
       "Enabled": true,
-      "ServiceName": "my-dispatch-service",
-      "ServiceVersion": "1.0.0",
-      "OtlpEndpoint": "http://localhost:4317"
+      "Export": {
+        "ServiceName": "my-dispatch-service",
+        "ServiceVersion": "1.0.0",
+        "OtlpEndpoint": "http://localhost:4317"
+      }
     }
   }
 }
@@ -189,7 +191,7 @@ public class Function : ICloudEventFunction<MessagePublishedData>
         services.AddDispatch(dispatch =>
         {
             dispatch.AddHandlersFromAssembly(typeof(Function).Assembly);
-            dispatch.UseObservability(obs => obs.ServiceName = "order-processor");
+            dispatch.UseObservability(obs => obs.Export.ServiceName = "order-processor");
         });
 
         services.AddGoogleCloudFunctionsServerless();
@@ -276,7 +278,6 @@ builder.Services.AddGooglePubSubTransport("orders", pubsub =>
               // Telemetry settings
               options.Telemetry.EnableOpenTelemetry = true;
               options.Telemetry.ExportToCloudMonitoring = true;
-              options.Telemetry.TracingSamplingRatio = 0.1; // 10% sampling
               options.Telemetry.TelemetryExportIntervalSeconds = 60;
           });
 });
@@ -330,9 +331,6 @@ public sealed class PubSubTelemetryOptions
     public bool ExportToCloudMonitoring { get; set; }
     public string? OtlpEndpoint { get; set; }
     public int TelemetryExportIntervalSeconds { get; set; } = 60;
-    public bool EnableTracePropagation { get; set; } = true;
-    public bool IncludeMessageAttributesInTraces { get; set; }
-    public double TracingSamplingRatio { get; set; } = 0.1;
     public Dictionary<string, string> TelemetryResourceLabels { get; set; }
 }
 ```
@@ -676,11 +674,24 @@ _metricsCollector.RecordCounter("orders.processed", 1,
 
 ### 4. Enable Trace Sampling
 
+Sampling is an OpenTelemetry SDK concern, not a transport setting — set the sampler on the tracer
+provider. Trace context propagates automatically through `Activity`, so there is nothing to enable
+for it.
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing
+        .AddSource("Excalibur.Dispatch")
+        // Sample 10% of traces.
+        .SetSampler(new TraceIdRatioBasedSampler(0.1)));
+```
+
+The transport's own telemetry switch is separate, and turns its instrumentation on or off:
+
 ```csharp
 builder.Services.Configure<GooglePubSubOptions>("google-pubsub", options =>
 {
-    options.Telemetry.EnableTracePropagation = true;
-    options.Telemetry.TracingSamplingRatio = 0.1; // Sample 10% of requests
+    options.Telemetry.EnableOpenTelemetry = true;
 });
 ```
 

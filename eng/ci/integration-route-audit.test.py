@@ -78,6 +78,50 @@ class RoutingControls(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     routing.routes(root)
 
+    def test_legged_rows_are_audited_routes_carrying_their_suite(self):
+        # THE REGRESSION THIS ARM EXISTS FOR, and the reason it is worth more than the count it
+        # replaces. routes() used to `continue` on any non-empty leg, so a unit project listed in a
+        # namespace-split suite's solution filter resolved to NO route at all, and every
+        # integration-trait case in it was reported as having no scheduled route -- while the suite's
+        # complement leg had been running those cases the whole time.
+        #
+        # MEASURED, so nobody has to trust this description: restoring that `continue` makes routes()
+        # raise before this arm reaches any assertion below -- "Route inventory dropped 13 of 14
+        # recognised matrix row(s)" -- which reddens this arm, the suite arm, AND the pre-existing
+        # workflow-mutation arm. The assertions below therefore guard the narrower case where the
+        # inventory is intact but a project's coverage is not. The guard this replaced could detect
+        # none of it: it demanded only >= 1 route, and the surviving 'embedded' route satisfied that.
+        found = routing.routes(REPO)['routes']
+        oracle = 'tests/unit/Excalibur.Inbox.Oracle.Tests/Excalibur.Inbox.Oracle.Tests.csproj'
+        covering = [row for row in found if oracle in row['projects']]
+        self.assertTrue(covering, 'no scheduled route covers %s' % oracle)
+        # The COMPLEMENT leg is what makes that coverage real rather than nominal: a named leg narrows
+        # to its own prefix, so a namespace outside every prefix is admitted only by 'rest'.
+        self.assertIn('rest', [row['leg'] for row in covering])
+        for row in found:
+            if row['leg']:
+                self.assertTrue(row['suite'], '%s declares a leg and no suite' % row['name'])
+
+    def test_a_legged_row_without_its_suite_refuses(self):
+        # A leg is meaningless without the suite whose ROOT namespace it is composed against, and
+        # get-integration-test-filter.ps1 DEFAULTS -Suite to 'excalibur' rather than failing. So an
+        # unpaired dispatch leg does not error -- it quietly composes a filter matching nothing, which
+        # reports every case in the project as unrouted. The row still parses (the suite group is
+        # optional by design, because the embedded row has none), so only this check catches it.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflow = root / '.github/workflows/ci.yml'
+            workflow.parent.mkdir(parents=True)
+            (root / 'eng/ci/shards').mkdir(parents=True)
+            for source in (REPO / 'eng/ci/shards').glob('IntegrationTests*.slnf'):
+                shutil.copyfile(source, root / 'eng/ci/shards' / source.name)
+            original = (REPO / '.github/workflows/ci.yml').read_text()
+            stripped = original.replace('            suite: dispatch\n', '', 1)
+            self.assertNotEqual(stripped, original, 'fixture planted nothing -- the suite field moved')
+            workflow.write_text(stripped)
+            with self.assertRaisesRegex(ValueError, 'must declare its suite'):
+                routing.routes(root)
+
 
 if __name__ == '__main__':
     unittest.main()

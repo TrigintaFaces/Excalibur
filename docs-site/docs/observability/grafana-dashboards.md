@@ -111,7 +111,13 @@ dotnet add package prometheus-net.AspNetCore
 
 ### Configure Metrics
 
-```csharp
+This example integrates with **prometheus-net**, a third-party library, so its `UseMetricServer`
+and `UseHttpMetrics` are that package's API rather than this framework's. The framework does not
+depend on it, which is why the example is not compiled against our surface.
+
+```csharp ignore
+using Microsoft.AspNetCore.Builder;
+
 // Program.cs
 using Prometheus;
 
@@ -214,8 +220,11 @@ builder.Services.AddDispatch(dispatch =>
 
 ### Event Store Metrics
 
+A decorator over `IEventStore`. The excerpt shows the instrumented `AppendAsync`; a complete decorator
+also forwards both `LoadAsync` overloads to `_inner`.
+
 ```csharp
-public class MetricsEventStore : IEventStore
+public class MetricsEventStore
 {
     private readonly IEventStore _inner;
 
@@ -299,8 +308,12 @@ builder.Services.Decorate<IEventStore, MetricsEventStore>();
 
 ### Outbox Metrics
 
+A decorator over `IOutboxPublisher`. The excerpt shows the instrumented `PublishAsync`; a complete
+decorator also forwards `PublishPendingMessagesAsync`, `PublishScheduledMessagesAsync`,
+`RetryFailedMessagesAsync` and `GetStatistics` to `_inner`.
+
 ```csharp
-public class MetricsOutboxPublisher : IOutboxPublisher
+public class MetricsOutboxPublisher
 {
     private readonly IOutboxPublisher _inner;
 
@@ -328,24 +341,29 @@ public class MetricsOutboxPublisher : IOutboxPublisher
         _inner = inner;
     }
 
-    public async Task PublishAsync(
-        OutboxMessage message,
+    public async Task<OutboundMessage> PublishAsync(
+        object message,
+        string destination,
+        DateTimeOffset? scheduledAt,
         CancellationToken cancellationToken)
     {
         using (PublishDuration.NewTimer())
         {
             try
             {
-                await _inner.PublishAsync(message, cancellationToken);
+                var staged = await _inner
+                    .PublishAsync(message, destination, scheduledAt, cancellationToken);
 
                 MessagesPublished
-                    .WithLabels(message.MessageType, "success")
+                    .WithLabels(staged.MessageType, "success")
                     .Inc();
+
+                return staged;
             }
             catch
             {
                 MessagesPublished
-                    .WithLabels(message.MessageType, "failure")
+                    .WithLabels(destination, "failure")
                     .Inc();
 
                 throw;
@@ -355,8 +373,10 @@ public class MetricsOutboxPublisher : IOutboxPublisher
 }
 ```
 
-`OutboxMessage.MessageType` is the event's declared `[MessageName]`, so this label is stable across
-refactors — see [stable message names](../event-sourcing/domain-events.md#stable-message-names).
+`PublishAsync` returns the staged `OutboundMessage`, whose `MessageType` is the event's declared
+`[MessageName]` — so the success label is stable across refactors (see
+[stable message names](../event-sourcing/domain-events.md#stable-message-names)). On failure nothing was
+staged, so the label falls back to the destination.
 
 ## Grafana Dashboard JSON
 

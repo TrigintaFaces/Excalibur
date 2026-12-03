@@ -86,6 +86,8 @@ These standalone methods remain available for consumers who prefer direct regist
 ### Minimal API
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddDispatch(dispatch =>
 {
@@ -188,7 +190,7 @@ builder.Services.AddDispatch(dispatch =>
     dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
     dispatch.UseKafka(kafka => kafka.BootstrapServers("localhost:9092"));
     dispatch.UseObservability();
-    dispatch.ConfigurePipeline("default", p => p.UseValidation());
+    dispatch.UseValidation(); // validation is dispatch-level, not a per-pipeline middleware
 });
 
 // Excalibur -- event sourcing, outbox, sagas

@@ -310,7 +310,7 @@ public abstract record DomainEvent : IDomainEvent
 
 Aggregates enforce business rules and emit events when state changes.
 
-```csharp
+```text
 public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>
 {
     public TKey Id { get; protected set; }

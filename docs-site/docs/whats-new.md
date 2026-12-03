@@ -1945,7 +1945,7 @@ authorization, tenancy, validation and audit apply to it.
 ```csharp
 dispatch.AddAgentTools(tools =>
 {
-	tools.AddDiscoveredTools();
+	tools.AddTool<TransferFunds>(tool => tool.Name = "transfer_funds");
 	tools.UseJsonTypeInfoResolver(AppJson.Default);
 	tools.UseCallerResolver<SignedInUserResolver>();
 });

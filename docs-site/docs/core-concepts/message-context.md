@@ -38,7 +38,7 @@ Every message dispatch has an associated `IMessageContext` that flows through th
 
 A handler receives the context of the message it is handling as a parameter of `HandleAsync`:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 
@@ -180,6 +180,8 @@ Use context items to pass custom data through the pipeline.
 Items are typically set early in the pipeline (middleware):
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 public class TenantMiddleware : IDispatchMiddleware
 {
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -310,6 +312,8 @@ starts a root on a default host and nothing reports it, so pass the context down
 Propagate correlation from HTTP headers by dispatching on a context that carries it:
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 app.MapPost("/orders", async (HttpContext http, CreateOrderAction action, IDispatcher dispatcher, CancellationToken ct) =>
 {
     var correlationId = http.Request.Headers["X-Correlation-Id"].FirstOrDefault()
@@ -404,10 +408,10 @@ public class MessageConsumer
         var context = new MessageContext
         {
             CorrelationId = message.CorrelationId,
-            CausationId = message.MessageId
+            CausationId = message.Id
         };
 
-        foreach (var item in message.Metadata)
+        foreach (var item in message.Properties)
         {
             context.SetItem(item.Key, item.Value);
         }

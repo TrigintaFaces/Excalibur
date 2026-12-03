@@ -123,14 +123,13 @@ Order Placement Saga:
 ### Outbox Configuration
 
 ```csharp
+// AddOutbox configures the outbox BUILDER; processing settings live behind WithProcessing.
 builder.Services.AddExcalibur(excalibur => excalibur
-    .AddOutbox(options =>
-    {
-        options.BatchSize = 100;
-        options.PollingInterval = TimeSpan.FromSeconds(5);
-        options.MaxRetryCount = 3;
-        options.MessageRetentionPeriod = TimeSpan.FromDays(7);
-    }));
+    .AddOutbox(outbox => outbox
+        .WithProcessing(processing => processing
+            .BatchSize(100)
+            .PollingInterval(TimeSpan.FromSeconds(5))
+            .MaxRetryCount(3))));
 ```
 
 ### Retry Policy
@@ -138,7 +137,7 @@ builder.Services.AddExcalibur(excalibur => excalibur
 ```csharp
 builder.Services.AddPollyRetryPolicy("payment-retry", options =>
 {
-    options.MaxRetries = 5;
+    options.MaxRetryAttempts = 5;
     options.BaseDelay = TimeSpan.FromMilliseconds(200);
     options.BackoffStrategy = BackoffStrategy.Exponential;
     options.UseJitter = true;
@@ -150,7 +149,7 @@ builder.Services.AddPollyRetryPolicy("payment-retry", options =>
 ```csharp
 builder.Services.AddPollyCircuitBreaker("inventory-circuit", options =>
 {
-    options.FailureThreshold = 3;
+    options.ConsecutiveFailureThreshold = 3;
     options.BreakDuration = TimeSpan.FromSeconds(10);
 });
 ```

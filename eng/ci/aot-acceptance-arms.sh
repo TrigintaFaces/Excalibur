@@ -9,10 +9,15 @@
 #             consumer who did everything right.
 #   liveness  an assembly-scanning composition MUST warn with BOTH IL2026 and IL3050. If it does
 #             not, the annotation is missing or is somewhere the consumer's compiler never reads.
-#   failfast  where the runtime supports no dynamic code there is no default event serializer, so a
-#             composition that does not register one MUST be rejected at startup, naming the call that
-#             fixes it. Otherwise a build warning was traded for a later runtime failure, which is
-#             worse. The probe refuses unless it can first prove it is on the no-dynamic-code branch:
+#   failfast  where the runtime supports no dynamic code there is no default event serializer, and
+#             there cannot be one -- the source-generated serializer needs a JsonSerializerContext
+#             declared over the consumer's own event types. So RESOLVING one without registering it
+#             MUST fail naming the call that fixes it, rather than returning a reflection-based
+#             default that cannot run here or a bare "no service registered". The bare pipeline must
+#             still START: dispatching a message uses no event serializer, so refusing a mediator-
+#             replacement composition would break a supported one. Both halves are asserted, because
+#             a probe that only checked the refusal would be satisfied by refusing everything.
+#             The probe refuses unless it can first prove it is on the no-dynamic-code branch:
 #             a green from a probe that silently ran the ordinary branch would measure nothing.
 #
 # Exit: 0 both arms pass | 1 an arm failed | 2 REFUSE (nothing was measured; NOT a pass)
@@ -238,13 +243,23 @@ missing.AddLogging();
 missing.AddDispatchPipeline();
 using (var sp = missing.BuildServiceProvider())
 {
+	// The bare pipeline MUST start. Dispatching a message does not use an event serializer, so a
+	// consumer using this as a mediator replacement registers none, and refusing them at startup
+	// would break a supported composition. This arm previously required the opposite and failed
+	// against the shipped design, which AotEventSerializerRequirement states in its own remarks.
+	sp.GetRequiredService<IStartupValidator>().Validate();
+	Console.WriteLine("PROBE-BARE-PIPELINE-STARTS");
+
+	// The guarantee is that the failure arrives when something RESOLVES a serializer, and that it
+	// names the call which fixes it -- never a bare "no service for IEventSerializer", and never a
+	// silent reflection-based default that cannot run here.
 	try
 	{
-		sp.GetRequiredService<IStartupValidator>().Validate();
-		Console.WriteLine("PROBE-FAIL: a composition with no event serializer was accepted at startup");
+		_ = sp.GetRequiredService<IEventSerializer>();
+		Console.WriteLine("PROBE-FAIL: resolving IEventSerializer without registering one succeeded");
 		return 1;
 	}
-	catch (OptionsValidationException ex) when (ex.Message.Contains("AddAotEventSerializer", StringComparison.Ordinal))
+	catch (InvalidOperationException ex) when (ex.Message.Contains("AddAotEventSerializer", StringComparison.Ordinal))
 	{
 		Console.WriteLine("PROBE-REJECTED-NAMING-REMEDY");
 	}

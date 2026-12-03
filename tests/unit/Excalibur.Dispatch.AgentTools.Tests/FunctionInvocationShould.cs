@@ -14,7 +14,14 @@ namespace Excalibur.Dispatch.AgentTools.Tests;
 /// function-invoking client that makes it, a real service provider built by the production registration, a real
 /// dispatcher and real middleware. The chat client is scripted: no model and no network.
 /// </summary>
-[Trait("Category", "Integration")]
+// Category=Unit, deliberately, even though this wires several real components together. The category
+// here selects a JOB, not a style: the unit shards run (Category=Unit|Category=DependencyInjection) and
+// the integration legs run Category=Integration over the projects listed in an integration solution
+// filter. This project is in none of those filters, so while these facts were tagged Integration they
+// were selected by NO job and had never executed -- 11 facts, green in 248ms against a scripted client,
+// needing no container, no emulator and no network, as the summary above says. Retag this only together
+// with adding the project to an integration filter, or it stops running again.
+[Trait("Category", "Unit")]
 public sealed class FunctionInvocationShould
 {
 	private const string Transfer = """{"fromAccount":"A","toAccount":"B","amount":25}""";

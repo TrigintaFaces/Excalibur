@@ -119,11 +119,13 @@ Excalibur projects can use Core types **internally** for:
    ```csharp
    public class MyEventStore : IEventStore
    {
-       // ✅ Public surface uses only Abstractions types (IDomainEvent, StoredEvent, AppendResult)
+       // ✅ Public surface uses only Abstractions types (EventData, StoredEvent, AppendResult).
+        // Note that APPEND takes EventData, not IDomainEvent: the store receives events already
+        // serialized, so an implementation that serializes again double-encodes them.
        public async ValueTask<AppendResult> AppendAsync(
            string aggregateId,
            string aggregateType,
-           IEnumerable<IDomainEvent> events,
+           IEnumerable<EventData> events,
            long expectedVersion,
            CancellationToken cancellationToken)
        {
@@ -231,6 +233,7 @@ Excalibur projects **MUST NOT** expose Core types in:
 
 **❌ INCORRECT - Exposes Core**:
 
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 public class SqlServerEventStore
 {
@@ -244,11 +247,13 @@ public class SqlServerEventStore
 
 **✅ CORRECT - Uses Abstractions Publicly**:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;        // IDomainEvent
-using Excalibur.EventSourcing;   // IEventStore, StoredEvent, AppendResult
+using Excalibur.EventSourcing;   // EventData, StoredEvent, AppendResult
 
-public class SqlServerEventStore : IEventStore
+// Only the two members that carry the boundary lesson are shown, so this does not declare
+// `: IEventStore` -- the real store implements the full contract.
+public class SqlServerEventStore
 {
     private readonly SqlConnectionFactory _connections; // Private infrastructure type - OK
 
@@ -257,7 +262,7 @@ public class SqlServerEventStore : IEventStore
         _connections = connections; // Internal DI - OK
     }
 
-    // Public surface uses only Abstractions types (StoredEvent, AppendResult, IDomainEvent)
+    // Public surface uses only Abstractions types (StoredEvent, AppendResult, EventData)
     public async ValueTask<IReadOnlyList<StoredEvent>> LoadAsync(
         string aggregateId,
         string aggregateType,
@@ -270,7 +275,7 @@ public class SqlServerEventStore : IEventStore
     public async ValueTask<AppendResult> AppendAsync(
         string aggregateId,
         string aggregateType,
-        IEnumerable<IDomainEvent> events,
+        IEnumerable<EventData> events,
         long expectedVersion,
         CancellationToken cancellationToken)
     {
@@ -301,7 +306,8 @@ public static class ServiceCollectionExtensions
 
 **✅ CORRECT - Uses Abstractions in Signature**:
 
-```csharp ignore
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```csharp
 using Excalibur.EventSourcing;   // IEventStore
 
 public static class ServiceCollectionExtensions
@@ -329,7 +335,7 @@ public static class ServiceCollectionExtensions
 
 **✅ BEST PRACTICE - Zero Core Dependency**:
 
-```csharp ignore
+```csharp
 // Excalibur.Domain project
 using Excalibur.Dispatch;        // IDomainEvent
 using Excalibur.EventSourcing;   // IEventStore

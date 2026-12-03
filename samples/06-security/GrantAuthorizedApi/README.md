@@ -49,6 +49,8 @@ app.MapGet("/orders/{id}", (string id) => Results.Ok(id))
 An attribute argument must be a constant, so a controller action writes the same name as a literal:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 [HttpGet("/mvc/orders/{id}")]
 [Authorize(Policy = "grant:Read:Order:{id}")]
 public IActionResult GetById(string id) => Ok(id);

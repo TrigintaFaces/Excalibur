@@ -47,6 +47,8 @@ Every data request carries metadata for tracing and diagnostics:
 The generic interface adds the Dapper execution contract:
 
 ```csharp
+using Dapper;
+
 public interface IDataRequest<in TConnection, TModel> : IDataRequest
 {
     CommandDefinition Command { get; }
@@ -170,6 +172,9 @@ public class GetOrderByIdQuery : DataRequest<Order?>
 ### Command (Write)
 
 ```csharp
+using Dapper;
+using Excalibur.Data;
+
 public class CreateOrderCommand : DataRequest<int>
 {
     public CreateOrderCommand(Order order, CancellationToken cancellationToken)
@@ -194,6 +199,9 @@ public class CreateOrderCommand : DataRequest<int>
 ### Query with Multiple Parameters
 
 ```csharp
+using Dapper;
+using Excalibur.Data;
+
 public class GetOrdersByStatusQuery : DataRequest<IEnumerable<Order>>
 {
     public GetOrdersByStatusQuery(
@@ -224,6 +232,10 @@ public class GetOrdersByStatusQuery : DataRequest<IEnumerable<Order>>
 ### Stored Procedure
 
 ```csharp
+using System.Data;
+using Dapper;
+using Excalibur.Data;
+
 public class CalculateOrderTotalQuery : DataRequest<decimal>
 {
     public CalculateOrderTotalQuery(Guid orderId, CancellationToken cancellationToken)
@@ -293,6 +305,8 @@ The `ResolveAsync` extension method on `IDbConnection`:
 Use `IDataRequestResolver<TConnection>` for simple, focused scenarios (CQRS read-side, serverless, ad-hoc reporting) where you want automatic connection lifecycle without managing `IDb`:
 
 ```csharp
+using Dapper;
+
 public interface IDataRequestResolver<TConnection>
 {
     Task<TModel> QueryAsync<TModel>(
@@ -388,6 +402,8 @@ public class ReportingQueryService
 ### Usage
 
 ```csharp
+using Dapper;
+
 public class OrderQueryService
 {
     private readonly IDataRequestResolver<SqlConnection> _resolver;
@@ -414,6 +430,8 @@ public class OrderQueryService
 `IDataRequestResolver` is ideal for serverless scenarios where each invocation is short-lived:
 
 ```csharp
+using Dapper;
+
 public class GetOrderFunction
 {
     private readonly IDataRequestResolver<SqlConnection> _resolver;
@@ -464,6 +482,8 @@ public static class DbTimeouts
 Pass timeouts via `CreateCommand`:
 
 ```csharp
+using Dapper;
+
 Command = CreateCommand(
     commandText,
     parameters: new DynamicParameters(new { ... }),

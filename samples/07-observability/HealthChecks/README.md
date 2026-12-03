@@ -131,6 +131,8 @@ If readiness fails, Kubernetes removes the pod from load balancer.
 ### Creating a Custom Check
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class MyHealthCheck : IHealthCheck
 {
     public Task<HealthCheckResult> CheckHealthAsync(

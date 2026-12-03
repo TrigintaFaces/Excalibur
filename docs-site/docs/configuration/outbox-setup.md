@@ -204,7 +204,7 @@ outbox.UseRedis(redis =>
 // With existing ConnectionMultiplexer
 outbox.UseRedis(redis =>
 {
-    redis.Multiplexer(existingMultiplexer)
+    redis.ConnectionMultiplexer(existingMultiplexer)
          .KeyPrefix("outbox:");
 });
 ```
@@ -318,11 +318,10 @@ at-most-once: see
 [Change-feed stores: delivery is your code](../patterns/outbox.md#change-feed-stores-delivery-is-your-code).
 
 ```csharp
-outbox.UseFirestore(options =>
-{
-    options.ProjectId = "my-gcp-project";
-    options.CollectionName = "outbox";
-});
+// UseFirestore hands you a fluent builder, not the options object.
+outbox.UseFirestore(firestore => firestore
+    .ProjectId("my-gcp-project")
+    .CollectionName("outbox"));
 ```
 
 Key `FirestoreOutboxOptions` properties:

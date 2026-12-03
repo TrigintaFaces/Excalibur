@@ -1,0 +1,28 @@
+<Project>
+  <!-- Chain to tests/Directory.Build.props; a Directory.Build.props stops the upward search. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+
+  <!--
+    These projects EXIST to emit trim and AOT diagnostics. Each one sets
+    SuppressTrimAnalysisWarnings=false and TrimmerSingleWarn=false precisely so the analyzers
+    report, and an arm then asserts what they reported. GcsColdStoreAotRefusalProbe, for one,
+    proves the GCS cold store refuses BY NAME under Native AOT, and the IL2026/IL3050 pair IS
+    that proof. Silencing them would make the probe vacuous.
+
+    Each probe already declares TreatWarningsAsErrors=false for this reason. That is not enough:
+    a command-line -p:TreatWarningsAsErrors=true is a GLOBAL property and overrides any
+    PropertyGroup, so the warning-as-error build turned every probe's evidence into a build
+    error. WarningsNotAsErrors is the first-party escape hatch for exactly this case. It is a
+    separate property, so a global TreatWarningsAsErrors does not override it. (Microsoft's own
+    Microsoft.CodeAnalysis.Analyzers package uses the same mechanism for the same reason.)
+
+    Scoped deliberately to the trim/AOT family and to this directory only:
+      * these are probe harnesses, never shipped, so a masked trim diagnostic reaches no consumer;
+      * ordinary analyzer and style codes are NOT listed, so a genuine defect in a probe still
+        fails the build. CA2234 did, in EndpointRegistrationAotProbe, and was fixed rather than
+        added here.
+  -->
+  <PropertyGroup>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026;IL2046;IL2057;IL2062;IL2067;IL2072;IL2075;IL3050;IL3051</WarningsNotAsErrors>
+  </PropertyGroup>
+</Project>

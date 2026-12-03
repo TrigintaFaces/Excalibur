@@ -415,6 +415,8 @@ Pipeline retries happen inside a single message processing attempt. The inbox op
 Monitor DLQ depth as a health indicator:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class DeadLetterHealthCheck : IHealthCheck
 {
     private readonly IDeadLetterQueue _dlq;

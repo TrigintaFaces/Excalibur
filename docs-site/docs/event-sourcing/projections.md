@@ -1079,6 +1079,14 @@ Lambda handlers (`WhenCreating`, `WhenTransforming`) always key the projection b
 If you need to key an immutable projection by something other than aggregate ID (e.g., by customer, by region, by tier), use a DI-resolved handler via `WhenHandledBy`:
 
 ```csharp
+public record RegionSummaryRecord(
+    string Region,
+    int OrderCount,
+    decimal TotalRevenue);
+
+[MessageName("Contoso.Orders.OrderPlaced")]
+public sealed record OrderPlaced(string Region, decimal Amount) : DomainEvent;
+
 public sealed class RegionSummaryOnOrderPlaced
     : IImmutableProjectionHandler<RegionSummaryRecord, OrderPlaced>
 {
@@ -1403,6 +1411,7 @@ Instead of constructing filter dictionaries with magic string operators, use `Pr
 ```csharp
 using Excalibur.EventSourcing;
 
+using Dapper;
 var filters = new ProjectionFilterBuilder()
     .Where("CustomerId").EqualTo(customerId)
     .Where("Status").NotEqualTo("Deleted")
@@ -2073,6 +2082,9 @@ public sealed class CustomerOrderHistoryHandler : IEventHandler<OrderCreated>
 When you need capabilities beyond `IProjectionStore<T>` -- such as full-text search, aggregations, or SQL joins -- build a custom repository targeting your backend:
 
 ```csharp
+using System.Data;
+
+using Dapper;
 // SQL Server (Dapper)
 public class SqlServerOrderSummaryRepository
 {

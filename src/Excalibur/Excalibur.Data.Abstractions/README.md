@@ -25,6 +25,9 @@ This package provides database-agnostic data access abstractions using the Data 
 ## Quick Start
 
 ```csharp
+using System.Data;
+
+using Dapper;
 // Define a data request
 public class GetOrderById : DataRequest<Order>
 {
@@ -52,8 +55,11 @@ public class OrderRepository
 
     public OrderRepository(IDb db) => _db = db;
 
+    // IDb owns the connection and its lifetime (Open/Close/Connection); the REQUEST owns its own
+    // execution. So a single request runs itself against IDb.Connection -- there is no
+    // IDb.ExecuteAsync, which keeps the request the only place its SQL lives.
     public Task<Order?> GetByIdAsync(string orderId, CancellationToken ct)
-        => _db.ExecuteAsync(new GetOrderById(orderId), ct);
+        => new GetOrderById(orderId).ExecuteAsync(_db.Connection, ct);
 }
 ```
 

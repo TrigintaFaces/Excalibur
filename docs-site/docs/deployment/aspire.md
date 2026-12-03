@@ -23,6 +23,8 @@ dotnet add package Excalibur.Dispatch.Aspire
 ## Setup
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.AddServiceDefaults();          // your Aspire ServiceDefaults project: OTLP exporter, /health, /alive

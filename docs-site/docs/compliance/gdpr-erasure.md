@@ -373,6 +373,8 @@ upgraded automatically.
 ### Submit Erasure Request
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class ErasureController : ControllerBase
 {
     private readonly IErasureService _erasureService;
@@ -1217,6 +1219,8 @@ A serverless function, an Azure Functions timer trigger or a cron-invoked worker
 `BackgroundService`. Resolve `IErasureExecutor` and call it for each request that has come due:
 
 ```csharp
+using Dapper;
+
 // In a timer-triggered function. The scheduler package is not required for this path.
 public sealed class ErasureTrigger(IErasureQueryStore store, IErasureExecutor executor)
 {
@@ -1593,8 +1597,13 @@ events were written again after the fact.
 
 :::
 
+`IEventStoreErasure` is a small opt-in interface — two members — that an event store implements to
+support erasure. The shipped providers already implement it; you only write this if you maintain your
+own store. Shown on its own below, since the erasure half is what matters here: in a real store the
+same class would also implement `IEventStore`.
+
 ```csharp
-public class MyEventStore : IEventStore, IEventStoreErasure
+public class MyEventStore : IEventStoreErasure
 {
     public async Task<int> EraseEventsAsync(
         string aggregateId,

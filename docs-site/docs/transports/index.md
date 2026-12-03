@@ -66,7 +66,7 @@ services.AddDispatch(dispatch =>
     dispatch.UseKafka(kafka => kafka.BootstrapServers("localhost:9092"));
     dispatch.UseRabbitMQ(rmq => rmq.HostName("localhost"));
     dispatch.UseAzureServiceBus(asb => asb.ConnectionString("..."));
-    dispatch.UseAwsSqs(sqs => sqs.Region("us-east-1"));
+    dispatch.UseAwsSqs(sqs => sqs.UseRegion("us-east-1"));
     dispatch.UseGooglePubSub(pubsub => pubsub.ProjectId("my-project"));
 });
 ```
@@ -662,8 +662,8 @@ services.AddDispatch(dispatch =>
     dispatch.UsePoisonMessageHandling(options =>
     {
         options.MaxRetryAttempts = 5;
-        options.EnableAlerting = true;
-        options.AlertThreshold = 10;
+        options.Alerting.EnableAlerting = true;
+        options.Alerting.AlertThreshold = 10;
     });
 });
 ```

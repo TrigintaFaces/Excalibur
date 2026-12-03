@@ -73,7 +73,7 @@ var result = await sender.SendAsync(
     TransportMessage.FromString("no-correlation"),
     CancellationToken.None);
 
-result.Succeeded.ShouldBeFalse();
+result.IsSuccess.ShouldBeFalse();
 ```
 
 The `OnSend` callback receives each `TransportMessage` and returns a `SendResult`. The message is still recorded in `SentMessages` regardless of the result.
@@ -275,7 +275,7 @@ first.Action.ShouldBe(MessageAction.Acknowledge);
 
 Combine the test harness with transport test doubles to test a full pipeline that sends messages to a transport:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Testing;
 using Excalibur.Dispatch.Testing.Transport;

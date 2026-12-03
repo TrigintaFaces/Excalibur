@@ -407,8 +407,24 @@ src_written_columns() {
 
     {
         # SET / WHERE param form:  col = @Param | :Param
+        #
+        # The leading class excludes `.` as well as `@`. Entering the block on `{tvar}` scopes it to
+        # the mapped table, but a block may still NAME other tables -- a join, or an EXISTS subquery
+        # -- and their columns arrive alias-qualified (`r.ClaimIdentity`). With `.` treated as a
+        # boundary, the qualifier was consumed and the foreign column was attributed to the mapped
+        # table: four compliance destruction tables were reported DRIFTED against a published DDL
+        # that matches the store's own CREATE TABLE exactly, because `r.ClaimIdentity`,
+        # `r.DataSubjectIdHash` and `o.TenantId` -- columns of the REQUESTS table -- appear in blocks
+        # that join the destruction tables. This is the alias-qualified case of the false-positive
+        # class this function's header already warns about.
+        #
+        # Excluding every qualified reference also drops own-table columns written as `d.KeyHandle`,
+        # so this recovers FEWER columns than before. That direction is the safe one: an unrecovered
+        # column trips the non-vacuity floor, which announces a REFUSE (a coverage statement), while
+        # a foreign column admitted here accuses a correct shipped DDL of drift. The INSERT
+        # paren-list and MERGE arms below are unaffected -- neither form qualifies its columns.
         printf '%s\n' "$blocktext" \
-            | sql_grep -oE '(^|[^@A-Za-z_])[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*[^=>[:space:]]' \
+            | sql_grep -oE '(^|[^@.A-Za-z_])[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*[^=>[:space:]]' \
             | sed -E 's/^[^A-Za-z_]//' \
             | sed -E 's/[[:space:]]*=.*$//' || return "$E_REFUSE"
 

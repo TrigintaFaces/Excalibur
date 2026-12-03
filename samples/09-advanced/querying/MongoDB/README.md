@@ -6,7 +6,7 @@ Demonstrates all capabilities of the `Excalibur.Data.MongoDB` package.
 
 | # | Capability | API |
 |---|-----------|-----|
-| 1 | DI Registration | `AddExcaliburMongoDb(Action<MongoDbProviderOptions>)` |
+| 1 | DI Registration | `AddExcaliburMongoDb(Action<IMongoDBDataBuilder>)` |
 | 2 | CRUD Operations | `MongoDbPersistenceProvider.GetCollection<T>()` + MongoDB driver |
 | 3 | Aggregation Pipeline | `MongoAggregationBuilder<T>` with `Match`, `Group`, `Sort`, `Limit` |
 | 4 | Transaction Support | `IPersistenceProviderTransaction.CreateTransactionScope()` |
@@ -50,10 +50,16 @@ The sample reads from `appsettings.json`:
 You can also configure options inline via `AddExcaliburMongoDb`:
 
 ```csharp
-builder.Services.AddExcaliburMongoDb(options =>
+using Excalibur.Data.MongoDB;
+
+// The builder configures the connection; SSL, retry and pooling live on
+// MongoDbProviderOptions and are set through the options system.
+builder.Services.AddExcaliburMongoDb(mongo => mongo
+    .ConnectionString("mongodb://localhost:27017")
+    .DatabaseName("ExcaliburSample"));
+
+builder.Services.Configure<MongoDbProviderOptions>(options =>
 {
-    options.ConnectionString = "mongodb://localhost:27017";
-    options.DatabaseName = "ExcaliburSample";
     options.UseSsl = false;
     options.RetryCount = 3;
     options.Pooling = new MongoDbPoolingOptions

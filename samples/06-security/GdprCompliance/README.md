@@ -140,7 +140,7 @@ justification and its period.
 builder.Services.AddErasureRetention(new ErasureRetention
 {
     AggregateType   = nameof(SalesRecord),          // matched ordinally against the stored type name
-    TenantId        = TenantScope.UntenantedSentinel, // this deployment is not multi-tenant
+    Tenant          = TenantScope.UntenantedSentinel, // this deployment is not multi-tenant
     Basis           = LegalHoldBasis.LegalObligation,
     Justification   = "Vehicle sales records are kept for six years under the tax code's "
                     + "record-keeping requirement and for product-recall traceability.",

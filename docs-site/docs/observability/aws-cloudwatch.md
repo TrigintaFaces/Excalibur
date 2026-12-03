@@ -43,8 +43,8 @@ builder.Services.AddDispatch(dispatch =>
     dispatch.UseObservability(options =>
     {
         options.Enabled = true;
-        options.ServiceName = "my-dispatch-service";
-        options.ServiceVersion = "1.0.0";
+        options.Export.ServiceName = "my-dispatch-service";
+        options.Export.ServiceVersion = "1.0.0";
     });
 });
 ```
@@ -63,9 +63,11 @@ builder.Services.AddDispatch(dispatch =>
   "Dispatch": {
     "Observability": {
       "Enabled": true,
-      "ServiceName": "my-dispatch-service",
-      "ServiceVersion": "1.0.0",
-      "OtlpEndpoint": "https://otlp.amazonaws.com"
+      "Export": {
+        "ServiceName": "my-dispatch-service",
+        "ServiceVersion": "1.0.0",
+        "OtlpEndpoint": "https://otlp.amazonaws.com"
+      }
     }
   }
 }
@@ -187,7 +189,7 @@ public class Function
         services.AddDispatch(dispatch =>
         {
             dispatch.AddHandlersFromAssembly(typeof(Function).Assembly);
-            dispatch.UseObservability(obs => obs.ServiceName = "order-processor");
+            dispatch.UseObservability(obs => obs.Export.ServiceName = "order-processor");
         });
 
         services.AddAwsLambdaServerless();

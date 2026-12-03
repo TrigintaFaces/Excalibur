@@ -31,6 +31,9 @@ Health checks are critical for:
 ### ASP.NET Core Health Checks
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
+using Microsoft.AspNetCore.Builder;
 // Program.cs
 var builder = WebApplication.CreateBuilder(args);
 
@@ -64,6 +67,8 @@ Content-Type: application/json
 Monitor Excalibur pipeline health:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class DispatcherHealthCheck : IHealthCheck
 {
     private readonly IDispatcher _dispatcher;
@@ -216,6 +221,8 @@ dotnet add package AspNetCore.HealthChecks.UI.InMemory.Storage
 ```
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 // Program.cs
 builder.Services
     .AddHealthChecks()
@@ -255,6 +262,8 @@ Access UI at: `https://localhost:5001/health-ui`
 Return detailed JSON with component status:
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 app.MapHealthChecks("/health/detailed", new HealthCheckOptions
 {
     ResponseWriter = async (context, report) =>
@@ -378,6 +387,7 @@ builder.Services.AddHealthChecks()
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 builder.Services.AddHealthChecks()
     .AddExcaliburHealthChecks()
     .AddSqlServer(connectionString, name: "sql-server", tags: new[] { "db" })
@@ -393,6 +403,8 @@ exactly the checks your application needs. Every method lives in the
 accepts the same optional arguments:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 AddXHealthCheck(
     string name = "<default>",                       // health check name
     HealthStatus? failureStatus = null,              // status reported on failure (default: Unhealthy)
@@ -523,6 +535,9 @@ spec:
 
 **Liveness endpoint:**
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 // Only check critical components
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy())
@@ -562,6 +577,7 @@ spec:
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 builder.Services.AddHealthChecks()
     .AddExcaliburHealthChecks()
     .AddSqlServer(connectionString, tags: new[] { "ready" })
@@ -669,6 +685,8 @@ gcloud compute backend-services create dispatch-api-backend \
 Create domain-specific health checks:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class AggregateLoadHealthCheck : IHealthCheck
 {
     private readonly IEventSourcedRepository<Order> _repository;
@@ -780,6 +798,8 @@ The health check reports whether this instance is the current leader and include
 Add metrics to health check responses:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class PerformanceHealthCheck : IHealthCheck
 {
     private readonly ILogger<PerformanceHealthCheck> _logger;
@@ -840,6 +860,8 @@ public class PerformanceHealthCheck : IHealthCheck
 ## Testing Health Checks
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class DispatcherHealthCheckTests
 {
     [Fact]
@@ -917,6 +939,8 @@ builder.Services.Configure<HealthCheckPublisherOptions>(options =>
 ### 3. Avoid Expensive Operations
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 // BAD - Loads entire aggregate
 public async Task<HealthCheckResult> CheckHealthAsync(
     HealthCheckContext context,
@@ -940,6 +964,8 @@ public async Task<HealthCheckResult> CheckHealthAsync(
 ### 4. Include Meaningful Data
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 return HealthCheckResult.Degraded(
     "High memory usage",
     data: new Dictionary<string, object>
@@ -955,6 +981,8 @@ return HealthCheckResult.Degraded(
 For expensive checks, cache results:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class CachedHealthCheck : IHealthCheck
 {
     private readonly IHealthCheck _innerCheck;

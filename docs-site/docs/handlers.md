@@ -25,7 +25,7 @@ Action handlers process actions (commands and queries) dispatched through the pi
 
 Use `IActionHandler<TAction>` for commands that don't return data:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
 public record CreateOrderAction(string CustomerId, List<string> Items) : IDispatchAction;
@@ -61,7 +61,7 @@ public class CreateOrderHandler : IActionHandler<CreateOrderAction>
 
 Use `IActionHandler<TAction, TResult>` for queries that return data:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
 public record GetOrderAction(Guid OrderId) : IDispatchAction<Order>;
@@ -89,7 +89,7 @@ public class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 
 Event handlers subscribe to domain events for pub-sub messaging. Multiple handlers can process the same event.
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
 public record OrderCreatedEvent(Guid OrderId, string CustomerId, DateTime CreatedAt)
@@ -232,6 +232,8 @@ A handler receives the context of the message it is handling as a parameter. To 
 ### Top-Level vs Nested Dispatch
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class OrderController : ControllerBase
 {
     private readonly IDispatcher _dispatcher;
@@ -489,7 +491,7 @@ public class BatchImportHandler : IStreamConsumerHandler<DataRow>
 
 Use `IStreamTransformHandler<TInput, TOutput>` for stream-to-stream transformations:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 using System.Runtime.CompilerServices;
 
@@ -523,7 +525,7 @@ public class EnrichmentHandler : IStreamTransformHandler<CustomerRecord, Enriche
 
 Use `IProgressDocumentHandler<TDocument>` for long-running operations with progress reporting:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Delivery;
 
 public class PdfExportHandler : IProgressDocumentHandler<ExportDocument>

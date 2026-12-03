@@ -30,7 +30,14 @@ namespace Excalibur.Dispatch.Hosting.Grpc.Tests;
 /// Drives each Dispatch-mapped gRPC method through a real Kestrel host over HTTP/2 and a real gRPC
 /// client, so the binding, the marshallers, the dispatch and the status mapping are all on the path.
 /// </summary>
-[Trait("Category", "Integration")]
+// Category=Unit, deliberately, despite the real Kestrel host described above. The category selects a
+// JOB, not a style: the unit shards run (Category=Unit|Category=DependencyInjection) and the
+// integration legs run Category=Integration over the projects named in an integration solution filter.
+// This project appears in no such filter, so while these facts were tagged Integration they were
+// selected by NO job and had never executed -- 10 facts, green in 398ms. The host is loopback-only and
+// needs no container, emulator, credential or network egress, so the unit path is the honest home for
+// them. Retag this only together with adding the project to an integration filter, or it stops running.
+[Trait("Category", "Unit")]
 [Trait("Component", "Platform")]
 [SuppressMessage("Design", "CA1034", Justification = "Message and handler types are discovered by Dispatch.")]
 public sealed class DispatchGrpcEndpointsShould

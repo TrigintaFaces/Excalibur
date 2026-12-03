@@ -233,7 +233,7 @@ is_test_project() {
 }
 
 enumerate_expected() {
-    local out="$1" proj one enumerated_any=0 n
+    local out="$1" proj one enumerated_any=0 n probe
     : >"$out"
     while IFS= read -r proj; do
         proj="${proj%$'
@@ -247,8 +247,52 @@ enumerate_expected() {
         fi
         n="$(grep -cE '^[[:space:]]+[A-Za-z_][A-Za-z0-9_.]*\.[A-Za-z_][A-Za-z0-9_]*' "$one" || true)"
         if [ "$n" -eq 0 ]; then
+            # A ZERO UNDER A LEG-NARROWED FILTER IS NOT THE DEFECT THIS ARM EXISTS FOR.
+            #
+            # The refusal below was written when a shard ran under ONE filter, where a test project
+            # yielding nothing really was indistinguishable from one that had been skipped. Then a suite
+            # was split across jobs by namespace: a named leg appends
+            # `&FullyQualifiedName~<root><prefix>`, so it selects from the assembly holding that
+            # namespace and from NO other. Every other test project in the same solution filter then
+            # yields a legitimate zero, and this arm refused the whole leg for it.
+            #
+            # Measured on the dispatch shard, same project, same minute, with a control:
+            #   (Category=Integration|...)                                      -> 95 cases
+            #   the same filter plus the keymanagement leg's FQN clause          ->  0 cases
+            # Six named legs, two such projects, six refused jobs -- while the suite's complement leg
+            # ran those 95 cases exactly as intended. The projects were never skipped and nothing had
+            # lowered EXPECTED; the arm was asking a one-filter question of a many-filter shard.
+            #
+            # So the question is narrowed to the one this arm can still answer per leg: does the project
+            # contain any integration-trait test AT ALL? If yes, a zero here is this leg's narrowing and
+            # is reported, not refused. If no, the project is empty, miscategorised or its tests have
+            # vanished -- the original defect -- and it still refuses. An UNNARROWED filter keeps the
+            # original hard refusal, so the nightly and parent-shard paths are unchanged.
+            #
+            # PROVEN BOTH WAYS, by hand, because this branch needs dotnet and the --self-test block
+            # above is deliberately dotnet-free. Re-run these two if you change anything here:
+            #   LIVENESS  the dispatch shard under the keymanagement leg -> exit 0, with one note per
+            #             Oracle project per enumeration pass. It REFUSED before this branch existed.
+            #   SAFETY    a one-project filter naming a test project that holds NO integration-trait
+            #             test at all, under that same narrowed filter -> exit 3, with the refusal
+            #             below. Build the filter with an ABSOLUTE solution path: slnf_projects()
+            #             resolves projects against the .slnf's OWN directory, so a fixture written
+            #             outside the repo resolves to nothing, is skipped by is_test_project, and
+            #             refuses via the empty-population arm instead -- which looks like a pass of
+            #             this arm and is not one. Confirm the path resolves before believing it.
+            if printf '%s' "$FILTER" | grep -q 'FullyQualifiedName'; then
+                probe="$(mktemp)"
+                if dotnet test "$proj" --configuration Release --no-build --list-tests \
+                        --filter '(Category=Integration|Category=EndToEnd)' -m:1 >"$probe" 2>&1 &&
+                   [ "$(grep -cE '^[[:space:]]+[A-Za-z_][A-Za-z0-9_.]*\.[A-Za-z_][A-Za-z0-9_]*' "$probe" || true)" -gt 0 ]; then
+                    echo "note: $proj contributes 0 under this leg's narrowed filter and is not empty — it holds integration-trait tests this leg's namespace does not select. Another leg of this shard runs them."
+                    rm -f "$one" "$probe"
+                    continue
+                fi
+                rm -f "$probe"
+            fi
             rm -f "$one"
-            fail "$proj is a test project but enumerated 0 tests under the filter. A project that contributes nothing is indistinguishable from one that was skipped, and both lower EXPECTED silently."
+            fail "$proj is a test project but enumerated 0 tests under the filter, and 0 under the unnarrowed integration traits as well. A project that contributes nothing is indistinguishable from one that was skipped, and both lower EXPECTED silently."
         fi
         cat "$one" >>"$out"; rm -f "$one"
         enumerated_any=1

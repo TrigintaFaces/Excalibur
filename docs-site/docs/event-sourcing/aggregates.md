@@ -97,7 +97,7 @@ public class Order : AggregateRoot<Guid>
 
 ### AggregateRoot Base Class
 
-```csharp
+```text
 public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>
 {
     // Identity

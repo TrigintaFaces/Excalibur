@@ -277,6 +277,11 @@ public record OrderCreated(
 ```csharp
 public class OrderCreatedUpcaster : IMessageUpcaster<OrderCreatedV1, OrderCreated>
 {
+    // The version transition is required by the interface, and it is what lets the pipeline
+    // chain upcasters across multiple hops.
+    public int FromVersion => 1;
+    public int ToVersion => 2;
+
     public OrderCreated Upcast(OrderCreatedV1 source)
     {
         return new OrderCreated(

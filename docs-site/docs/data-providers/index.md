@@ -53,6 +53,8 @@ Excalibur provides a **unified data access abstraction** across SQL, document, a
 The fundamental database connection abstraction:
 
 ```csharp
+using System.Data;
+
 public interface IDb
 {
     IDbConnection Connection { get; }
@@ -83,6 +85,8 @@ See [Multi-Database Support](./multi-database.md) for registration patterns and 
 Transaction management for SQL providers:
 
 ```csharp
+using System.Data;
+
 public interface IUnitOfWork : IAsyncDisposable
 {
     IDbConnection Connection { get; }
@@ -154,6 +158,8 @@ Executing a data request is one of those optional capabilities, because it requi
 reachable through an `IDbConnection` — document, key-value and search stores are not:
 
 ```csharp
+using System.Data;
+
 public interface IDataRequestExecutor
 {
     Task<TResult> ExecuteAsync<TResult>(

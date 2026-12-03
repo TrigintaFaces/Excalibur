@@ -75,6 +75,7 @@ ProcessOrder (custom span)
 
 ```csharp
 using var activity = DispatchActivitySource.Instance.StartActivity("MyOperation");
+using System.Diagnostics;
 activity?.SetTag("custom.tag", "value");
 activity?.AddEvent(new ActivityEvent("ImportantEvent"));
 
@@ -117,8 +118,8 @@ var context = DispatchContextInitializer.CreateDefaultContext();
 
 if (Activity.Current != null)
 {
-    context.Properties["TraceId"] = Activity.Current.TraceId.ToString();
-    context.Properties["SpanId"] = Activity.Current.SpanId.ToString();
+    context.Items["TraceId"] = Activity.Current.TraceId.ToString();
+    context.Items["SpanId"] = Activity.Current.SpanId.ToString();
 }
 
 await dispatcher.DispatchAsync(myEvent, context);

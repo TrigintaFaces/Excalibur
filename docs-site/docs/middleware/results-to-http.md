@@ -43,7 +43,7 @@ All methods share a ProblemDetails-aware failure mapping:
 
 ### Complete Example: Minimal API Endpoints
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
 var app = builder.Build();

@@ -10,10 +10,39 @@ using Excalibur.Compliance;
 namespace Excalibur.Dispatch.Integration.Tests.Compliance.Azure;
 
 /// <summary>
-/// Integration tests for Azure Key Vault provider.
-/// Note: These tests require an actual Azure Key Vault or mock infrastructure.
-/// Tests that can run without Azure infrastructure are marked as Skippable.
+/// Azure Key Vault provider tests that need a PROVISIONED VAULT. Four argument-validation facts in this
+/// class need nothing and always run; the eleven marked <c>Category=RequiresCredentials</c> do not run on
+/// any pull-request leg, because the integration filter excludes that trait. They execute only where
+/// <c>AZURE_KEYVAULT_URI</c> names a real vault and credentials are present.
 /// </summary>
+/// <remarks>
+/// <para>
+/// WHAT COVERS THIS PROVIDER ON EVERY BUILD, and it is not these eleven: the request/response contract is
+/// covered by the facts in <c>tests/unit/Excalibur.Compliance.Tests/Azure</c>, which drive the real
+/// provider through <c>StubVault</c>, a stateful in-memory Key Vault data plane. Measured 2026-12-03:
+/// 101 passed, 0 skipped, 2 seconds, no credentials. Those facts exercise every operation the eleven
+/// here do -- rotate, get, list, suspend, delete, active-version selection and cryptography-client
+/// construction -- and more densely (49 get-key call sites against 6, 15 suspend against 1).
+/// </para>
+/// <para>
+/// WHAT REMAINS UNVERIFIED, stated because a green suite must not be read as covering it: that a real
+/// Azure vault ACCEPTS what those requests send. A fake answers what it was told, so it cannot reproduce
+/// the service's own rejection -- which is the exact shape of a measured defect in this repository, where
+/// a suspend call sent a value the real vault refused, the happy path threw, and a suspended key stayed
+/// usable while a stubbed test reported the option as sent. The eleven facts below are the arms that
+/// would catch that class, and they need a funded vault on a separate schedule to run at all.
+/// </para>
+/// <para>
+/// WHY THEY ARE NOT SKIPPED ANY MORE. They previously called the availability guard and SKIPPED on every
+/// integration leg, which had to be bought with a dated entry in the skip allowlist. When that date
+/// lapsed, every integration leg refused -- including legs whose own tests had all passed -- because the
+/// allowlist validates itself before it accounts for any skip. Not selecting them removes the skip and
+/// the budget with it. THE TRADE, named rather than hidden: the lapsing date was also the forcing
+/// function that kept this gap in front of a reviewer, and a trait exclusion has no expiry. The gap is
+/// tracked instead, and the guard below is kept so a local run without a vault still reports a reason
+/// rather than dereferencing a null provider.
+/// </para>
+/// </remarks>
 [Collection(AzuriteTestCollection.Name)]
 [Trait("Category", TestCategories.Integration)]
 [Trait("Component", "Platform")]

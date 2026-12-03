@@ -56,7 +56,7 @@ public record OrderShippedEvent(
 
 Use `IEventHandler<TEvent>` to handle events. Multiple handlers can process the same event:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
 // Handler 1: Send confirmation email
@@ -212,6 +212,7 @@ Here's a minimal working example:
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDispatch();

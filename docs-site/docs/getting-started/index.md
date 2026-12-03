@@ -35,7 +35,7 @@ public record GetOrderAction(Guid OrderId) : IDispatchAction<Order>;
 
 Handlers process actions. Use `IActionHandler<TAction>` for commands or `IActionHandler<TAction, TResult>` for queries.
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
 // Handler for action without return value
@@ -125,9 +125,10 @@ If you keep handlers in a separate class library, name it explicitly:
 
 Inject `IDispatcher` and send messages. No explicit context is needed — the framework manages context automatically:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
+using Microsoft.AspNetCore.Mvc;
 public class OrderController : ControllerBase
 {
     private readonly IDispatcher _dispatcher;
@@ -185,6 +186,7 @@ dotnet add package Excalibur.Dispatch.Hosting.AspNetCore
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDispatch();

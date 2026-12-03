@@ -223,12 +223,10 @@ dotnet add package Excalibur.AuditLogging.Splunk
 services.AddAuditLogging();
 
 // With options callback
-services.AddSplunkAuditExporter(options =>
-{
-    options.HecEndpoint = "https://splunk.example.com:8088";
-    options.Token = "your-hec-token";
-    options.Index = "audit";
-});
+services.AddSplunkAuditExporter(splunk => splunk
+    .HecEndpoint("https://splunk.example.com:8088")
+    .HecToken("your-hec-token")
+    .Index("audit"));
 
 // Or from configuration section
 services.AddSplunkAuditExporter(configurationSection: "Splunk");

@@ -23,13 +23,16 @@ This package is included in the following metapackages:
 ## Usage
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+
 // Simple registration
 services.AddPostgresSagaStore("Host=localhost;Database=myapp;");
 
 // Via ISagaBuilder
 services.AddExcalibur(x => x.AddSagas(saga =>
 {
-    saga.UsePostgres("Host=localhost;Database=myapp;");
+    // UsePostgres takes a builder, not a connection string.
+    saga.UsePostgres(pg => pg.ConnectionString("Host=localhost;Database=myapp;"));
 }));
 
 // With options

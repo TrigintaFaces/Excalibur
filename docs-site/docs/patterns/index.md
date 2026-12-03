@@ -75,6 +75,9 @@ Most production systems use **Outbox + Inbox** together: Outbox on the sender si
 The outbox pattern ensures messages are published reliably by storing them in the same transaction as your domain changes.
 
 ```csharp
+using Dapper; // ExecuteAsync below is Dapper's IDbConnection extension
+
+using System.Data;
 // Configure outbox with the fluent builder
 services.AddDispatch(dispatch =>
 {
@@ -98,16 +101,21 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 
     public async ValueTask HandleAsync(CreateOrderAction action, IMessageContext context, CancellationToken ct)
     {
-        using var transaction = await _db.BeginTransactionAsync(ct);
+        // IDb exposes the connection; transactions and commands go through it (Dapper here).
+        await _db.OpenAsync(ct);
+        using var transaction = _db.Connection.BeginTransaction();
 
         // Save domain changes
         var order = new Order { /* ... */ };
-        await _db.ExecuteAsync(new InsertOrderRequest(order), ct);
+        await _db.Connection.ExecuteAsync(
+            "INSERT INTO orders (id) VALUES (@Id)",
+            new { order.Id },
+            transaction);
 
         // Store message in outbox (same transaction)
         await _outbox.AddAsync(new OrderCreatedEvent(order.Id), ct);
 
-        await transaction.CommitAsync(ct);
+        transaction.Commit();
         // Message will be published by background processor
     }
 }
@@ -173,6 +181,8 @@ public record ProcessReportAction(
 Patterns can be combined for maximum reliability:
 
 ```csharp
+using System.Security.Claims;
+
 // Register Dispatch with the builder
 services.AddDispatch(dispatch =>
 {

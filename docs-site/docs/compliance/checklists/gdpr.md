@@ -91,6 +91,7 @@ Data subjects have the right to obtain erasure of personal data without undue de
 ```csharp
 using Excalibur.Compliance;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add GDPR erasure services
@@ -227,6 +228,8 @@ your own database and keep that result as your evidence.
 **Create Erasure Endpoint:**
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class ErasureController : ControllerBase
 {
     private readonly IErasureService _erasureService;
@@ -382,6 +385,8 @@ Erasure rights do not apply when processing is necessary for legal compliance, l
 **Create Legal Hold Endpoint:**
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class LegalHoldController : ControllerBase
 {
     private readonly ILegalHoldService _legalHoldService;

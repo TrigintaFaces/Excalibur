@@ -158,8 +158,9 @@ public sealed class RegisterPatientHandler
     private readonly IDispatcher _dispatcher;
 
     public async ValueTask<RegisterPatientResult> HandleAsync(
+        RegisterPatientCommand action,
         IMessageContext context,
-        RegisterPatientCommand action, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         var id = Guid.NewGuid();
         // ... save patient ...
@@ -186,8 +187,9 @@ public sealed class PatientRegisteredNotificationHandler
     private readonly INotificationService _notifications;
 
     public async ValueTask HandleAsync(
+        PatientRegistered eventMessage,
         IMessageContext context,
-        PatientRegistered eventMessage, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         await _notifications.SendAsync(
             $"patient-{eventMessage.PatientId}",
@@ -217,6 +219,10 @@ No need for policy configuration in the endpoint registration -- the attribute o
 Each slice registers its own routes via an extension method on `IEndpointRouteBuilder`:
 
 ```csharp
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;   // WithTags and the other OpenAPI metadata extensions live here
+
 public static class PatientsEndpoints
 {
     public static RouteGroupBuilder MapPatientsEndpoints(this IEndpointRouteBuilder endpoints)

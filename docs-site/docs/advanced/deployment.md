@@ -64,6 +64,9 @@ ENTRYPOINT ["dotnet", "MyApp.dll"]
 Configure ASP.NET Core health checks for Kubernetes probes:
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
+using Microsoft.AspNetCore.Builder;
 // Program.cs
 var builder = WebApplication.CreateBuilder(args);
 
@@ -322,7 +325,7 @@ public class Function
             dispatch.AddHandlersFromAssembly(typeof(Function).Assembly);
             dispatch.UseAwsSqs(sqs =>
             {
-                sqs.Region("us-east-1");
+                sqs.UseRegion("us-east-1");
             });
         });
 

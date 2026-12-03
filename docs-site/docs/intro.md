@@ -119,6 +119,7 @@ This is the entire application. Copy it as-is.
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Auto-discovers handlers in this assembly.

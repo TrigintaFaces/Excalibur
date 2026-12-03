@@ -32,7 +32,7 @@ Event-sourced aggregates are tested using the Given-When-Then pattern:
 ```csharp
 new AggregateTestFixture<OrderAggregate>()
     .Given(/* historical events */)
-    .When(/* command to execute */)
+    .When(aggregate => { /* command to execute */ })
     .Then()
     .ShouldRaise<ExpectedEvent>();
 ```

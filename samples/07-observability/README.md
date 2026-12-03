@@ -96,6 +96,7 @@ builder.Services.AddOpenTelemetry()
 
 ```csharp
 using var activity = DispatchActivitySource.Instance.StartActivity("ProcessOrder");
+using System.Diagnostics;
 activity?.SetTag("order.id", orderId);
 activity?.AddEvent(new ActivityEvent("ValidationComplete"));
 
@@ -115,6 +116,8 @@ catch (Exception ex)
 ### Health Check Registration
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 builder.Services.AddHealthChecks()
     .AddCheck<DispatchPipelineHealthCheck>("dispatch_pipeline", tags: ["ready"])
     .AddCheck<MemoryHealthCheck>("memory", tags: ["live"]);

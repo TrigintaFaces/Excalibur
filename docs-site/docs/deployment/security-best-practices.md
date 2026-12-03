@@ -69,7 +69,7 @@ app.UseAuthorization();
 
 ### Excalibur Permission-Based Authorization
 
-```csharp ignore
+```csharp
 using Excalibur.A3.Authorization;
 
 // Define protected action
@@ -100,6 +100,8 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Order
 ### API Key Authentication (Simple Scenarios)
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 // Middleware for API key validation
 public class ApiKeyMiddleware
 {
@@ -393,7 +395,8 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateOrderCommandValidator
 // Dispatch with validation pipeline
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.AddPipeline("default", pipeline => pipeline.UseValidation());
+    // UseValidation is a dispatch-builder extension, not a pipeline-builder one.
+    dispatch.UseValidation();
 });
 ```
 
@@ -618,6 +621,8 @@ app.UseCsp(opts => opts
 ### Excalibur Audit Logging
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 // Configure audit logging with persistent store for production
 builder.Services.AddSqlServerAuditStore(options =>
 {
@@ -663,6 +668,8 @@ public class OrderService
 ### Security Event Logging
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 // Log authentication failures
 public class AuthenticationEventsHandler
 {

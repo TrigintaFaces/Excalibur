@@ -8,31 +8,39 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Excalibur.LeaderElection.Tests.InMemory;
 
 /// <summary>
-/// Binds mutual exclusion against a <i>stale releaser</i>: a candidate that observes itself leader and
-/// then relinquishes must remove <b>its own</b> leadership record, never whichever record occupies the
-/// resource at the moment of removal.
+/// Binds the <i>liveness</i> half of release: a candidate that relinquishes must actually free the
+/// resource, and the next candidate must be told it leads.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The invariant: <b>of N candidates contending for one resource, at most one observes itself to be
-/// leader at any instant.</b> This provider has no lease expiry and no fencing token, so the
-/// expiry-plus-grace window that the guarantee permits elsewhere does not exist here — any interleaving
-/// that produces two self-observed leaders violates it outright, and nothing downstream ever corrects it.
+/// The invariant this provider maintains is <b>a published tenure is the record</b>: for every candidate,
+/// a non-null published tenure implies the resource's record is that same object — so at most one
+/// candidate believes it leads. There is no lease expiry and no grace window here, so nothing downstream
+/// would ever correct a violation; it is absorbing.
 /// </para>
 /// <para>
-/// The interleaving that breaks it, with a removal that does not compare the value:
-/// candidate A holds the resource and two of its own release paths run concurrently (a shutdown and a
-/// dispose, or a shutdown and an unhealthy step-down). Both read "I am the leader". The first removes A's
-/// record; candidate B acquires the now-free resource and is told it became leader. The second release
-/// then removes <i>B's</i> record — a record it never read. B is never told it lost anything, so it goes
-/// on believing it leads, while the resource is free for candidate C to acquire and be told the same.
+/// Exactly three things preserve it, and changing any one of them reopens the hazard: the acquisition is
+/// a <b>conditional insert the loser fails</b>; the publish is <b>guarded by a read of the record inside
+/// the same critical section</b>; and the release <b>removes the record and clears the belief in one
+/// critical section</b>. The compare-and-remove in the release is a structural guard rather than a defence
+/// against an interleaving — it is what keeps the invariant true even if the belief-clearing stops sharing
+/// that critical section.
 /// </para>
 /// <para>
-/// The read and the removal are adjacent instructions with no interposition point, so these arms drive
-/// the window by contention rather than by ordering: a spin of fresh candidates contends for the
-/// resource across the release race, and a violation is recorded whenever two candidates simultaneously
-/// hold an unrevoked belief that they lead. See the file's liveness arms — a release predicate can be
-/// tightened until it never releases at all, and every safety arm here would still pass.
+/// <b>This file previously described a reachable hazard here and hunted it 200,000 times per arm. The
+/// hazard was not reachable.</b> Because the belief is cleared in the same critical section that removes
+/// the record, two releases by one candidate serialize and the second returns before reaching the removal
+/// at all — so the "second release removes a successor's record" scenario cannot occur, and a key-only
+/// removal is <i>equivalent</i> to the compare-and-remove in every reachable state. No iteration count
+/// could have found it. The safety property is now bound where it can actually be observed, at the
+/// shared-store boundary, by
+/// <c>InMemoryExactOwnershipShould.NeverRemoveASuccessorsRecordWhenAPublishedIncumbentFinallyReleases</c>,
+/// which constructs the forbidden state by hand and goes red on that mutant in milliseconds.
+/// </para>
+/// <para>
+/// What remains here is liveness, and it is not decoration: a release predicate can be tightened until it
+/// never releases at all, which satisfies every safety assertion about this seam while wedging leadership
+/// shut forever. These four arms are what fail in that case.
 /// </para>
 /// </remarks>
 [Trait("Category", "Unit")]
@@ -40,45 +48,37 @@ namespace Excalibur.LeaderElection.Tests.InMemory;
 public sealed class InMemoryLeaderElectionStaleReleaseShould
 {
 	private const string Resource = "stale-release-resource";
-	private const int RaceIterations = 200_000;
 
-	[Fact]
-	public async Task NeverLeaveTwoCandidatesBelievingTheyLead_WhenTwoOfTheLeadersOwnReleasePathsRace()
-	{
-		var violations = new List<int>();
-
-		for (var iteration = 0; iteration < RaceIterations; iteration++)
-		{
-			if (await RunReleaseRaceAsync(alsoStepDownUnhealthy: false))
-			{
-				violations.Add(iteration);
-			}
-		}
-
-		violations.ShouldBeEmpty(
-			$"mutual exclusion broke on {violations.Count} of {RaceIterations} iterations: two candidates each "
-			+ "held an unrevoked belief that they led, because the outgoing leader's second release removed a "
-			+ "successor's record instead of its own");
-	}
-
-	[Fact]
-	public async Task NeverLeaveTwoCandidatesBelievingTheyLead_WhenShutdownRacesTheUnhealthyStepDown()
-	{
-		var violations = new List<int>();
-
-		for (var iteration = 0; iteration < RaceIterations; iteration++)
-		{
-			if (await RunReleaseRaceAsync(alsoStepDownUnhealthy: true))
-			{
-				violations.Add(iteration);
-			}
-		}
-
-		violations.ShouldBeEmpty(
-			$"mutual exclusion broke on {violations.Count} of {RaceIterations} iterations: the unhealthy "
-			+ "step-down and the shutdown are separate release paths and neither excludes the other, so one "
-			+ "of them removed a successor's leadership record");
-	}
+	// -------------------------------------------------------------------------------------------------
+	// TWO SAFETY ARMS WERE REMOVED FROM HERE, and what they were is worth more than what they asserted.
+	//
+	// They looped a release race 200,000 times each, hunting the interleaving the class summary used to
+	// describe: an outgoing leader's second release removing a successor's record. Both were measured and
+	// both were vacuous, at both ends:
+	//
+	//   COST. At 2,000 iterations the pair ran over seven minutes without completing on a dev machine;
+	//   the sibling file records the same workload at ~30s locally and 443s on the CI runner. Against a
+	//   5-minute per-test blame budget, 200,000 is roughly twelve hours for one arm -- so these never
+	//   completed in CI. They were blame-killed, which is a FALSE GREEN at assembly level (a blame kill
+	//   is not a test failure, so the assembly still printed "Failed: 0") and it took the four liveness
+	//   arms below down with it.
+	//
+	//   DISCRIMINATION. Replacing the release's compare-and-remove with a key-only removal -- the exact
+	//   defect they existed to catch -- left them GREEN at a count that completes. The mutant was not
+	//   merely missed; it is EQUIVALENT in every reachable state, because the release clears the
+	//   candidate's belief inside the same critical section that removes the record. Two releases by one
+	//   candidate therefore serialize, and the second returns before reaching the removal. The scenario
+	//   was unreachable, so no iteration count could ever have found it.
+	//
+	//   Their verdict could not discriminate anything either: `believesItLeads && !IsLeader` reads a flag
+	//   set on the notification worker thread that the arms never drained, so the left conjunct was
+	//   usually false whatever the resource state was.
+	//
+	// The property is now bound deterministically, in milliseconds, by
+	// InMemoryExactOwnershipShould.NeverRemoveASuccessorsRecordWhenAPublishedIncumbentFinallyReleases --
+	// which has to MANUFACTURE the state at the shared-store boundary precisely because production cannot
+	// reach it, and which goes RED on the key-only mutant in 2ms.
+	// -------------------------------------------------------------------------------------------------
 
 	// -------------------------------------------------------------------------------------------------
 	// Liveness: a release must still release. A predicate tightened until it never removes anything
@@ -158,78 +158,6 @@ public sealed class InMemoryLeaderElectionStaleReleaseShould
 		follower.Dispose();
 
 		leader.IsLeader.ShouldBeTrue("a candidate that never led must not evict the incumbent on the way out");
-	}
-
-	// -------------------------------------------------------------------------------------------------
-
-	/// <summary>
-	/// Runs one release race and reports whether two candidates were left simultaneously believing they
-	/// lead. A candidate "believes it leads" from the moment it is told it became leader until it is told
-	/// it lost leadership — which is the only signal a consumer has, since this provider never expires a
-	/// tenure on its own.
-	/// </summary>
-	private static async Task<bool> RunReleaseRaceAsync(bool alsoStepDownUnhealthy)
-	{
-		var state = new InMemoryLeaderElectionSharedState();
-
-		var incumbent = Candidate("incumbent", state, stepDownWhenUnhealthy: alsoStepDownUnhealthy);
-		var successor = Candidate("successor", state);
-
-		// The successor believes it leads from the moment it is told it became leader until it is told it
-		// lost leadership. That belief is the only signal a consumer has: this provider never expires a
-		// tenure, so nothing else will ever revoke it.
-		var successorBelievesItLeads = false;
-		successor.BecameLeader += (_, _) => successorBelievesItLeads = true;
-		successor.LostLeadership += (_, _) => successorBelievesItLeads = false;
-
-		// A supervisor starting a replacement the moment the incumbent announces it stepped down. This
-		// runs inline on whichever release path removed the record, so the successor acquires inside the
-		// window between the incumbent's two releases rather than waiting to stumble into it.
-		var successorStarted = 0;
-		incumbent.LostLeadership += (_, _) =>
-		{
-			if (Interlocked.Exchange(ref successorStarted, 1) == 0)
-			{
-				_ = successor.StartAsync(CancellationToken.None);
-			}
-		};
-
-		await incumbent.StartAsync(CancellationToken.None);
-		incumbent.IsLeader.ShouldBeTrue();
-
-		using (var barrier = new Barrier(2))
-		{
-			var first = Task.Run(async () =>
-			{
-				barrier.SignalAndWait();
-				await incumbent.StopAsync(CancellationToken.None);
-			});
-
-			var second = Task.Run(async () =>
-			{
-				barrier.SignalAndWait();
-				if (alsoStepDownUnhealthy)
-				{
-					await incumbent.UpdateHealthAsync(isHealthy: false, metadata: null, CancellationToken.None);
-				}
-				else
-				{
-					incumbent.Dispose();
-				}
-			});
-
-			await Task.WhenAll(first, second);
-		}
-
-		// The violation: the successor was told it became leader, was never told otherwise, and yet the
-		// resource no longer carries its record — so it believes it leads while the resource sits free for
-		// the next candidate to acquire and be told exactly the same thing.
-		var violated = successorBelievesItLeads && !successor.IsLeader;
-
-		successor.Dispose();
-		incumbent.Dispose();
-
-		return violated;
 	}
 
 	private static InMemoryLeaderElection Candidate(

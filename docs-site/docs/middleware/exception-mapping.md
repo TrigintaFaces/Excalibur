@@ -108,13 +108,11 @@ dispatch.WithExceptionMapping(mapping =>
 The exception mapping middleware catches exceptions and converts them to `IMessageResult.Failure`:
 
 ```csharp
-dispatch.AddPipeline("default", pipeline =>
-{
-    pipeline.UseTracing();           // First: set up tracing context
-    pipeline.UseExceptionMapping();  // Second: catch exceptions early
-    pipeline.UseValidation();        // Validation before processing
-    pipeline.UseAuthorization();     // Authorization checks
-});
+// Each Use* call appends to the default pipeline in call order.
+dispatch.UseTracing();           // First: set up tracing context
+dispatch.UseExceptionMapping();  // Second: catch exceptions early
+dispatch.UseValidation();        // Validation before processing
+dispatch.UseAuthorization();     // Authorization checks
 ```
 
 The middleware:
@@ -226,8 +224,9 @@ mapping.Map<TaskCanceledException>(ex => new MessageProblemDetails
 public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
     public async ValueTask<Order> HandleAsync(
+        GetOrderAction action,
         IMessageContext context,
-        GetOrderAction action, CancellationToken ct)
+        CancellationToken ct)
     {
         try
         {
@@ -248,8 +247,9 @@ public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
 {
     public async ValueTask<Order> HandleAsync(
+        GetOrderAction action,
         IMessageContext context,
-        GetOrderAction action, CancellationToken ct)
+        CancellationToken ct)
     {
         // Just return the result - framework wraps it in IMessageResult
         // DbException automatically mapped to problem details by middleware
@@ -316,6 +316,8 @@ catch (DispatchException ex)
 The `IExceptionMapper` service can be injected directly for advanced scenarios:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class ErrorController : ControllerBase
 {
     private readonly IExceptionMapper _mapper;

@@ -69,9 +69,9 @@ services.Configure<GooglePubSubOptions>("google-pubsub", options =>
     options.Connection.SubscriptionId = "dispatch-events-sub";
 
     options.Subscriber.MaxPullMessages = 100;
-    options.Subscriber.AckDeadlineSeconds = 60;
-    options.Subscriber.EnableAutoAckExtension = true;
-    options.Subscriber.MaxConcurrentAcks = 10;
+    options.Subscriber.MaxPayloadBytes = 10 * 1024 * 1024;
+    options.Subscriber.EnableMessageOrdering = true;
+    options.Subscriber.EnableExactlyOnceDelivery = true;
 });
 ```
 
@@ -174,18 +174,18 @@ services.AddGooglePubSubTransport("events", pubsub =>
           .EnableDeadLetter("dispatch-events-dlq")
           .ConfigureOptions(options =>
           {
-              options.AutoApplyDeadLetterPolicy = true;   // attach the policy at startup
-              options.DeadLetterMaxDeliveryAttempts = 5;  // attempts before dead-lettering
+              options.Subscriber.DeadLetter.AutoApplyPolicy = true;      // attach at startup
+              options.Subscriber.DeadLetter.MaxDeliveryAttempts = 5;     // attempts before DLQ
           });
 });
 ```
 
-The policy is applied only when `AutoApplyDeadLetterPolicy` is enabled, a dead letter topic is configured, and a subscription id is set. `DeadLetterMaxDeliveryAttempts` controls how many delivery attempts occur before a message is dead-lettered.
+The policy is applied only when `Subscriber.DeadLetter.AutoApplyPolicy` is enabled, a dead letter topic is configured, and a subscription id is set. `Subscriber.DeadLetter.MaxDeliveryAttempts` controls how many delivery attempts occur before a message is dead-lettered.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `AutoApplyDeadLetterPolicy` | `bool` | `false` | Attaches the configured dead letter policy to the subscription at startup. |
-| `DeadLetterMaxDeliveryAttempts` | `int` | `5` | Delivery attempts before a message is dead-lettered (applies when auto-apply is enabled). |
+| `Subscriber.DeadLetter.AutoApplyPolicy` | `bool` | `false` | Attaches the configured dead letter policy to the subscription at startup. |
+| `Subscriber.DeadLetter.MaxDeliveryAttempts` | `int` | `5` | Delivery attempts before a message is dead-lettered (applies when auto-apply is enabled). |
 
 ## Publish Failures and Retryability
 
@@ -254,8 +254,8 @@ services.Configure<GooglePubSubOptions>("google-pubsub", options =>
 {
     options.Telemetry.EnableOpenTelemetry = true;
     options.Telemetry.ExportToCloudMonitoring = true;
-    options.Telemetry.TracingSamplingRatio = 0.1; // 10% sampling
-    options.Telemetry.EnableTracePropagation = true;
+    options.Telemetry.TelemetryExportIntervalSeconds = 60;
+    options.Telemetry.TelemetryResourceLabels["service.namespace"] = "orders";
 });
 ```
 

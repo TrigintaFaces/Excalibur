@@ -172,6 +172,8 @@ builder.Services.AddSqlServerOutboxStore<IOutboxDb>(options =>
 Each concrete class (`DomainDb`, `SagaDb`, `OutboxDb`, `ProjectionDb`) extends the abstract `Db` base class, which manages connection lifecycle:
 
 ```csharp
+using System.Data;
+
 // All adapters follow this pattern
 public class SagaDb(IDbConnection connection) : Db(connection), ISagaDb { }
 public class OutboxDb(IDbConnection connection) : Db(connection), IOutboxDb { }
@@ -222,6 +224,8 @@ Individual `DataProcessor<TRecord>` subclasses are responsible for fetching thei
 Use `DataProcessingKeys.OrchestrationConnection` with `[FromKeyedServices]` when you need to explicitly resolve the orchestration connection factory in new code:
 
 ```csharp
+using System.Data;
+
 public class MyService(
     [FromKeyedServices(DataProcessingKeys.OrchestrationConnection)]
     Func<IDbConnection> orchestrationFactory)
@@ -321,6 +325,8 @@ builder.Services.AddKeyedSingleton<Func<IDbConnection>>(
 Each `DataProcessor<TRecord>` subclass resolves its keyed factory via the `[FromKeyedServices]` attribute:
 
 ```csharp
+using System.Data;
+
 public class CustomerMigrationProcessor : DataProcessor<CustomerRecord>
 {
     private readonly Func<IDbConnection> _connectionFactory;
@@ -348,6 +354,8 @@ public class CustomerMigrationProcessor : DataProcessor<CustomerRecord>
 ```
 
 ```csharp
+using System.Data;
+
 public class InventorySnapshotProcessor : DataProcessor<InventoryRecord>
 {
     private readonly Func<IDbConnection> _connectionFactory;
@@ -419,6 +427,8 @@ builder.Services.AddSingleton<InventoryConnectionFactory>(
 Where the connection factory is a simple typed wrapper:
 
 ```csharp
+using System.Data;
+
 public sealed class CustomerConnectionFactory(string connectionString)
 {
     public IDbConnection Create() => new SqlConnection(connectionString);

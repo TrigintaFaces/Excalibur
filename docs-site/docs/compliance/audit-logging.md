@@ -920,6 +920,8 @@ public class AuditingOrderService : IOrderService
 ### In-Memory Store
 
 ```csharp
+using Dapper;
+
 [Fact]
 public async Task Should_Query_Events_By_Date_Range()
 {

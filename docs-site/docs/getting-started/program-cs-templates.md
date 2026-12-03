@@ -29,6 +29,7 @@ dotnet add package Excalibur.Dispatch
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Zero-config: auto-discovers handlers from the entry assembly
@@ -126,6 +127,7 @@ using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("EventStore")
@@ -247,6 +249,7 @@ dotnet add package Excalibur.Dispatch.Resilience.Polly
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Dispatch with middleware (auto-discovers handlers from entry assembly)
@@ -316,6 +319,8 @@ using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
 
+using Microsoft.AspNetCore.Builder;
+using Dapper;
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("EventStore")

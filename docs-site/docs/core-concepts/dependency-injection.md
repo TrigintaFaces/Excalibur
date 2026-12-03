@@ -568,7 +568,8 @@ builder.Services.AddDispatch(dispatch =>
     dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
     dispatch.UseRabbitMQ(rmq => rmq.HostName("localhost"));
     dispatch.UseObservability();
-    dispatch.ConfigurePipeline("default", p => p.UseValidation());
+    // UseValidation is on the dispatch builder, not the pipeline builder.
+    dispatch.UseValidation();
 });
 
 // 2. Configure Excalibur subsystems

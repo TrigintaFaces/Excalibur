@@ -11,13 +11,9 @@ dotnet add package Excalibur.Dispatch.Azure
 ## Quick Start
 
 ```csharp
-services.AddDispatchAzure(dispatch =>
-{
-    dispatch.UseTransport<AzureServiceBusTransport>(options =>
-    {
-        options.ConnectionString = "your-connection-string";
-    });
-});
+// The first lambda configures the Service Bus transport. An optional second configures the
+// dispatch pipeline: AddDispatchAzure(bus => ..., dispatch => ...).
+services.AddDispatchAzure(bus => bus.ConnectionString("your-connection-string"));
 ```
 
 ## What's Included

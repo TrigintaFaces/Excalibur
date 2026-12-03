@@ -20,6 +20,9 @@ namespace Excalibur.Dispatch.Integration.Tests.Cdc;
 /// the checkpoint backwards, and a superseded instance's save still applied.
 /// </remarks>
 [IntegrationTest]
+// Starts a Cosmos emulator via CosmosDbCdcContainerFixture; the emulator-free shard filter
+// excludes on this trait, so without it the class is admitted where no emulator exists.
+[Trait("Infrastructure", "CosmosEmulator")]
 [Trait("Infrastructure", TestInfrastructure.CosmosDb)]
 [Trait(TraitNames.Category, TestCategories.Integration)]
 [Trait(TraitNames.Component, TestComponents.Core)]

@@ -13,7 +13,6 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 
 | Package | Version | License |
 |---------|---------|---------|
-| AWSSDK.CloudWatch | 4.0.9.4 | Apache-2.0 |
 | AWSSDK.Core | 4.0.3.30 | Apache-2.0 |
 | AWSSDK.DynamoDBStreams | 4.0.4.25 | Apache-2.0 |
 | AWSSDK.DynamoDBv2 | 4.0.17.9 | Apache-2.0 |
@@ -78,6 +77,7 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | Google.Cloud.Storage.V1 | 4.14.0 | Apache-2.0 |
 | Google.Events.Protobuf | 1.8.0 | Apache-2.0 |
 | Google.Protobuf | 3.34.1 | BSD-3-Clause |
+| Grpc.AspNetCore.Server | 2.76.0 | Apache-2.0 |
 | Grpc.Net.Client | 2.76.0 | Apache-2.0 |
 | IBMMQDotnetClient | 10.0.0 | PROPRIETARY - IBM International License Agreement (https://www.ibm.com/support/customer/csol/terms/?id=L-MKDD-7KHY2Q) |
 | IdentityModel | 7.0.0 | Apache-2.0 |
@@ -93,7 +93,7 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | Microsoft.ApplicationInsights.AspNetCore | 3.1.0 | MIT |
 | Microsoft.AspNetCore.Authorization | 10.0.13 | MIT |
 | Microsoft.AspNetCore.DataProtection | 10.0.13 | MIT |
-| Microsoft.Azure.Cosmos | 3.58.0 | MIT |
+| Microsoft.Azure.Cosmos | 3.64.0 | MIT |
 | Microsoft.Azure.Functions.Worker | 2.51.0 | MIT |
 | Microsoft.Azure.Functions.Worker.Extensions.CosmosDB | 4.14.0 | MIT |
 | Microsoft.Azure.Functions.Worker.Extensions.EventGrid | 3.6.0 | MIT |
@@ -106,6 +106,7 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | Microsoft.CodeAnalysis.Common | 5.3.0 | MIT |
 | Microsoft.Data.SqlClient | 7.1.1 | MIT |
 | Microsoft.Data.Sqlite | 10.0.13 | MIT |
+| Microsoft.Extensions.AI.Abstractions | 10.11.1 | MIT |
 | Microsoft.Extensions.Caching.Abstractions | 10.0.13 | MIT |
 | Microsoft.Extensions.Caching.Hybrid | 10.5.0 | MIT |
 | Microsoft.Extensions.Caching.Memory | 10.0.13 | MIT |
@@ -118,6 +119,7 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | Microsoft.Extensions.Configuration.Json | 10.0.13 | MIT |
 | Microsoft.Extensions.DependencyInjection | 10.0.13 | MIT |
 | Microsoft.Extensions.DependencyInjection.Abstractions | 10.0.13 | MIT |
+| Microsoft.Extensions.Diagnostics | 10.0.13 | MIT |
 | Microsoft.Extensions.Diagnostics.HealthChecks | 10.0.13 | MIT |
 | Microsoft.Extensions.Diagnostics.HealthChecks.Abstractions | 10.0.13 | MIT |
 | Microsoft.Extensions.FileProviders.Embedded | 10.0.13 | MIT |
@@ -152,6 +154,7 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | OpenTelemetry.Instrumentation.Runtime | 1.15.0 | Apache-2.0 |
 | Oracle.ManagedDataAccess.Core | 23.8.0 | PROPRIETARY - Oracle Free Distribution, Hosting, and Use Terms and Conditions (not an OSI-approved licence) |
 | Polly | 8.6.6 | BSD-3-Clause |
+| Polly.Extensions | 8.6.6 | BSD-3-Clause |
 | Polly.RateLimiting | 8.6.6 | BSD-3-Clause |
 | Quartz | 4.3.0 | Apache-2.0 |
 | Quartz.Plugins | 4.3.0 | Apache-2.0 |

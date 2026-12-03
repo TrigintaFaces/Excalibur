@@ -741,8 +741,9 @@ builder.Services.AddDispatch(dispatch =>
 public sealed class OrderEventHandler : IEventHandler<OrderCreatedEvent>
 {
     public async ValueTask HandleAsync(
+        OrderCreatedEvent @event,
         IMessageContext context,
-        OrderCreatedEvent @event, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         // Route to orders service
     }
@@ -752,8 +753,9 @@ public sealed class OrderEventHandler : IEventHandler<OrderCreatedEvent>
 public sealed class PaymentEventHandler : IEventHandler<PaymentProcessedEvent>
 {
     public async ValueTask HandleAsync(
+        PaymentProcessedEvent @event,
         IMessageContext context,
-        PaymentProcessedEvent @event, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         // Route to payments service
     }

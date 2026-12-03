@@ -164,10 +164,11 @@ services.AddExcaliburAwsLambdaServerless(opts =>
     opts.EnableColdStartOptimization = true;
     opts.Telemetry.EnableDistributedTracing = true;
     opts.Telemetry.EnableStructuredLogging = true;
-    opts.AwsLambda.Runtime = "dotnet8";
-    opts.AwsLambda.PackageType = "Zip";
 });
 ```
+
+The Lambda runtime and package type are deployment settings, not framework options — this sample
+declares them in `template.yaml` (`Runtime: dotnet8`).
 
 ### Best Practices
 

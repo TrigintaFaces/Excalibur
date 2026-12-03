@@ -220,10 +220,8 @@ services.AddPostgresCdc(options =>
 });
 
 // Stale-position recovery is configured once for all CDC providers:
-services.AddCdc(cdc =>
-{
-    cdc.RecoveryStrategy = StalePositionRecoveryStrategy.FallbackToEarliest;
-});
+services.AddCdc(cdc => cdc
+    .WithRecovery(recovery => recovery.Strategy(StalePositionRecoveryStrategy.FallbackToEarliest)));
 ```
 
 ### CosmosDB CDC Recovery
@@ -235,7 +233,7 @@ services.AddCosmosDbCdc(options =>
     options.DatabaseId = "mydb";
     options.ContainerId = "events";
     options.ProcessorName = "cdc-processor";  // Default
-    options.Mode = CosmosDbCdcMode.LatestVersion;  // or AllVersionsAndDeletes
+    options.ChangeFeed.Mode = CosmosDbCdcMode.LatestVersion;  // or AllVersionsAndDeletes
 });
 ```
 

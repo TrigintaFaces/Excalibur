@@ -226,6 +226,8 @@ app.MapDashboardApi();   // read API only, no SPA
 Subsystem panels are contributed as `IDashboardEndpointModule` implementations. `MapDashboardApi()` discovers and maps every module registered with `TryAddEnumerable` — there is no central endpoint table to edit. Implement the interface and register your module to expose an additional read-only panel:
 
 ```csharp
+using Microsoft.AspNetCore.Routing;
+
 public sealed class MyDashboardModule : IDashboardEndpointModule
 {
     public string Subsystem => "my-subsystem";

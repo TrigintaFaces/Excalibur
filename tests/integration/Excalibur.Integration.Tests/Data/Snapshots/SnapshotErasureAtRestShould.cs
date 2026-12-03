@@ -358,6 +358,10 @@ public sealed class MongoDbSnapshotErasureAtRestShould(
 }
 
 /// <summary>Cosmos DB: erasure against the document a writer wrote.</summary>
+// CosmosDbSnapshotStoreContainerFixture starts a Cosmos emulator. The emulator-free shard filter
+// excludes on the Infrastructure trait, not on Database, so this class needs it explicitly or it is
+// admitted on a path that provides no emulator.
+[Trait("Infrastructure", "CosmosEmulator")]
 [Trait("Category", "Integration")]
 [Trait("Component", "Compliance")]
 [Trait("Database", "CosmosDb")]

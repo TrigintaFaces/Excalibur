@@ -73,7 +73,7 @@ builder.Services.AddDispatch(dispatch =>
 {
     dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
     dispatch.UseRabbitMQ(rmq => rmq.HostName("localhost"));
-    dispatch.ConfigurePipeline("default", p => p.UseValidation());
+    dispatch.UseValidation();
 });
 
 builder.Services.AddExcalibur(excalibur =>

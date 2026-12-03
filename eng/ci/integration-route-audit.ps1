@@ -82,7 +82,12 @@ foreach ($relative in $projects) {
         $required = Discover 'required' '(Category=Integration|Category=EndToEnd)' $properties $directory $contextPath
         $admitted = @()
         foreach ($route in $routes | Where-Object { $_.projects -contains $normalized }) {
-            $composed = & (Join-Path $PSScriptRoot 'get-integration-test-filter.ps1') -Leg $route.leg | ConvertFrom-Json
+            # -Suite is exactly as load-bearing as -Leg. get-integration-test-filter.ps1 pairs a leg
+            # with its suite's ROOT namespace, and it DEFAULTS -Suite to 'excalibur' -- so narrowing a
+            # dispatch leg without passing the suite composes a filter against the wrong root, matches
+            # nothing, and makes every case in this project look unrouted. Both come from the one
+            # matrix row they were read from, so they cannot drift apart here.
+            $composed = & (Join-Path $PSScriptRoot 'get-integration-test-filter.ps1') -Leg $route.leg -Suite $route.suite | ConvertFrom-Json
             $admitted += Discover $route.name $composed.filter $properties $directory $contextPath
         }
         $count = & python (Join-Path $PSScriptRoot 'integration-route-audit.py') --required $required --admitted @admitted

@@ -23,13 +23,19 @@ foreach ($name in $mapping.Keys) {
     $suite,$platform,$status = $mapping[$name]
     $directory = Join-Path $ResultsPath $name
     $artifactErrors = [Collections.Generic.List[string]]::new()
-    $files=@(); $logs=@(); $traces=@(); $diagnosticFiles=@()
+    $files=@(); $logs=@(); $traces=@(); $disassembly=@(); $diagnosticFiles=@()
     if (Test-Path -LiteralPath $directory -PathType Container) {
         try {
             $files = @(Get-ChildItem -LiteralPath $directory -Filter '*-report*.json' -Recurse -File -ErrorAction Stop)
             $logs = @(Get-ChildItem -LiteralPath $directory -Filter '*.log' -Recurse -File -ErrorAction Stop)
             $traces = @(Get-ChildItem -LiteralPath $directory -Filter '*.etl' -Recurse -File -ErrorAction Stop | Where-Object Length -GT 0)
-            $diagnosticFiles = @(@($logs)+@($traces) | ForEach-Object {
+            # DisassemblyDiagnoser output. It is the Windows profiling evidence this repository
+            # actually produces: the HotPath configs use InProcessEmitToolchain, BenchmarkDotNet's
+            # EtwProfiler validator rejects an in-process toolchain, and `--profiler ETW` therefore
+            # aborted all 17 benchmarks at validation while exiting 0. The workflow removed the flag
+            # deliberately and kept `--disasm`, which does work in-process.
+            $disassembly = @(Get-ChildItem -LiteralPath $directory -Filter '*-asm.md' -Recurse -File -ErrorAction Stop | Where-Object Length -GT 0)
+            $diagnosticFiles = @(@($logs)+@($traces)+@($disassembly) | ForEach-Object {
                 @{path=[IO.Path]::GetRelativePath($directory,$_.FullName); bytes=$_.Length; sha256=(Get-FileHash -LiteralPath $_.FullName).Hash}
             })
         } catch { $artifactErrors.Add("Artifact enumeration or hashing failed: $($_.Exception.Message)") }
@@ -39,9 +45,15 @@ foreach ($name in $mapping.Keys) {
     }
     if ($status -eq 'success' -and !$files.Count) { $artifactErrors.Add('No benchmark JSON reports') }
     if ($status -eq 'skipped' -and $files.Count) { $artifactErrors.Add('Reports present for skipped suite') }
-    # A requested profiler must not silently degrade to ordinary timing.
+    # A requested profiler must not silently degrade to ordinary timing. The Windows leg requests
+    # disassembly rather than ETW (see above), so EITHER form of evidence satisfies this: an .etl if
+    # some future leg requests ETW with an out-of-process toolchain, or the disassembly the current
+    # one produces. Neither present, with numeric rows in hand, is still refused -- that is the case
+    # this arm exists for, and it is what a silently-dropped diagnoser looks like.
     if ($platform -eq 'Windows' -and $files.Count) {
-        if (!$traces.Count) { $artifactErrors.Add('Requested ETW trace unavailable; numeric rows do not verify profiling') }
+        if (!$traces.Count -and !$disassembly.Count) {
+            $artifactErrors.Add('No profiling evidence (no ETW trace and no disassembly); numeric rows do not verify profiling')
+        }
     }
     foreach ($log in $logs) {
         if (Select-String -LiteralPath $log.FullName -Quiet -Pattern 'UnresolvedDiagnoser|Unable to resolve IProfiler|Must be elevated \(Admin\)|EtwProfiler are not supported') {

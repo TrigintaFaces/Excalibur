@@ -49,7 +49,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         }));
         services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
         {
-            outbox.UseSqlServer(_container.GetConnectionString());
+            outbox.UseSqlServer(sql => sql.ConnectionString(_container.GetConnectionString()));
         }));
 
         _provider = services.BuildServiceProvider();
@@ -188,7 +188,7 @@ public async Task Events_published_through_outbox()
     await repository.SaveAsync(order, CancellationToken.None);
 
     // Verify outbox has pending messages
-    var pending = await outboxStore.GetPendingAsync(10, CancellationToken.None);
+    var pending = await outboxStore.GetUnsentMessagesAsync(10, CancellationToken.None);
     Assert.Contains(pending, m => m.Type == nameof(OrderCreated));
 }
 ```
@@ -296,6 +296,8 @@ public class IntegrationCollection : ICollectionFixture<IntegrationTestFixture> 
 Reset database state between tests:
 
 ```csharp
+using Dapper;
+
 [Collection("Integration")]
 public class OrderIntegrationTests : IAsyncLifetime
 {

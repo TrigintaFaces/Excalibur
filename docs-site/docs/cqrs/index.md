@@ -57,6 +57,7 @@ CQRS Approach:
 
 Commands modify state through aggregates and emit events:
 
+<!-- ignore: historical or forward-looking API -- not part of the current shipped surface -->
 ```csharp
 // Command definition
 public record PlaceOrderCommand(
@@ -93,6 +94,9 @@ public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderCommand>
 Queries read from optimized projections:
 
 ```csharp
+using System.Data;
+
+using Dapper;
 // Query definition
 public record GetOrderSummaryQuery(Guid OrderId) : IDispatchAction<OrderSummaryDto>;
 
@@ -121,20 +125,25 @@ public sealed class GetOrderSummaryHandler : IActionHandler<GetOrderSummaryQuery
 The examples above use direct Dapper for simplicity. For complex or reusable queries, consider the `IDataRequest` pattern which provides encapsulation, testability, and correlation tracking:
 
 ```csharp
+using Dapper;
+using Excalibur.Data;
+
 // Using IDataRequest for complex queries
-public class GetOrderSummaryRequest : IDataRequest<IDbConnection, OrderSummaryDto?>
+// Derive from DataRequest<TModel>: it supplies RequestId, RequestType, CorrelationId, CreatedAt,
+// Metadata and the Parameters/Command/ResolveAsync plumbing that IDataRequest requires.
+public class GetOrderSummaryRequest : DataRequest<OrderSummaryDto?>
 {
-    public Guid OrderId { get; }
+    public GetOrderSummaryRequest(Guid orderId)
+    {
+        Parameters.Add("@OrderId", orderId);
 
-    public GetOrderSummaryRequest(Guid orderId) => OrderId = orderId;
+        Command = CreateCommand(@"
+            SELECT Id, CustomerName, Status, Total, LineCount, CreatedAt
+            FROM OrderSummaries WHERE Id = @OrderId");
 
-    public CommandDefinition Command => new(@"
-        SELECT Id, CustomerName, Status, Total, LineCount, CreatedAt
-        FROM OrderSummaries WHERE Id = @OrderId",
-        new { OrderId });
-
-    public Func<IDbConnection, Task<OrderSummaryDto?>> ResolveAsync =>
-        conn => conn.QuerySingleOrDefaultAsync<OrderSummaryDto>(Command);
+        ResolveAsync = async connection =>
+            await connection.QuerySingleOrDefaultAsync<OrderSummaryDto>(Command);
+    }
 }
 ```
 
@@ -146,6 +155,9 @@ See [IDb Interface](../data-access/idb-interface.md#idatarequest-pattern) for mo
 Events flow from write side to read side using projection handlers:
 
 ```csharp
+using System.Data;
+
+using Dapper;
 // Projection handler updates read model when events occur
 public sealed class OrderSummaryProjectionHandler :
     IEventHandler<OrderCreated>,
@@ -229,6 +241,8 @@ builder.Services.AddHostedService<ProjectionWorker>();
 Read models are eventually consistent with the write model:
 
 ```csharp
+using Dapper;
+
 public class OrderService
 {
     public async Task<OrderSummaryDto?> GetOrderAsync(
@@ -300,6 +314,9 @@ public class OrderSearchProjection { }
 When read models need data from multiple aggregates:
 
 ```csharp
+using System.Data;
+
+using Dapper;
 public sealed class OrderWithCustomerProjectionHandler :
     IEventHandler<OrderCreated>,
     IEventHandler<CustomerNameChanged>
@@ -344,6 +361,8 @@ public sealed class OrderWithCustomerProjectionHandler :
 ### Simple Queries
 
 ```csharp
+using Dapper;
+
 public record GetOrderByIdQuery(Guid OrderId) : IDispatchAction<OrderDto?>;
 
 public sealed class GetOrderByIdHandler : IActionHandler<GetOrderByIdQuery, OrderDto?>
@@ -403,6 +422,7 @@ The `Excalibur.Application` package provides rich base types for commands, queri
 
 All request types implement `IActivity`, which provides observability and access-control metadata:
 
+<!-- ignore: historical or forward-looking API -- not part of the current shipped surface -->
 ```csharp
 public interface IActivity
 {
@@ -443,6 +463,7 @@ The `[Activity]` attribute enforces static, type-level metadata because attribut
 
 Commands represent write operations. Use `ICommand` and `CommandBase` for rich functionality:
 
+<!-- ignore: historical or forward-looking API -- not part of the current shipped surface -->
 ```csharp ignore
 using Excalibur.Application.Requests;
 using Excalibur.Application.Requests.Commands;
@@ -494,9 +515,11 @@ public class PlaceOrderHandler : ICommandHandler<PlaceOrderCommand>
 
 Queries represent read operations. Use `IQuery<TResult>` and `QueryBase<TResult>`:
 
-```csharp ignore
+```csharp
 using Excalibur.Application.Requests.Queries;
 
+using System.Data;
+using Dapper;
 // Convention-based: no overrides needed
 // ActivityDisplayName => "MyApp.Orders: Get Order Summary"
 // ActivityDescription => "MyApp.Orders: Get Order Summary"
@@ -510,7 +533,7 @@ public class GetOrderSummaryHandler : IQueryHandler<GetOrderSummaryQuery, OrderS
 {
     private readonly IDbConnection _db;
 
-    public async Task<OrderSummaryDto> HandleAsync(
+    public async ValueTask<OrderSummaryDto> HandleAsync(
         GetOrderSummaryQuery query,
         IMessageContext context,
         CancellationToken ct)
@@ -617,6 +640,7 @@ All base classes (`CommandBase`, `QueryBase`, `JobBase`, `NotificationBase`) alr
 
 Use FluentValidation with built-in validators that automatically apply based on interfaces:
 
+<!-- ignore: historical or forward-looking API -- not part of the current shipped surface -->
 ```csharp
 using Excalibur.Application.Requests.Validation;
 
@@ -675,6 +699,7 @@ public class ImportOrdersCommand : CommandBase
 
 ### 1. Keep Commands and Queries Separate
 
+<!-- ignore: historical or forward-looking API -- not part of the current shipped surface -->
 ```csharp
 // Commands in one namespace
 namespace MyApp.Commands

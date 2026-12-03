@@ -219,6 +219,18 @@ What this does not provide:
   Redis and Consul against the real store, election and gate resolved from each provider's registration; the
   issuer arms prove the raise lands exactly on the floor and a lower floor never lowers the counter), and
   `OutboxProcessorTenureShould` / `MessageBusOutboxTenureShould` (both drains pass the store's recorded mark).
+- **A notification callback must not wait for the disposal of the election instance that raised it.**
+  `BecameLeader`, `LostLeadership` and `LeaderChanged` are delivered on a drain that disposal joins:
+  disposal cancels its linked token, *then* awaits the producers, and a producer completes only once the
+  drain has finished delivering. A handler that blocks until the same instance has finished disposing is
+  therefore waiting on a drain that is waiting on it, and nothing downstream breaks the tie. Our side is
+  kept out of that cycle by cancelling **before** joining — every producer wait observes the linked token,
+  so the join completes while a handler is still running — but no ordering on our side can rescue a
+  handler that waits for `Dispose`/`DisposeAsync` to return. Hand leader-transition work that must outlive
+  the callback to your own host; do not await this instance from inside its own notification.
+  **UNVERIFIED:** the cancel-before-join ordering that keeps this one-sided is not currently bound by a
+  test, so it is stated here as a property of the present implementation rather than an enforced one. A
+  reordering would reintroduce the cycle and no arm would go red.
 
 ## Evidence (conformance)
 

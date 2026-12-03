@@ -31,6 +31,8 @@ The inventory breaker uses `MinimumThroughput` and `FailureRatio`, which are Pol
 The notification handler uses the token-taking `IBulkheadPolicy.ExecuteAsync` overload and passes its token to the service. A cooperative timeout waits for that operation to finish cancellation before releasing its permit. The legacy tokenless overload cannot supply a strategy token to the operation.
 
 ```csharp
+using Dapper;
+
 public ProcessPaymentHandler(
     FlakyPaymentService paymentService,
     [FromKeyedServices("payment-retry")] IRetryPolicy retry,

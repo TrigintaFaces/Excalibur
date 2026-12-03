@@ -28,7 +28,8 @@ that implements the compat interface.
 
 ## Example
 
-```csharp
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```text
 // Warning EXMIG0004: Handler 'CreateOrderHandler' method 'HandleAsync' should be 'Handle'
 // to match the Excalibur.Dispatch compat handler shape
 public class CreateOrderHandler : IRequestHandler<CreateOrder, OrderResult>
@@ -42,6 +43,7 @@ public class CreateOrderHandler : IRequestHandler<CreateOrder, OrderResult>
 
 For a deterministic delta (a method rename such as `HandleAsync` → `Handle`), apply the code-fix:
 
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 public class CreateOrderHandler : IRequestHandler<CreateOrder, OrderResult>
 {

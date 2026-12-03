@@ -53,7 +53,10 @@ public class OrderService
     public async Task<Order?> GetOrderAsync(string orderId, string tenantId)
     {
         var partitionKey = new PartitionKey(tenantId, "/tenantId");
-        return await _provider.GetByIdAsync<Order>(orderId, partitionKey);
+
+        // consistencyOptions is required but nullable: null takes the provider default.
+        return await _provider.GetByIdAsync<Order>(
+            orderId, partitionKey, consistencyOptions: null, CancellationToken.None);
     }
 
     public async Task<CloudOperationResult<Order>> CreateOrderAsync(Order order)
@@ -73,6 +76,8 @@ public class OrderService
 ### Queries
 
 ```csharp
+using Dapper;
+
 public async Task<IReadOnlyList<Order>> GetOrdersByStatusAsync(
     string tenantId,
     string status)

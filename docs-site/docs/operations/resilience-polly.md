@@ -213,6 +213,7 @@ public interface ICircuitBreakerPolicy
 ```csharp
 using Excalibur.Dispatch.Resilience;
 
+using Dapper;
 var result = await circuitBreaker.ExecuteAsync(
     async ct => await httpClient.GetStringAsync("/api/orders", ct),
     cancellationToken);
@@ -478,7 +479,7 @@ if (registry is ITransportCircuitBreakerDiagnostics diagnostics)
     var states = diagnostics.GetAllStates();
     var names = diagnostics.GetTransportNames();
 
-    diagnostics.ResetAll();
+    await diagnostics.ResetAllAsync(cancellationToken);
     diagnostics.Remove("OldTransport");
 }
 ```
@@ -487,7 +488,7 @@ if (registry is ITransportCircuitBreakerDiagnostics diagnostics)
 |--------|-------------|-------------|
 | `Count` | `int` | Number of registered circuit breakers |
 | `Remove(string)` | `bool` | Remove a transport's circuit breaker |
-| `ResetAll()` | `void` | Reset all circuit breakers to Closed |
+| `ResetAllAsync(CancellationToken)` | `Task` | Reset all circuit breakers to Closed |
 | `GetAllStates()` | `IReadOnlyDictionary<string, CircuitState>` | States of all registered breakers |
 | `GetTransportNames()` | `IEnumerable<string>` | Names of all registered transports |
 

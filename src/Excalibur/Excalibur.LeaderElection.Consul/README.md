@@ -21,8 +21,13 @@ dotnet add package Excalibur.LeaderElection.Consul
 ## Usage
 
 ```csharp
-// Register Consul leader election
-services.AddConsulLeaderElection(options =>
+// Register Consul leader election. AddConsulLeaderElection configures the fluent BUILDER;
+// ConsulLeaderElectionOptions is a separate surface, bound through Configure.
+services.AddConsulLeaderElection(consul => consul
+    .Address("http://localhost:8500")
+    .LockKey("myapp/leader-election"));
+
+services.Configure<ConsulLeaderElectionOptions>(options =>
 {
     options.ConsulAddress = "http://localhost:8500";
     options.KeyPrefix = "myapp/leader-election";

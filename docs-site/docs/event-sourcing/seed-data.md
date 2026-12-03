@@ -110,9 +110,9 @@ public sealed class SeedDataHostedService : IHostedService
     private async Task SeedIfNotExistsAsync(
         Guid id, string key, string value, CancellationToken cancellationToken)
     {
-        // LoadAsync returns an aggregate with Version=0 if no events exist.
+        // GetByIdAsync returns an aggregate with Version=0 if no events exist.
         // Check Version to determine if the aggregate has been seeded.
-        var existing = await _repository.LoadAsync(id, cancellationToken);
+        var existing = await _repository.GetByIdAsync(id, cancellationToken);
         if (existing.Version > 0)
         {
             _logger.LogDebug("Seed data '{Key}' already exists, skipping", key);

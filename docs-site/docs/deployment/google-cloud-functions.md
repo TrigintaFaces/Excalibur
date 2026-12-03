@@ -225,7 +225,7 @@ your dead-letter window.
 
 ### Pub/Sub Triggered Function
 
-```csharp ignore
+```csharp
 // PubSubFunction.cs
 using Google.Cloud.Functions.Framework;
 using Google.Events.Protobuf.Cloud.PubSub.V1;
@@ -299,7 +299,7 @@ gcloud functions deploy pubsub-processor \
 
 ### Scheduled Outbox Processor
 
-```csharp ignore
+```csharp
 // OutboxProcessorFunction.cs
 using Google.Cloud.Functions.Framework;
 using Microsoft.AspNetCore.Http;
@@ -459,6 +459,8 @@ gcloud secrets add-iam-policy-binding sql-connection-string \
 ### Cloud Logging Integration
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 public async Task HandleAsync(HttpContext context)
 {
     var logger = context.RequestServices.GetRequiredService<ILogger<DispatchFunction>>();

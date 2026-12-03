@@ -85,6 +85,8 @@ dotnet add package Microsoft.ApplicationInsights.AspNetCore
 ### Configure Application Insights
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 // Program.cs
 using Microsoft.ApplicationInsights.Extensibility;
 
@@ -243,130 +245,18 @@ builder.Services.AddDispatch(dispatch =>
 
 ### Track Event Store Operations
 
+The framework ships the event-store telemetry decorator, so you do not write one. Register it, and
+Azure Monitor picks the data up through OpenTelemetry:
+
 ```csharp
-public class TelemetryEventStore : IEventStore
-{
-    private readonly IEventStore _inner;
-    private readonly TelemetryClient _telemetryClient;
-
-    public TelemetryEventStore(
-        IEventStore inner,
-        TelemetryClient telemetryClient)
-    {
-        _inner = inner;
-        _telemetryClient = telemetryClient;
-    }
-
-    public async ValueTask<AppendResult> AppendAsync(
-        string aggregateId,
-        string aggregateType,
-        IEnumerable<EventData> events,
-        long expectedVersion,
-        CancellationToken cancellationToken)
-    {
-        using (var operation = _telemetryClient.StartOperation<DependencyTelemetry>(
-            "EventStore.Append"))
-        {
-            operation.Telemetry.Type = "EventStore";
-            operation.Telemetry.Target = "SQL Server";
-            operation.Telemetry.Name = $"Append {aggregateType}";
-            operation.Telemetry.Properties["aggregate_type"] = aggregateType;
-            operation.Telemetry.Properties["aggregate_id"] = aggregateId;
-            operation.Telemetry.Properties["event_count"] = events.Count().ToString();
-            operation.Telemetry.Properties["expected_version"] = expectedVersion.ToString();
-
-            try
-            {
-                var result = await _inner.AppendAsync(
-                    aggregateId,
-                    aggregateType,
-                    events,
-                    expectedVersion,
-                    cancellationToken);
-
-                operation.Telemetry.Success = true;
-
-                // Track event types
-                foreach (var evt in events)
-                {
-                    _telemetryClient.TrackEvent(
-                        "EventAppended",
-                        new Dictionary<string, string>
-                        {
-                            ["AggregateType"] = aggregateType,
-                            ["EventType"] = evt.EventType
-                        });
-                }
-
-                // Track metrics
-                _telemetryClient.TrackMetric(
-                    "EventsAppended",
-                    events.Count(),
-                    new Dictionary<string, string>
-                    {
-                        ["AggregateType"] = aggregateType
-                    });
-
-                return result;
-            }
-            catch (ConcurrencyException ex)
-            {
-                operation.Telemetry.Success = false;
-                operation.Telemetry.ResultCode = "ConcurrencyConflict";
-
-                _telemetryClient.TrackMetric(
-                    "ConcurrencyConflicts",
-                    1,
-                    new Dictionary<string, string>
-                    {
-                        ["AggregateType"] = aggregateType
-                    });
-
-                _telemetryClient.TrackException(ex);
-                throw;
-            }
-            catch (Exception ex)
-            {
-                operation.Telemetry.Success = false;
-                _telemetryClient.TrackException(ex);
-                throw;
-            }
-        }
-    }
-
-    public async ValueTask<IReadOnlyList<StoredEvent>> LoadAsync(
-        string aggregateId,
-        string aggregateType,
-        CancellationToken cancellationToken)
-    {
-        using (var operation = _telemetryClient.StartOperation<DependencyTelemetry>(
-            "EventStore.Load"))
-        {
-            operation.Telemetry.Type = "EventStore";
-            operation.Telemetry.Target = "SQL Server";
-            operation.Telemetry.Properties["aggregate_id"] = aggregateId;
-
-            var events = await _inner.LoadAsync(aggregateId, aggregateType, cancellationToken);
-
-            operation.Telemetry.Success = true;
-            operation.Telemetry.Properties["event_count"] = events.Count().ToString();
-
-            _telemetryClient.TrackMetric(
-                "EventsLoaded",
-                events.Count(),
-                new Dictionary<string, string>
-                {
-                    ["AggregateId"] = aggregateId
-                });
-
-            return events;
-        }
-    }
-}
-
-// Register decorator
-builder.Services.Decorate<IEventStore, TelemetryEventStore>();
+builder.Services.AddEventStoreThroughputMetrics(providerName: "sqlserver");
 ```
+
+`TelemetryEventStore` wraps whichever `IEventStore` you configured and reports append and load
+operations on an `ActivitySource`, with counters on a `Meter`. Point the OpenTelemetry Azure Monitor
+exporter at those (see the exporter configuration earlier on this page) and the operations show up as
+dependencies, with no per-store code of your own to maintain.
+
 
 ### Track Custom Business Metrics
 
@@ -777,6 +667,7 @@ Application Insights automatically correlates:
 using Microsoft.ApplicationInsights;
 using System.Diagnostics;
 
+using Microsoft.AspNetCore.Http;
 public class CorrelationMiddleware
 {
     private readonly RequestDelegate _next;

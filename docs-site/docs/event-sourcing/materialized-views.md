@@ -257,7 +257,11 @@ public class OrderStatusView : IMaterializedViewBuilder<OrderStatusReadModel>
         return view;
     }
 
-    // ... ViewName, HandledEventTypes, GetViewId ...
+    public string ViewName => "order-status";
+
+    public IReadOnlyList<Type> HandledEventTypes => [typeof(OrderShipped)];
+
+    public string GetViewId(IDomainEvent @event) => ((OrderShipped)@event).OrderId.ToString();
 }
 ```
 
@@ -670,10 +674,11 @@ services.AddMaterializedViews(builder =>
         options.NodeUri = "http://localhost:9200";
         options.ViewsIndexName = "materialized-views";
         options.PositionsIndexName = "materialized-view-positions";
-        options.Username = "elastic";
-        options.Password = "changeme";
+        // Credentials live on the nested Auth object.
+        options.Auth.Username = "elastic";
+        options.Auth.Password = "changeme";
         // Or API key:
-        // options.ApiKey = "your-api-key";
+        // options.Auth.ApiKey = "your-api-key";
     });
 });
 ```
@@ -750,6 +755,8 @@ builder.WithHealthChecks(options =>
 ### Endpoint Setup
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready")
@@ -940,6 +947,8 @@ services.AddMaterializedViews(builder =>
 Use the processor directly for on-demand operations:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class ViewMaintenanceController : ControllerBase
 {
     private readonly IMaterializedViewProcessor _processor;
@@ -1000,8 +1009,8 @@ services.AddMaterializedViews(builder =>
 {
     builder.AddBuilder<OrderSummaryView, OrderSummaryViewBuilder>();
 
-    // Configure batch processing options
-    builder.Configure(options =>
+    // Batch processing lives on MaterializedViewOptions, configured through the builder's Services.
+    builder.Services.Configure<MaterializedViewOptions>(options =>
     {
         options.BatchSize = 500;                           // Events per batch during catch-up/rebuild
         options.BatchDelay = TimeSpan.FromMilliseconds(50); // Delay between batches to avoid overwhelming the store

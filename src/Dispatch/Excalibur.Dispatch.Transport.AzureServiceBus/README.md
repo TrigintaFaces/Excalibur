@@ -201,6 +201,8 @@ To build your own check, inject the public `ITransportHealthChecker` rather than
 type:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class ServiceBusHealthCheck(ITransportHealthChecker healthChecker) : IHealthCheck
 {
     private readonly ITransportHealthChecker _healthChecker = healthChecker;

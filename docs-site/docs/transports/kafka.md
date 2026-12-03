@@ -50,8 +50,12 @@ address arrives as a connection string. A .NET Aspire app host that adds a Kafka
 references your project writes `ConnectionStrings__messaging` into it, and this reads it:
 
 ```csharp
-services.AddKafkaTransport("kafka", kafka => kafka.ConfigureOptions(options =>
-    options.ConnectionStringName = "messaging"));
+services.AddKafkaTransport("kafka", kafka => kafka.BootstrapServers("localhost:9092"));
+
+// KafkaOptions is registered as named options under the transport name, so set it the standard
+// way. Order does not matter: the name is resolved in a PostConfigure, which runs after every
+// Configure delegate whoever registered it.
+services.Configure<KafkaOptions>("kafka", options => options.ConnectionStringName = "messaging");
 ```
 
 Three things to know about it:
@@ -185,8 +189,8 @@ services.AddKafkaTransport(kafka =>
          .ConfigureCloudEvents(ce =>
          {
              ce.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
-             ce.AcknowledgmentLevel = KafkaAckLevel.All;
-             ce.EnableIdempotentProducer = true;
+             ce.Producer.AcknowledgmentLevel = KafkaAckLevel.All;
+             ce.Producer.EnableIdempotentProducer = true;
          })
          .MapTopic<OrderCreatedEvent>("dispatch.events");
 });
@@ -307,10 +311,10 @@ services.AddKafkaTransport(kafka =>
          {
              ce.DefaultTopic = "dispatch.events";
              ce.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
-             ce.AcknowledgmentLevel = KafkaAckLevel.All;
-             ce.EnableIdempotentProducer = true;
-             ce.EnableTransactions = true;
-             ce.TransactionalId = "dispatch-orders";
+             ce.Producer.AcknowledgmentLevel = KafkaAckLevel.All;
+             ce.Producer.EnableIdempotentProducer = true;
+             ce.Producer.EnableTransactions = true;
+             ce.Producer.TransactionalId = "dispatch-orders";
              ce.AutoCreateTopics = true;
              ce.DefaultPartitionCount = 3;
              ce.DefaultReplicationFactor = 2;
@@ -337,7 +341,7 @@ services.AddDispatch(dispatch => dispatch.AddCloudEvents(MyPayloadContext.Defaul
 services.AddCloudEventsForKafka(options =>
 {
     options.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
-    options.AcknowledgmentLevel = KafkaAckLevel.All;
+    options.Producer.AcknowledgmentLevel = KafkaAckLevel.All;
 });
 ```
 
@@ -410,7 +414,7 @@ Users who don't call `UseConfluentSchemaRegistry()` are unaffected -- standard J
 See **[Kafka Schema Registry](./kafka-schema-registry.md)** for the full reference: builder API, subject naming strategies, compatibility modes, SSL/mTLS auth, wire format details, producer/consumer flows, and error handling.
 
 ## Production Checklist
-- [ ] Set `KafkaCloudEventOptions.AcknowledgmentLevel` to `All` for durability
+- [ ] Set `KafkaCloudEventOptions.Producer.AcknowledgmentLevel` to `All` for durability
 - [ ] Enable idempotent producer for exactly-once workflows
 - [ ] Configure `TransactionalId` when `EnableTransactions` is true
 - [ ] Set a default topic and partitioning strategy

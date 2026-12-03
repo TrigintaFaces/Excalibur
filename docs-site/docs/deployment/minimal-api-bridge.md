@@ -22,6 +22,7 @@ Register Dispatch on `WebApplicationBuilder`:
 using Excalibur.Dispatch.Hosting.AspNetCore;
 using Excalibur.Dispatch.Configuration;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.AddDispatch(dispatch =>
@@ -259,7 +260,7 @@ endpoints.DispatchPostAction<CreateOrderRequest, CreateOrderCommand, OrderResult
 
 In addition to the endpoint routing extensions above, the package provides terminal operators for converting `IMessageResult` to `IResult` at the end of a [functional composition](../core-concepts/results-and-errors.md#functional-composition) chain. These are useful when writing manual Minimal API endpoints (not using the bridge) and want fluent ROP chaining:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
 // Query — 200 OK with value (async, chains from the dispatcher's ValueTask<MessageResult<T>>)
@@ -324,6 +325,8 @@ Use `.ToApiResult()` for convention-based mapping, `.Match()` when you need per-
 Compose endpoints into groups per feature:
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 var api = app.MapGroup("/api");
 
 // Each feature registers its own routes
@@ -425,6 +428,8 @@ A bare `[Authorize]` resolves the host's own `AuthorizationOptions.DefaultPolicy
 The package also provides extensions for traditional MVC controllers:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class OrdersController : ControllerBase
 {
     [HttpPost]

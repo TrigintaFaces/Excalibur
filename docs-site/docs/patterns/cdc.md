@@ -341,7 +341,7 @@ services.AddCdcProcessor(cdc =>
 
 When you need full control over change processing — for search indexing, cache invalidation, or custom integrations — implement `IDataChangeHandler` directly. Tables can come from `.CaptureInstances()` on the SQL builder, `BindTrackedTables()` from config, or `TrackTable()` without event mappers:
 
-```csharp ignore
+```csharp
 using Excalibur.Cdc.SqlServer;
 
 public class OrderCdcHandler : IDataChangeHandler
@@ -1069,34 +1069,22 @@ public class CdcManager
         _stateStore = stateStore;
     }
 
-    public async Task<IEnumerable<CdcProcessingState>> GetPositionsAsync(
-        string connectionId,
-        string databaseName,
+    // The store is keyed by a single consumerId and holds one ChangePosition per consumer.
+    public async Task<ChangePosition?> GetPositionAsync(
+        string consumerId,
         CancellationToken ct)
     {
-        return await _stateStore.GetLastProcessedPositionAsync(
-            connectionId,
-            databaseName,
-            ct);
+        return await _stateStore.GetPositionAsync(consumerId, ct);
     }
 
+    // ChangePosition is abstract: the provider supplies the concrete position, so pass it through
+    // rather than assembling one from provider-specific fields.
     public async Task UpdatePositionAsync(
-        string connectionId,
-        string databaseName,
-        string tableName,
-        byte[] lsn,
-        byte[]? seqVal,
-        DateTime? commitTime,
+        string consumerId,
+        ChangePosition position,
         CancellationToken ct)
     {
-        await _stateStore.UpdateLastProcessedPositionAsync(
-            connectionId,
-            databaseName,
-            tableName,
-            lsn,
-            seqVal,
-            commitTime,
-            ct);
+        await _stateStore.SavePositionAsync(consumerId, position, ct);
     }
 }
 ```
@@ -1157,7 +1145,7 @@ public class ResilientOrderCdcHandler : IDataChangeHandler
 
 Handle stale LSN positions when CDC retention expires, a database is restored from backup, or an invalid LSN range triggers SQL Error 313. The framework detects these scenarios automatically and invokes the configured recovery strategy:
 
-```csharp ignore
+```csharp
 using Excalibur.Cdc;
 
 services.AddCdcProcessor(cdc =>
@@ -1521,6 +1509,8 @@ services.AddHealthChecks()
 ```
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 // The built-in CdcHealthCheck is internal and registered via AddCdcHealthCheck().
 // For custom lag monitoring, create your own health check:
 services.AddHealthChecks()
@@ -1530,36 +1520,27 @@ services.AddHealthChecks()
 public class CdcLagHealthCheck : IHealthCheck
 {
     private readonly ICdcStateStore _stateStore;
-    private readonly string _connectionId;
-    private readonly string _databaseName;
     private readonly TimeSpan _maxLag = TimeSpan.FromMinutes(5);
 
-    public CdcLagHealthCheck(ICdcStateStore stateStore)
-    {
-        _stateStore = stateStore;
-        _connectionId = "default";  // Configure based on your setup
-        _databaseName = "MyDatabase";
-    }
+    public CdcLagHealthCheck(ICdcStateStore stateStore) => _stateStore = stateStore;
 
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context,
         CancellationToken ct)
     {
-        var positions = await _stateStore.GetLastProcessedPositionAsync(
-            _connectionId,
-            _databaseName,
-            ct);
-
-        foreach (var position in positions)
+        // GetAllPositionsAsync yields (ConsumerId, Position) pairs. Timestamp is nullable --
+        // a provider that does not record commit time reports none.
+        await foreach (var (consumerId, position) in _stateStore.GetAllPositionsAsync(ct))
         {
-            if (position.LastCommitTime.HasValue)
+            if (position.Timestamp is not { } stampedAt)
             {
-                var lag = DateTime.UtcNow - position.LastCommitTime.Value;
-                if (lag > _maxLag)
-                {
-                    return HealthCheckResult.Degraded(
-                        $"CDC lag for {position.CaptureInstance}: {lag}");
-                }
+                continue;
+            }
+
+            var lag = DateTimeOffset.UtcNow - stampedAt;
+            if (lag > _maxLag)
+            {
+                return HealthCheckResult.Degraded($"CDC lag for {consumerId}: {lag}");
             }
         }
 

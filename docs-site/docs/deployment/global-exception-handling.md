@@ -23,6 +23,8 @@ dotnet add package Excalibur.Hosting.Web
 ## Quick Start
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Register the global exception handler
@@ -280,6 +282,8 @@ You can use individual middleware methods if you don't need the full stack.
 A complete example:
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddExcalibur(excalibur => excalibur

@@ -51,7 +51,7 @@ The repository's local adapter and sample tests demonstrate their selected DI, c
 
 ### HTTP API with Lambda
 
-```csharp ignore
+```csharp
 // Function.cs
 using Amazon.Lambda.Core;
 using Amazon.Lambda.APIGatewayEvents;
@@ -232,7 +232,7 @@ your dead-letter window.
 
 ### SQS Event Handler
 
-```csharp ignore
+```csharp
 // SqsFunction.cs
 using Amazon.Lambda.Core;
 using Amazon.Lambda.SQSEvents;

@@ -22,6 +22,24 @@ report() { # name expected actual
     else echo "  FAIL $1 — expected exit $2, got $3"; fail=$((fail + 1)); fi
 }
 
+# A directory's IDENTITY, not its spelling. Two paths can name one directory in forms that differ as
+# strings: on Windows the gate reaches its local-muxer candidate via `git rev-parse --show-toplevel`
+# (drive form) and `cygpath -u`, which emits the MSYS MOUNT form, while this test builds $fixture from
+# `mktemp -d`. Comparing those as strings failed for every Windows agent and passed on the Linux runner,
+# where no cygpath exists and the two forms coincide -- a platform-shaped false RED in a self-test.
+#
+# device:inode is the same for every spelling of one directory, proven on this machine across the
+# mktemp, `cd -P`+pwd and cygpath round-trip forms. The fallback is the LITERAL path, deliberately: a
+# stat that cannot answer must not make two different directories compare EQUAL, which is what an empty
+# return would do. So an unreadable path degrades to the old string comparison rather than to a pass.
+canonical_dir() {
+    if [ -d "$1" ]; then
+        stat -c '%d:%i' -- "$1" 2>/dev/null || printf '%s' "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
 remove_fixture() {
     local resolved temporary_root
     temporary_root="$(realpath -e -- "${TMPDIR:-/tmp}")" || exit 99
@@ -395,7 +413,19 @@ SDK_HOST
         fi
         if [ "$operation" = build ]; then
             builds=$((builds + 1))
-            [ "$host" = "$fixture/$expected_host" ] && expected_calls=$((expected_calls + 1))
+            # Compare CANONICALISED paths, not the spellings. The two sides reach the same directory by
+            # different routes, and on Windows they disagree: the gate derives its local-muxer candidate
+            # through `git rev-parse --show-toplevel` (drive form, C:/Users/...) and then `cygpath -u`,
+            # which emits the MSYS MOUNT form `/tmp/...` because the user TEMP is mounted there -- while
+            # this test's $fixture comes from `mktemp -d` + `pwd`, which yields `/c/Users/.../Temp/...`.
+            # Same directory, two valid POSIX spellings, so a string compare failed for every Windows
+            # agent while passing on the Linux runner, where no cygpath exists and both forms coincide.
+            # It was the only arm affected because it is the only one whose expected host is `.dotnet`,
+            # i.e. the only one reached through that cygpath candidate; the `sdk-bin` arms compare two
+            # strings the test itself produced.
+            if [ "$(canonical_dir "$host")" = "$(canonical_dir "$fixture/$expected_host")" ]; then
+                expected_calls=$((expected_calls + 1))
+            fi
         fi
     done < "$fixture/sdk-calls.log"
     report "$label: all probes/builds use target checkout and pin" 0 "$bad_context"

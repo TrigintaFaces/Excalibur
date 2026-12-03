@@ -11,13 +11,9 @@ dotnet add package Excalibur.Dispatch.Kafka
 ## Quick Start
 
 ```csharp
-services.AddDispatchKafka(dispatch =>
-{
-    dispatch.UseTransport<KafkaTransport>(options =>
-    {
-        options.BootstrapServers = "localhost:9092";
-    });
-});
+// The first lambda configures the Kafka transport. An optional second configures the dispatch
+// pipeline: AddDispatchKafka(kafka => ..., dispatch => ...).
+services.AddDispatchKafka(kafka => kafka.BootstrapServers("localhost:9092"));
 ```
 
 ## What's Included

@@ -74,7 +74,7 @@ builder.Services.AddDispatch(dispatch =>
 {
     dispatch.UseKafka(kafka => kafka.BootstrapServers("localhost:9092"));
     dispatch.UseAzureServiceBus(asb => asb.ConnectionString("..."));
-    dispatch.UseAwsSqs(sqs => sqs.Region("us-east-1"));
+    dispatch.UseAwsSqs(sqs => sqs.UseRegion("us-east-1"));
     dispatch.UseGooglePubSub(pubsub => pubsub.ProjectId("my-project"));
     dispatch.UseRabbitMQ(rmq => rmq.HostName("localhost"));
 });

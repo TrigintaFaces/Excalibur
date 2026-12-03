@@ -135,10 +135,10 @@ public class MyService
             new PartitionKey(order.CustomerId));
     }
 
-    public async Task<IReadOnlyList<Order>> GetCustomerOrdersAsync(string customerId)
-    {
-        return await _provider.QueryAsync<Order>(new PartitionKey(customerId));
-    }
+    // ICloudNativePersistenceProvider is a document seam: CreateAsync, GetByIdAsync, UpdateAsync
+    // and DeleteAsync, all keyed by partition. It deliberately exposes no query, because a
+    // cross-item query is a read-model concern -- use DynamoDbProjectionStore<TProjection>, whose
+    // QueryAsync takes a filter dictionary and QueryOptions.
 }
 ```
 

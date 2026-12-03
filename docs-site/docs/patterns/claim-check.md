@@ -281,6 +281,8 @@ under your control rather than the framework's.
 ## Custom Provider Implementation
 
 ```csharp
+using System.Security.Claims;
+
 public class CustomClaimCheckProvider : IClaimCheckProvider
 {
     private readonly ClaimCheckOptions _options;

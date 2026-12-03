@@ -162,6 +162,9 @@ Health checks provide a quick binary signal for load balancers and orchestrators
 ### Recommended Configuration
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 builder.Services.AddHealthChecks()
     // Pipeline health
     .AddCheck("self", () => HealthCheckResult.Healthy())
@@ -189,6 +192,8 @@ app.MapHealthChecks("/health/ready", new HealthCheckOptions
 ### Custom Dead Letter Health Check
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class DeadLetterHealthCheck : IHealthCheck
 {
     private readonly IDeadLetterQueue _dlq;
@@ -198,7 +203,8 @@ public class DeadLetterHealthCheck : IHealthCheck
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context, CancellationToken ct)
     {
-        var count = await _dlq.GetCountAsync(DeadLetterQueryFilter.PendingOnly(), ct);
+        // The cancellation token is the first parameter; the filter is optional and follows it.
+        var count = await _dlq.GetCountAsync(ct, DeadLetterQueryFilter.PendingOnly());
 
         return count switch
         {

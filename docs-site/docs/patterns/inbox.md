@@ -102,6 +102,9 @@ services.AddSqlServerInboxStore(options =>
 The inbox middleware automatically deduplicates messages:
 
 ```csharp
+using Dapper; // ExecuteAsync is a Dapper extension on IDbConnection
+
+using System.Data;
 // Handler is called at most once per message ID
 public sealed class CreateOrderHandler : IEventHandler<OrderCreatedEvent>
 {
@@ -337,7 +340,7 @@ it has no single handler to name — it deduplicates per **message type** and pa
 fully qualified name as the scope. A message admitted by the inbox is therefore delivered to every
 handler registered for it, or to none of them:
 
-```csharp
+```text
 // One inbox entry per (message id, OrderCreatedEvent). Both handlers run, or neither does.
 public sealed class SendEmailHandler : IEventHandler<OrderCreatedEvent> { }
 public sealed class UpdateInventoryHandler : IEventHandler<OrderCreatedEvent> { }
@@ -350,13 +353,29 @@ handler against your own store.
 
 ## Distributed Deduplication
 
-The inbox stores provide atomic "first writer wins" semantics via `TryMarkAsProcessedAsync()`:
+You do not implement this yourself. Ten inbox providers ship — SQL Server, PostgreSQL, Oracle,
+MongoDB, Cosmos DB, DynamoDB, Firestore, Elasticsearch, Redis and in-memory — and each one already
+provides the atomic semantics below. Select one:
 
 ```csharp
+services.AddExcaliburInbox(inbox => inbox.UseSqlServer(sql => sql
+    .ConnectionString(connectionString)
+    .DeduplicationWindow(TimeSpan.FromHours(24))));
+```
+
+`DeduplicationWindow` is the knob that bounds the duplicate window the inbox guarantee is stated
+against, which is the main reason to use a shipped provider rather than writing a store.
+
+The sketch that follows is **how the shipped store works internally** — it is here to explain the
+atomic "first writer wins" mechanism behind `TryMarkAsProcessedAsync()`, not a template to copy:
+
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```text
 // SQL Server uses MERGE with HOLDLOCK for atomic check-and-mark
 // Redis uses atomic SET NX operations
 
 // Both ensure only one instance processes each message
+// (one member of IInboxStore shown; the real store implements all six)
 public class SqlServerInboxStore : IInboxStore
 {
     public async ValueTask<bool> TryMarkAsProcessedAsync(
@@ -443,6 +462,9 @@ On Cosmos DB, obtain the batch instead with `scope.AsCosmosBatch()` and add your
 On **SQL Server and PostgreSQL**, obtain the active `IDbTransaction` with `scope.AsSqlTransaction()` and enlist your own commands (Dapper, ADO.NET) on it — they commit atomically with the processed-mark:
 
 ```csharp
+using Dapper; // ExecuteAsync is a Dapper extension on IDbConnection
+
+using System.Data;
 public sealed class OrderCreatedHandler : IEventHandler<OrderCreatedEvent>
 {
     public async ValueTask HandleAsync(OrderCreatedEvent @event, IMessageContext context, CancellationToken ct)
@@ -509,6 +531,9 @@ services.AddOpenTelemetry()
 Test idempotency by registering the in-memory inbox store and verifying duplicate messages are ignored:
 
 ```csharp
+using System.Data;
+
+using Dapper;
 public class OrderHandlerTests : IClassFixture<WebApplicationFactory<Program>>
 {
     private readonly WebApplicationFactory<Program> _factory;
@@ -537,8 +562,8 @@ public class OrderHandlerTests : IClassFixture<WebApplicationFactory<Program>>
         var @event = new OrderCreatedEvent(orderId, "customer-1");
 
         // Act - Dispatch same event twice
-        await dispatcher.PublishAsync(@event);
-        await dispatcher.PublishAsync(@event);
+        await dispatcher.DispatchAsync(@event, CancellationToken.None);
+        await dispatcher.DispatchAsync(@event, CancellationToken.None);
 
         // Assert - Only one order created (the inbox skipped the duplicate)
         var orders = await db.QueryAsync<Order>(

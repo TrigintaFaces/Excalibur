@@ -285,7 +285,8 @@ Replay is the last step of a recovery, not part of it. Replaying while the syste
 produces a second dead-letter population from the first.
 
 ```csharp
-public sealed class Redrive(IDeadLetterQueue deadLetters)
+// Single-entry replay is on IDeadLetterQueue; batch replay is on IDeadLetterQueueAdmin.
+public sealed class Redrive(IDeadLetterQueue deadLetters, IDeadLetterQueueAdmin admin)
 {
     public async Task ReplayOneAsync(Guid entryId, CancellationToken cancellationToken)
     {
@@ -302,7 +303,7 @@ public sealed class Redrive(IDeadLetterQueue deadLetters)
         DeadLetterQueryFilter filter,
         int limit,
         CancellationToken cancellationToken)
-        => await deadLetters.ReplayBatchAsync(filter, limit, cancellationToken);
+        => await admin.ReplayBatchAsync(filter, limit, cancellationToken);
 }
 ```
 

@@ -99,9 +99,11 @@ builder.Services.AddPoisonMessageHandling();
 builder.Services.AddPoisonMessageHandling(options =>
 {
     options.MaxRetryAttempts = 3;
-    options.DeadLetterRetentionPeriod = TimeSpan.FromDays(30);
-    options.EnableAutoCleanup = true;
-    options.AutoCleanupInterval = TimeSpan.FromDays(1);
+
+    // Cleanup settings live on the nested Cleanup object.
+    options.Cleanup.DeadLetterRetentionPeriod = TimeSpan.FromDays(30);
+    options.Cleanup.EnableAutoCleanup = true;
+    options.Cleanup.AutoCleanupInterval = TimeSpan.FromDays(1);
 });
 ```
 
@@ -116,8 +118,8 @@ builder.Services.AddDispatch(dispatch =>
     dispatch.UsePoisonMessageHandling(options =>
     {
         options.MaxRetryAttempts = 5;
-        options.DeadLetterRetentionPeriod = TimeSpan.FromDays(30);
-        options.EnableAutoCleanup = true;
+        options.Cleanup.DeadLetterRetentionPeriod = TimeSpan.FromDays(30);
+        options.Cleanup.EnableAutoCleanup = true;
     });
 
     // Or use in-memory dead letter store
@@ -689,7 +691,7 @@ builder.Services.AddPoisonMessageDetector<CustomPoisonDetector>();
 // Or via the dispatch builder
 builder.Services.AddDispatch(dispatch =>
 {
-    dispatch.AddPoisonDetector<CustomPoisonDetector>();
+    dispatch.UsePoisonDetector<CustomPoisonDetector>();
 });
 ```
 
@@ -857,13 +859,15 @@ fetching by id, marking replayed, deleting, counting and cleanup were unaffected
 ### 1. Set Appropriate Retention
 
 ```csharp
-options.DeadLetterRetentionPeriod = TimeSpan.FromDays(30);
-options.EnableAutoCleanup = true;
+options.Cleanup.DeadLetterRetentionPeriod = TimeSpan.FromDays(30);
+options.Cleanup.EnableAutoCleanup = true;
 ```
 
 ### 2. Monitor Dead Letter Counts
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class DeadLetterHealthCheck : IHealthCheck
 {
     private readonly IDeadLetterQueue _dlq;
@@ -894,9 +898,10 @@ public class DeadLetterHealthCheck : IHealthCheck
 ```csharp
 builder.Services.AddPoisonMessageHandling(options =>
 {
-    options.EnableAlerting = true;
-    options.AlertThreshold = 10;  // Alert if 10+ failures
-    options.AlertTimeWindow = TimeSpan.FromMinutes(15);
+    // Alerting settings live on the nested Alerting object.
+    options.Alerting.EnableAlerting = true;
+    options.Alerting.AlertThreshold = 10;  // Alert if 10+ failures
+    options.Alerting.AlertTimeWindow = TimeSpan.FromMinutes(15);
 });
 ```
 

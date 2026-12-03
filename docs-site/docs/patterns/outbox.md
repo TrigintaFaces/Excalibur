@@ -297,10 +297,12 @@ after successful downstream completion. `ConsistencyMode` validates startup prer
 not select a transactional writer or make a separate business write atomic with staging.
 The example below has a crash window between the business commit and outbox staging:
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Outbox;
 using Excalibur.Dispatch;
 
+using System.Data;
+using Dapper;
 public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction, Guid>
 {
     private readonly IDbConnection _db;
@@ -484,7 +486,7 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 {
     outbox.UseRedis(redis =>
     {
-        redis.Multiplexer(existingMultiplexer)
+        redis.ConnectionMultiplexer(existingMultiplexer)
              .KeyPrefix("outbox:");
     });
 }));
@@ -561,10 +563,10 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 ```csharp
 services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 {
-    outbox.UseDynamoDb(options =>
+    outbox.UseDynamoDb(dynamo =>
     {
-        options.Connection.Region = "us-east-1";
-        options.TableName = "outbox";
+        dynamo.Region(Amazon.RegionEndpoint.USEast1)
+              .TableName("outbox");
     });
 }));
 ```
@@ -1320,7 +1322,8 @@ See [Retention and cleanup](../configuration/outbox-setup.md#retention-and-clean
 ```csharp
 public class OutboxCleanupJob
 {
-    private readonly IOutboxStore _store;
+    // Estate-wide cleanup lives on IOutboxStoreAdmin, not IOutboxStore.
+    private readonly IOutboxStoreAdmin _store;
 
     public async Task CleanupAsync(CancellationToken ct)
     {
@@ -1504,6 +1507,8 @@ Selecting `OutboxStagingStrategy.Transactional` explicitly (rather than `Auto`) 
 The event-store side of the atomic path. An event store provider backed by a transactional database (SQL Server, PostgreSQL) implements the optional `ITransactionalEventStore` extension of `IEventStore` to enable the **Transactional** strategy:
 
 ```csharp
+using System.Data;
+
 namespace Excalibur.EventSourcing;
 
 public interface ITransactionalEventStore : IEventStore
@@ -1527,6 +1532,8 @@ This is a **store-owned unit of work**: the store opens and owns a single connec
 Relational outbox providers (SQL Server, PostgreSQL) implement `ITransactionalOutboxWriter` to stage outbox rows on the event store's database transaction (the `stageOutbox` callback above calls into it):
 
 ```csharp
+using System.Data;
+
 public interface ITransactionalOutboxWriter
 {
     ValueTask StageMessageAsync(

@@ -150,6 +150,7 @@ public record CustomerRecord(int Id, string Name, string Email);
 
 ```csharp
 
+using System.Data;
 public class CustomerProcessor : DataProcessor<CustomerRecord>
 
 {
@@ -568,6 +569,7 @@ The `AddDataProcessing` method registers the orchestration database connection f
 
 ```csharp
 
+using System.Data;
 // Resolve explicitly in your own services
 
 public class MyService(
@@ -648,6 +650,7 @@ Each processor injects its keyed factory:
 
 ```csharp
 
+using System.Data;
 public class CustomerProcessor : DataProcessor<CustomerRecord>
 
 {
@@ -744,7 +747,7 @@ Abstract base class providing the producer-consumer pipeline. You implement `Fet
 
 
 
-```csharp
+```csharp ignore
 
 public abstract class DataProcessor<TRecord> : IDataProcessor, IRecordFetcher<TRecord>
 
@@ -1142,6 +1145,7 @@ Register the health check:
 
 ```csharp
 
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 builder.Services.AddHealthChecks()
 
     .AddDataProcessingHealthCheck();
@@ -1320,6 +1324,7 @@ builder.Services.EnableDataProcessingBackgroundService(
 
 ```csharp
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")!;

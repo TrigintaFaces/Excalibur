@@ -44,6 +44,10 @@ public sealed partial class OrderFulfillmentSaga(
             // ...
         }
     }
+
+    // Required by ISagaTimeout<PaymentTimeout> — see "Timeout Scheduling" below.
+    public Task HandleTimeoutAsync(PaymentTimeout message, CancellationToken ct) =>
+        Task.CompletedTask;
 }
 ```
 

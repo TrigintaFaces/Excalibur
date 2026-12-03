@@ -131,6 +131,7 @@ dotnet add package Excalibur.Compliance.SqlServer
 ```csharp
 using Excalibur.Compliance;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // 1. Access Control (All frameworks)

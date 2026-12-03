@@ -21,6 +21,8 @@ ASP.NET Core is the most common hosting model for Excalibur applications, combin
 ## Minimal API Setup
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("EventStore")!;
@@ -58,6 +60,8 @@ app.Run();
 ## Controller Example
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 [ApiController]
 [Route("api/[controller]")]
 public class OrdersController : ControllerBase
@@ -103,6 +107,8 @@ public class OrdersController : ControllerBase
 ## Health Checks
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 builder.Services.AddHealthChecks()
     .AddSqlServer(
         builder.Configuration.GetConnectionString("EventStore"),

@@ -11,13 +11,9 @@ dotnet add package Excalibur.Dispatch.Aws
 ## Quick Start
 
 ```csharp
-services.AddDispatchAws(dispatch =>
-{
-    dispatch.UseTransport<AwsSqsTransport>(options =>
-    {
-        options.Region = "us-east-1";
-    });
-});
+// The first lambda configures the SQS transport. An optional second configures the dispatch
+// pipeline: AddDispatchAws(sqs => ..., dispatch => ...).
+services.AddDispatchAws(sqs => sqs.UseRegion("us-east-1"));
 ```
 
 ## What's Included

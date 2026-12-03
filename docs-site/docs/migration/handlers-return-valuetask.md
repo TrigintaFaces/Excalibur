@@ -1,7 +1,7 @@
 ---
 sidebar_position: 8
 title: Handlers Return ValueTask
-description: IActionHandler and IEventHandler now return ValueTask and ValueTask<TResult>. What stops compiling and the mechanical change that fixes it.
+description: IActionHandler and IEventHandler now return ValueTask, and a typed handler its generic form. What stops compiling and the mechanical change that fixes it.
 ---
 
 # Handlers return `ValueTask`

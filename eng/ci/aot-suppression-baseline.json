@@ -473,25 +473,25 @@
     {
       "line": 38,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Scheduling/EventBridgeMessageScheduler.cs",
-      "justification": "JSON serialization of scheduled message payloads uses reflection by design",
+      "justification": "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.",
       "warningId": "IL2026"
     },
     {
       "line": 40,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Scheduling/EventBridgeMessageScheduler.cs",
-      "justification": "JSON serialization of scheduled message payloads uses reflection by design",
+      "justification": "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.",
       "warningId": "IL3050"
     },
     {
       "line": 49,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Scheduling/EventBridgeMessageScheduler.cs",
-      "justification": "JSON serialization of scheduled message payloads uses reflection by design",
+      "justification": "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.",
       "warningId": "IL2026"
     },
     {
       "line": 51,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Scheduling/EventBridgeMessageScheduler.cs",
-      "justification": "JSON serialization of scheduled message payloads uses reflection by design",
+      "justification": "This internal type is constructed only by AddAwsEventBridgeScheduler, whose overloads carry RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they register it.",
       "warningId": "IL3050"
     },
     {
@@ -641,73 +641,73 @@
     {
       "line": 74,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonDeserializer.cs",
-      "justification": "JSON deserialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL2026"
     },
     {
       "line": 75,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonDeserializer.cs",
-      "justification": "JSON deserialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL3050"
     },
     {
       "line": 90,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonDeserializer.cs",
-      "justification": "JSON deserialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL2026"
     },
     {
       "line": 91,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonDeserializer.cs",
-      "justification": "JSON deserialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL3050"
     },
     {
       "line": 66,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL2026"
     },
     {
       "line": 67,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL3050"
     },
     {
       "line": 80,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL2026"
     },
     {
       "line": 81,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL3050"
     },
     {
       "line": 96,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL2026"
     },
     {
       "line": 97,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL3050"
     },
     {
       "line": 112,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL2026"
     },
     {
       "line": 113,
       "file": "src/Dispatch/Excalibur.Dispatch.Transport.Kafka/SchemaRegistry/ConfluentJsonSerializer.cs",
-      "justification": "JSON serialization of message types uses reflection by design",
+      "justification": "This internal type is constructed only by the registrations behind UseSchemaRegistry, UseConfluentSchemaRegistry and AddConfluentFormat, each of which carries RequiresUnreferencedCode and RequiresDynamicCode, so the consumer is warned where they opt in.",
       "warningId": "IL3050"
     },
     {
@@ -1193,7 +1193,7 @@
     {
       "line": 239,
       "file": "src/Dispatch/Excalibur.Dispatch/Middleware/Validation/ValidationMiddleware.cs",
-      "justification": "Data Annotations validation is optional and only used when UseDataAnnotations is true. Message types used with validation are registered at startup and preserved through DI. In AOT builds, validation should be implemented via custom IMessageValidationService.",
+      "justification": "Validator walks the public properties of the message's runtime type. Under trimming, every message type the application dispatches through a source-generated handler registration has its public properties rooted by that registration (DynamicDependency on its module initializer), so no validated property is removed; the scanning registration that could name other types is itself RequiresUnreferencedCode.",
       "warningId": "IL2026"
     },
     {
@@ -1277,7 +1277,7 @@
     {
       "line": 19,
       "file": "src/Dispatch/Excalibur.Dispatch/Validation/DataAnnotations/DataAnnotationsValidatorResolver.cs",
-      "justification": "Data annotations validation relies on reflection over message types registered at startup.",
+      "justification": "Validator walks the public properties of the message's runtime type. Under trimming, every message type the application dispatches through a source-generated handler registration has its public properties rooted by that registration (DynamicDependency on its module initializer), so no validated property is removed; the scanning registration that could name other types is itself RequiresUnreferencedCode.",
       "warningId": "IL2026"
     },
     {
@@ -4075,6 +4075,294 @@
       "file": "src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs",
       "justification": "A shape probe whose only effect is to decline an optimisation. The IL trimmer removes a field only when no instruction reads or writes it, and such a field cannot hold per-message state, so a trimmed handler that carries state still reports the field that carries it; a published trimmed application confirms that. Under Native AOT a field the handler uses can be absent from reflection, and there the scope resolver refuses to share before this result is acted on. Requiring the fields be preserved would push a trim contract through every caller in the handler-type flow.",
       "warningId": "IL2070"
+    },
+    {
+      "line": 171,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CacheOptions.cs",
+      "justification": "Reached only where dynamic code and JSON reflection are available; trimming and Native AOT remove this branch.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 172,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CacheOptions.cs",
+      "justification": "Same guard: the ahead-of-time compiler substitutes both switches and drops the reflection resolver.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 418,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs",
+      "justification": "Diagnostic text only, and reached only where reflection is available; trimming and Native AOT remove this branch.",
+      "warningId": "IL2075"
+    },
+    {
+      "line": 944,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs",
+      "justification": "Reached only where dynamic code is available; trimming and Native AOT take the registry branch above.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 993,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs",
+      "justification": "Reached only where reflection is available; trimming and Native AOT take the registry branch above.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 993,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs",
+      "justification": "Reached only where reflection is available; trimming and Native AOT take the registry branch above.",
+      "warningId": "IL2075"
+    },
+    {
+      "line": 1068,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs",
+      "justification": "Reached only where reflection is available; trimming and Native AOT take the branch above.",
+      "warningId": "IL2067"
+    },
+    {
+      "line": 1080,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs",
+      "justification": "The opt-in assembly scan runs only where reflection is available; trimming and Native AOT take the branch above.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 1228,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs",
+      "justification": "Reached only where dynamic code is available; trimming and Native AOT take the branch above.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 154,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/DefaultCacheKeyBuilder.cs",
+      "justification": "Guarded by the feature switches tested immediately above.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 154,
+      "file": "src/Dispatch/Excalibur.Dispatch.Caching/DefaultCacheKeyBuilder.cs",
+      "justification": "Guarded by the feature switches tested immediately above.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 327,
+      "file": "src/Dispatch/Excalibur.Dispatch/Delivery/HandlerScopeResolver.cs",
+      "justification": "The value is a constructor parameter's type, reached by reflection, so DynamicallyAccessedMembers cannot flow to it. Its constructors are preserved by the container registration that makes it injectable in the first place. This is safe without relying on that: a type whose constructors this walk cannot read takes the uninspectable branch and is classified scope-requiring, so a trimmed type degrades to an unnecessary scope, never to a captive dependency.",
+      "warningId": "IL2072"
+    },
+    {
+      "line": 77,
+      "file": "src/Dispatch/Excalibur.Dispatch/Delivery/StreamingHandlerHealthCheck.cs",
+      "justification": "The assembly scan is reached only when the consumer opted into it; the default path resolves declared registrations.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 286,
+      "file": "src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs",
+      "justification": "See PublishEventAsync, whose body this is.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 287,
+      "file": "src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs",
+      "justification": "See PublishEventAsync, whose body this is.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 180,
+      "file": "src/Dispatch/Excalibur.Dispatch/Middleware/Versioning/ContractVersionCheckMiddleware.cs",
+      "justification": "The property-name lookup is a best-effort fallback. On a trimmed host it may find nothing; that is treated as the message having no such property, never as an error. A reader declared through ContractVersionCheckOptions.ReadVersionFrom is the trim-safe alternative, and a host without dynamic code logs once that the lookup cannot be relied on.",
+      "warningId": "IL2072"
+    },
+    {
+      "line": 258,
+      "file": "src/Excalibur/Excalibur.Compliance/CryptoShredding/SubjectFieldCryptor.cs",
+      "justification": "Same runtime-resolved record type, and the same reasoning, as HasPersonalDataFields.",
+      "warningId": "IL2067"
+    },
+    {
+      "line": 285,
+      "file": "src/Excalibur/Excalibur.Compliance/CryptoShredding/SubjectFieldCryptor.cs",
+      "justification": "Same runtime-resolved record type, and the same reasoning, as HasPersonalDataFields.",
+      "warningId": "IL2067"
+    },
+    {
+      "line": 149,
+      "file": "src/Excalibur/Excalibur.Data.ElasticSearch/ElasticsearchDeadLetterHandler.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 149,
+      "file": "src/Excalibur/Excalibur.Data.ElasticSearch/ElasticsearchDeadLetterHandler.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 96,
+      "file": "src/Excalibur/Excalibur.Data.ElasticSearch/Internal/FrameworkDocumentJsonContext.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts use the generated metadata alone.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 96,
+      "file": "src/Excalibur/Excalibur.Data.ElasticSearch/Internal/FrameworkDocumentJsonContext.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts use the generated metadata alone.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 634,
+      "file": "src/Excalibur/Excalibur.Data.ElasticSearch/Projections/SchemaEvolutionHandler.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts are refused below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 634,
+      "file": "src/Excalibur/Excalibur.Data.ElasticSearch/Projections/SchemaEvolutionHandler.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts are refused below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.EventSourcing.Oracle/OracleSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.EventSourcing.Oracle/OracleSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.EventSourcing.Postgres/PostgresSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.EventSourcing.Postgres/PostgresSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.EventSourcing.Redis/RedisSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 26,
+      "file": "src/Excalibur/Excalibur.EventSourcing.Redis/RedisSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 27,
+      "file": "src/Excalibur/Excalibur.EventSourcing.SqlServer/SqlServerSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 27,
+      "file": "src/Excalibur/Excalibur.EventSourcing.SqlServer/SqlServerSnapshotMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 81,
+      "file": "src/Excalibur/Excalibur.Inbox.ElasticSearch/ElasticsearchInboxJsonContext.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts use the generated metadata alone.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 81,
+      "file": "src/Excalibur/Excalibur.Inbox.ElasticSearch/ElasticsearchInboxJsonContext.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts use the generated metadata alone.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 28,
+      "file": "src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 28,
+      "file": "src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 28,
+      "file": "src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 28,
+      "file": "src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxMetadataJson.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 95,
+      "file": "src/Excalibur/Excalibur.Outbox.ElasticSearch/Serialization/ElasticsearchOutboxJsonContext.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts use the generated metadata alone.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 95,
+      "file": "src/Excalibur/Excalibur.Outbox.ElasticSearch/Serialization/ElasticsearchOutboxJsonContext.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts use the generated metadata alone.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 732,
+      "file": "src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerDeadLetterQueue.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 732,
+      "file": "src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerDeadLetterQueue.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 30,
+      "file": "src/Excalibur/Excalibur.Outbox/Serialization/OutboxHeaderJsonWriter.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 30,
+      "file": "src/Excalibur/Excalibur.Outbox/Serialization/OutboxHeaderJsonWriter.cs",
+      "justification": "Reached only where the reflection serializer is available; other hosts take the generated branch below.",
+      "warningId": "IL3050"
+    },
+    {
+      "line": 93,
+      "file": "src/Excalibur/Excalibur.Saga/Orchestration/SagaCoordinator.cs",
+      "justification": "Reflects only over this type's own member, for the path that closes it with MakeGenericMethod when dynamic code is supported. A host without dynamic code dispatches through ISagaDispatchRegistry and does not call this.",
+      "warningId": "IL2026"
+    },
+    {
+      "line": 94,
+      "file": "src/Excalibur/Excalibur.Saga/Orchestration/SagaCoordinator.cs",
+      "justification": "Called only where RuntimeFeature.IsDynamicCodeSupported is true. A host without dynamic code dispatches through ISagaDispatchRegistry and does not call this.",
+      "warningId": "IL3050"
     }
   ],
   "description": "AOT suppression baseline for Excalibur.Dispatch. Existing suppressions are grandfathered. New suppressions require justification and approval."

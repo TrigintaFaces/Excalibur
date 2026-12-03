@@ -145,6 +145,7 @@ dotnet add package Excalibur.Compliance
 ```csharp
 using Excalibur.Compliance;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add SOC 2 compliance with built-in validators

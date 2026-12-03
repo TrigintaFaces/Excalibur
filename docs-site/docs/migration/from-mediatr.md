@@ -607,6 +607,8 @@ public class ValidationMiddleware : IDispatchMiddleware
 
 **Before:**
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class OrdersController : ControllerBase
 {
     private readonly IMediator _mediator;
@@ -625,6 +627,8 @@ public class OrdersController : ControllerBase
 
 **After:**
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class OrdersController : ControllerBase
 {
     private readonly IDispatcher _dispatcher;
@@ -770,7 +774,7 @@ public class AuditMiddleware : IDispatchMiddleware
         // Access context
         var correlationId = context.CorrelationId;
         var causationId = context.CausationId;
-        var userId = context.UserId;
+        var userId = context.GetUserId();   // Excalibur.Dispatch.Features
 
         // Set custom data in Items dictionary
         context.SetItem("audit.timestamp", DateTimeOffset.UtcNow);
@@ -878,7 +882,8 @@ var result = await _dispatcher.DispatchAsync(command, cancellationToken);
 ### Issue 2: Synchronous Handlers
 
 **Problem:**
-```csharp
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```text
 // MediatR supported sync handlers
 public class MyHandler : IRequestHandler<MyRequest>
 {

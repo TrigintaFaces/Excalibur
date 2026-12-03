@@ -167,10 +167,20 @@ read from the name alone:
 
 ```csharp
 [MessageName("Contoso.Orders.OrderCreatedV1")]
-public record OrderCreatedV1 : DomainEvent, IVersionedMessage { /* ... */ }
+public record OrderCreatedV1 : DomainEvent, IVersionedMessage
+{
+    public int Version => 1;
+    public string MessageType => "OrderCreated";   // the logical message, same for every revision
+    /* payload omitted */
+}
 
 [MessageName("Contoso.Orders.OrderCreated")]
-public record OrderCreated : DomainEvent, IVersionedMessage { /* ... */ }
+public record OrderCreated : DomainEvent, IVersionedMessage
+{
+    public int Version => 2;
+    public string MessageType => "OrderCreated";   // unchanged across versions
+    /* payload omitted */
+}
 ```
 
 Note that `IVersionedMessage.MessageType` is the *logical* message these shapes are revisions of, and
@@ -444,10 +454,10 @@ public class EventVersioningTests
         var v2Event = upcaster.Upcast(v1Event);
 
         // Assert
-        v2Event.OrderId.Should().Be(v1Event.OrderId);
-        v2Event.CustomerId.Should().Be(v1Event.CustomerId);
-        v2Event.Total.Amount.Should().Be(100m);
-        v2Event.Total.ISOCurrencyCode.Should().Be("USD");
+        v2Event.OrderId.ShouldBe(v1Event.OrderId);
+        v2Event.CustomerId.ShouldBe(v1Event.CustomerId);
+        v2Event.Total.Amount.ShouldBe(100m);
+        v2Event.Total.ISOCurrencyCode.ShouldBe("USD");
     }
 
     [Fact]
@@ -479,8 +489,8 @@ public class EventVersioningTests
         var loaded = await repository.GetByIdAsync(orderId, CancellationToken.None);
 
         // Assert
-        loaded.Should().NotBeNull();
-        loaded!.CustomerId.Should().Be("customer-1");
+        loaded.ShouldNotBeNull();
+        loaded!.CustomerId.ShouldBe("customer-1");
     }
 }
 ```

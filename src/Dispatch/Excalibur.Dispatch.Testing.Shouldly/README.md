@@ -14,14 +14,15 @@ dotnet add package Excalibur.Dispatch.Testing.Shouldly
 
 ## Features
 
-- **9 extension methods** for IDispatchedMessageLog, InMemoryTransportSender, InMemoryTransportReceiver
+- **12 extension methods** for IDispatchedMessageLog, InMemoryTransportSender,
+  InMemoryTransportReceiver, IMessageResult and ISaga
 - **Fluent assertions** aligned with Shouldly conventions
 - **Clear failure messages** that describe what was expected vs. what actually happened
 - **Same namespace as core Testing package** - no extra `using` needed
 
 ## Quick Start
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch.Testing; // Extensions auto-discovered
 
 // Arrange
@@ -59,7 +60,8 @@ harness.Dispatched.ShouldHaveDispatchedCount(3);
 Assert on transport send operations.
 
 ```csharp
-var sender = new InMemoryTransportSender();
+// The sender is constructed with the destination it stands in for.
+var sender = new InMemoryTransportSender("orders");
 
 // Send messages
 await sender.SendAsync(new TransportMessage(...), CancellationToken.None);
@@ -69,11 +71,14 @@ await sender.SendAsync(new TransportMessage(...), CancellationToken.None);
 // Verify send count
 sender.ShouldHaveSent(3);
 
-// Verify message was sent
-sender.ShouldHaveSent(message);
+// Verify a matching message was sent
+sender.ShouldHaveSentMessageMatching(m => m.Id == expectedId);
 
-// Verify message NOT sent
-sender.ShouldNotHaveSent(message);
+// Verify the destination
+sender.ShouldHaveSentTo("orders");
+
+// Verify nothing was sent
+sender.ShouldHaveSent(0);
 ```
 
 ## InMemoryTransportReceiver Extensions
@@ -81,12 +86,14 @@ sender.ShouldNotHaveSent(message);
 Assert on transport receive operations.
 
 ```csharp
-var receiver = new InMemoryTransportReceiver();
+// The receiver is constructed with the source it stands in for.
+var receiver = new InMemoryTransportReceiver("orders");
 
-// Queue and process messages
-receiver.QueueMessage(new TransportMessage(...));
-var message = await receiver.ReceiveAsync(CancellationToken.None);
-await receiver.AcknowledgeAsync(message.MessageId, CancellationToken.None);
+// Queue and process messages. Enqueue takes a received message, and ReceiveAsync returns a
+// batch bounded by maxMessages rather than a single message.
+receiver.Enqueue(new TransportReceivedMessage(...));
+var messages = await receiver.ReceiveAsync(maxMessages: 1, CancellationToken.None);
+await receiver.AcknowledgeAsync(messages[0], CancellationToken.None);
 
 // Verify acknowledgments
 receiver.ShouldHaveAcknowledged(1);
@@ -102,7 +109,7 @@ receiver.ShouldHaveRejected(0);
 public class OrderWorkflowTests : IAsyncDisposable
 {
     private readonly DispatchTestHarness _harness = new();
-    private readonly InMemoryTransportSender _sender = new();
+    private readonly InMemoryTransportSender _sender = new("orders");
 
     public OrderWorkflowTests()
     {
@@ -160,15 +167,21 @@ public class OrderWorkflowTests : IAsyncDisposable
 
 | Method | Target | Description |
 |--------|--------|-------------|
-| `ShouldHaveDispatched<T>()` | IDispatchedMessageLog | Verify message of type T was dispatched |
-| `ShouldHaveDispatched<T>(predicate)` | IDispatchedMessageLog | Verify message matching predicate |
-| `ShouldHaveDispatched(message)` | IDispatchedMessageLog | Verify specific message instance |
-| `ShouldNotHaveDispatched<T>()` | IDispatchedMessageLog | Verify message of type T was NOT dispatched |
-| `ShouldHaveSent(count)` | InMemoryTransportSender | Verify exact send count |
-| `ShouldHaveSent(message)` | InMemoryTransportSender | Verify specific message sent |
-| `ShouldNotHaveSent(message)` | InMemoryTransportSender | Verify message NOT sent |
+| `ShouldHaveDispatched<T>()` | IDispatchedMessageLog | Verify a message of type T was dispatched |
+| `ShouldHaveDispatched<T>(count)` | IDispatchedMessageLog | Verify how many of type T were dispatched |
+| `ShouldNotHaveDispatched<T>()` | IDispatchedMessageLog | Verify no message of type T was dispatched |
+| `ShouldHaveDispatchedCount(total)` | IDispatchedMessageLog | Verify the total dispatched count |
+| `ShouldHaveSent(count)` | InMemoryTransportSender | Verify exact send count (`0` asserts nothing sent) |
+| `ShouldHaveSentMessageMatching(predicate)` | InMemoryTransportSender | Verify a sent message matches |
+| `ShouldHaveSentTo(destination)` | InMemoryTransportSender | Verify the destination sent to |
 | `ShouldHaveAcknowledged(count)` | InMemoryTransportReceiver | Verify acknowledgment count |
 | `ShouldHaveRejected(count)` | InMemoryTransportReceiver | Verify rejection count |
+| `ShouldHaveCompleted()` | IMessageResult | Verify the result completed |
+| `ShouldHaveFailed()` | IMessageResult | Verify the result failed |
+| `ShouldHaveFailedWithError(substring)` | IMessageResult | Verify the failure message |
+| `SagaShouldBeActive()` | ISaga | Verify the saga is active |
+| `SagaShouldBeCompleted()` | ISaga | Verify the saga completed |
+| `SagaShouldBeInState(completed)` | ISaga | Verify the saga's completion state |
 
 ## Failure Messages
 

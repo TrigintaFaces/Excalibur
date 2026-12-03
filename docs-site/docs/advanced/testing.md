@@ -149,7 +149,7 @@ version is assigned by the store at append time. See [domain events](../event-so
 
 ### Basic Aggregate Testing
 
-```csharp ignore
+```csharp
 using Excalibur.Testing;
 using Xunit;
 
@@ -394,7 +394,9 @@ public class LoggingMiddlewareTests
     {
         // Arrange
         var logger = A.Fake<ILogger<LoggingMiddleware>>();
-        var middleware = new LoggingMiddleware(logger);
+        var options = Options.Create(new LoggingMiddlewareOptions());
+        var sanitizer = A.Fake<ITelemetrySanitizer>();
+        var middleware = new LoggingMiddleware(options, sanitizer, logger);
         var message = A.Fake<IDispatchMessage>();
         var context = new TestMessageContext();
         var nextCalled = false;

@@ -29,6 +29,8 @@ policy provider, the grant handler, and a startup check. Authentication is confi
 `[RequireGrant]` is strongly typed and works on both hosting styles:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 // Controller action
 [HttpGet("/orders/{id}")]
 [RequireGrant("Read", "Order", "id")]

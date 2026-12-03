@@ -5,6 +5,9 @@ Demonstrates the `IDataRequest` pattern -- the core data access abstraction in t
 ## Pattern
 
 ```csharp
+using Dapper;
+using Excalibur.Data;
+
 // 1. Register connection factory
 services.AddSingleton<Func<SqlConnection>>(() => new SqlConnection(connectionString));
 

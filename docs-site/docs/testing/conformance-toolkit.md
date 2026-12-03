@@ -44,7 +44,7 @@ Each conformance kit is an `abstract class` with a small number of factory hooks
 of `public virtual` conformance methods. Inherit the kit, supply your implementation through the hooks,
 and expose the checks to your test framework:
 
-```csharp ignore
+```csharp
 using Excalibur.Data.Resilience;
 using Excalibur.Testing.Conformance;
 using Xunit;
@@ -89,7 +89,7 @@ without an exception. They do not establish that settlement changed anything. Fo
 check, use `VerifyAcknowledgeHasObservableEffect` or `VerifyRejectHasObservableEffect` and supply an
 observer that asserts against independently owned fixture state:
 
-```csharp ignore
+```csharp
 public Task Acknowledgement_IsRecorded() =>
     VerifyAcknowledgeHasObservableEffect((receiver, message) =>
     {
@@ -268,7 +268,7 @@ existing values undecryptable. It is therefore guarded rather than replaced.
 
 For providers backed by a database, run the same kit against a real engine with an opt-in fixture:
 
-```csharp ignore
+```csharp
 using Excalibur.Testing.Containers;
 using Xunit;
 

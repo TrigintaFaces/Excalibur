@@ -36,13 +36,16 @@ dotnet add package Excalibur.Saga.SqlServer
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 
-services.AddExcalibur(x => x.AddSagas(options =>
-{
-    options.MaxConcurrency = 10;
-    options.DefaultTimeout = TimeSpan.FromMinutes(30);
-    options.MaxAttempts = 3;
-    options.RetryDelay = TimeSpan.FromMinutes(1);
-}));
+// AddSagas configures the saga BUILDER; SagaOptions is a separate surface reached through the
+// builder's Services collection.
+services.AddExcalibur(x => x.AddSagas(saga =>
+    saga.Services.Configure<SagaOptions>(options =>
+    {
+        options.MaxConcurrency = 10;
+        options.DefaultTimeout = TimeSpan.FromMinutes(30);
+        options.MaxAttempts = 3;
+        options.RetryDelay = TimeSpan.FromMinutes(1);
+    })));
 
 // Add SQL Server persistence (optional)
 services.AddExcalibur(excalibur => excalibur.AddSagas(saga =>
@@ -78,10 +81,16 @@ public class OrderFulfillmentState : SagaState
 
 ### 3. Implement Saga Orchestrator
 
-```csharp ignore
-using Excalibur.Dispatch.Messaging;
+A saga is a state machine. Derive from `ProcessManager<TData>` and declare, per state, which
+messages it accepts and where each one leads. The framework routes the message, applies the
+transition and persists the state; there is no switch to write and no event plumbing to maintain.
 
-public class OrderFulfillmentSaga : Saga<OrderFulfillmentState>
+```csharp
+using Excalibur.Dispatch;
+using Excalibur.Saga.StateMachine;
+using Microsoft.Extensions.Logging;
+
+public sealed class OrderFulfillmentSaga : ProcessManager<OrderFulfillmentState>
 {
     public OrderFulfillmentSaga(
         OrderFulfillmentState state,
@@ -89,57 +98,60 @@ public class OrderFulfillmentSaga : Saga<OrderFulfillmentState>
         ILogger<OrderFulfillmentSaga> logger)
         : base(state, dispatcher, logger)
     {
+        // Initially: what the saga accepts before it has transitioned anywhere.
+        Initially(initial => initial
+            .When<StartOrderFulfillment>(start => start
+                .Then(ctx =>
+                {
+                    ctx.Data.OrderId = ctx.Message.OrderId;
+                    ctx.Data.CustomerId = ctx.Message.CustomerId;
+                    ctx.Data.TotalAmount = ctx.Message.TotalAmount;
+                })
+                .TransitionTo("AwaitingPayment")));
+
+        During("AwaitingPayment", awaiting => awaiting
+            .When<PaymentProcessed>(processed => processed
+                .Then(ctx => ctx.Data.PaymentProcessed = true)
+                .TransitionTo("ReservingInventory"))
+            // A guard keeps the unhappy path explicit rather than buried in a handler body.
+            .When<PaymentFailed>(failed => failed
+                .Then(ctx =>
+                {
+                    ctx.Data.FailureReason = ctx.Message.Reason;
+                    ctx.Data.FailedAt = DateTimeOffset.UtcNow;
+                })
+                .TransitionTo("Compensating")));
+
+        During("ReservingInventory", reserving => reserving
+            .When<InventoryReserved>(reserved => reserved
+                .Then(ctx => ctx.Data.InventoryReserved = true)
+                .TransitionTo("Shipping")));
+
+        During("Shipping", shipping => shipping
+            .When<ShipmentScheduled>(scheduled => scheduled
+                .Then(ctx => ctx.Data.ShipmentScheduled = true)
+                .Complete()));
+
+        // Compensation is a state like any other. The state base tracks what is still owed in
+        // PendingCompensations, so a restarted saga resumes where it stopped.
+        During("Compensating", compensating => compensating
+            .When<PaymentRefunded>(refunded => refunded
+                .Then(ctx => ctx.Data.PaymentRefunded = true)
+                .Complete()));
     }
-
-    public override bool HandlesEvent(object eventMessage)
-    {
-        return eventMessage is StartOrderFulfillment
-            or OrderCreated
-            or PaymentProcessed
-            or PaymentFailed
-            or InventoryReserved
-            or ShipmentScheduled;
-    }
-
-    public override async Task HandleAsync(
-        object eventMessage,
-        CancellationToken cancellationToken)
-    {
-        switch (eventMessage)
-        {
-            case StartOrderFulfillment start:
-                await HandleStart(start, cancellationToken);
-                break;
-            case OrderCreated created:
-                await HandleOrderCreated(created, cancellationToken);
-                break;
-            case PaymentProcessed processed:
-                await HandlePaymentProcessed(processed, cancellationToken);
-                break;
-            case PaymentFailed failed:
-                await HandlePaymentFailed(failed, cancellationToken);
-                break;
-            // ... additional handlers
-        }
-    }
-
-    private async Task HandleStart(
-        StartOrderFulfillment start,
-        CancellationToken cancellationToken)
-    {
-        State.OrderId = start.OrderId;
-        State.CustomerId = start.CustomerId;
-        State.TotalAmount = start.TotalAmount;
-
-        Logger.LogInformation("Starting saga for order {OrderId}", start.OrderId);
-
-        await Dispatcher.DispatchAsync(
-            new CreateOrder(start.OrderId, start.CustomerId, start.TotalAmount),
-            cancellationToken);
-    }
-
-    // ... additional handler methods
 }
+```
+
+`OnEnter` and `OnExit` on a state run side effects at the boundary, and `If` guards a transition on
+the message and the current data:
+
+```csharp
+During("AwaitingPayment", awaiting => awaiting
+    .OnEnter(data => data.PaymentRequestedAt = DateTimeOffset.UtcNow)
+    .When<PaymentProcessed>(processed => processed
+        .If((data, message) => message.Amount >= data.TotalAmount)
+        .Then(ctx => ctx.Data.PaymentProcessed = true)
+        .TransitionTo("ReservingInventory")));
 ```
 
 ## Core Concepts
@@ -272,31 +284,16 @@ public class SagaOptions
 }
 ```
 
-### Retry Policies
+### Retries and timeouts
 
-Built-in retry strategies for transient failures:
+Retries are not a saga concept in this framework. A saga reacts to messages, so a failed step
+arrives as a failure message and the state machine decides what to do with it -- the
+`PaymentFailed` transition above is the whole mechanism. Delivery-level retry belongs to the
+transport and the dispatch pipeline, configured there rather than per saga.
 
-```csharp
-// Exponential backoff: 1s, 2s, 4s...
-var exponential = RetryPolicy.ExponentialBackoff(
-    maxAttempts: 3,
-    initialDelay: TimeSpan.FromSeconds(1));
-
-// Fixed delay between retries
-var fixed = RetryPolicy.FixedDelay(
-    maxAttempts: 3,
-    delay: TimeSpan.FromSeconds(5));
-
-// Custom policy
-var custom = new RetryPolicy
-{
-    MaxAttempts = 5,
-    InitialDelay = TimeSpan.FromMilliseconds(500),
-    MaxDelay = TimeSpan.FromSeconds(30),
-    BackoffMultiplier = 2.0,
-    UseJitter = true  // Prevents thundering herd
-};
-```
+For a step that must not be waited on forever, declare a saga timeout
+(`Excalibur.Saga.Abstractions.ISagaTimeout<TMessage>`) and handle the timeout message as a
+transition like any other.
 
 ## Saga Patterns
 
@@ -341,69 +338,44 @@ OrderPlaced ──► PaymentProcessed ──► InventoryReserved ──► Shi
 
 ## Compensation
 
-When a step fails, previous steps must be compensated (rolled back):
+Compensation is expressed as a state, not as a step object. When a transition fails, move the saga
+to a compensating state and let it handle the undo messages; `SagaState.PendingCompensations` and
+`CompensationStarted` record progress so a restart resumes rather than repeats.
 
 ```csharp
-public class ProcessPaymentStep : ISagaStep<OrderSagaData>
-{
-    public string Name => "ProcessPayment";
-    public TimeSpan Timeout => TimeSpan.FromSeconds(60);
-    public RetryPolicy? RetryPolicy => RetryPolicy.ExponentialBackoff(3);
-    public bool CanCompensate => true;
+During("Compensating", compensating => compensating
+    .OnEnter(data => data.CompensationStarted = DateTimeOffset.UtcNow)
+    .When<PaymentRefunded>(refunded => refunded
+        .Then(ctx => ctx.Data.PaymentRefunded = true)
+        .TransitionTo("ReleasingInventory")))
+    ;
 
-    public async Task<StepResult> ExecuteAsync(
-        SagaExecutionContext<OrderSagaData> context,
-        CancellationToken cancellationToken)
-    {
-        var paymentId = await _gateway.ChargeAsync(
-            context.Data.CustomerId,
-            context.Data.Amount,
-            cancellationToken);
-
-        context.Data.PaymentId = paymentId;
-        return StepResult.Success();
-    }
-
-    public async Task<StepResult> CompensateAsync(
-        SagaExecutionContext<OrderSagaData> context,
-        CancellationToken cancellationToken)
-    {
-        // Refund the payment
-        await _gateway.RefundAsync(
-            context.Data.PaymentId,
-            cancellationToken);
-
-        return StepResult.Success();
-    }
-}
+During("ReleasingInventory", releasing => releasing
+    .When<InventoryReleased>(released => released
+        .Then(ctx => ctx.Data.InventoryReleased = true)
+        .Complete()));
 ```
 
-## Timeout and Retry
+## Timeouts
 
-Configure timeouts and retries per step:
+A saga that waits on an external system declares a timeout and handles the timeout message as an
+ordinary transition. There is no retry object and no per-step policy: the state machine decides,
+which keeps the decision visible next to the states it affects.
 
 ```csharp
-public class ExternalApiStep : ISagaStep<OrderSagaData>
-{
-    public string Name => "CallExternalApi";
-
-    // Step times out after 45 seconds
-    public TimeSpan Timeout => TimeSpan.FromSeconds(45);
-
-    // Retry with exponential backoff + jitter
-    public RetryPolicy? RetryPolicy => new RetryPolicy
-    {
-        MaxAttempts = 4,
-        InitialDelay = TimeSpan.FromSeconds(1),
-        BackoffMultiplier = 2.0,
-        UseJitter = true
-    };
-
-    public bool CanCompensate => true;
-
-    // ... implementation
-}
+During("AwaitingPayment", awaiting => awaiting
+    .When<PaymentProcessed>(processed => processed
+        .Then(ctx => ctx.Data.PaymentProcessed = true)
+        .TransitionTo("ReservingInventory"))
+    // The timeout arrives as a message, so the unhappy path is declared, not implicit.
+    .When<PaymentTimedOut>(timedOut => timedOut
+        .Then(ctx => ctx.Data.FailureReason = "payment timed out")
+        .TransitionTo("Compensating")));
 ```
+
+Timeout scheduling and recovery are provided by `ISagaTimeoutStore` and its claim-renewal and
+failure-store companions; a store provider wires them, and `SagaState` carries the
+`PendingTimerRecovery` bookkeeping the recovery pass reads.
 
 ## Integration with Event Sourcing
 
@@ -473,27 +445,46 @@ how you operate the table:
 
 ## Monitoring
 
-Track saga execution with logging and metrics:
+`HandleAsync` returns a `SagaEventOutcome` -- `Handled` or `Declined` -- so an override can observe
+routing as well as failure. `SagaMetrics` already records completion, compensation and handler
+duration; add tracing around the base call when you want per-event spans.
 
 ```csharp
-public class MonitoredSaga : Saga<OrderFulfillmentState>
+using System.Diagnostics;
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Messaging;
+using Excalibur.Saga.StateMachine;
+using Microsoft.Extensions.Logging;
+
+public sealed class MonitoredSaga : ProcessManager<OrderFulfillmentState>
 {
-    public override async Task HandleAsync(
+    private static readonly ActivitySource ActivitySource = new("Contoso.Orders.Saga");
+
+    public MonitoredSaga(
+        OrderFulfillmentState state,
+        IDispatcher dispatcher,
+        ILogger<MonitoredSaga> logger)
+        : base(state, dispatcher, logger)
+    {
+    }
+
+    public override async Task<SagaEventOutcome> HandleAsync(
         object eventMessage,
         CancellationToken cancellationToken)
     {
         using var activity = ActivitySource.StartActivity("Saga.HandleEvent");
-        activity?.SetTag("saga.id", State.SagaId);
         activity?.SetTag("event.type", eventMessage.GetType().Name);
 
         try
         {
-            await base.HandleAsync(eventMessage, cancellationToken);
-            SagaMetrics.RecordSagaCompleted(nameof(MonitoredSaga));
+            var outcome = await base.HandleAsync(eventMessage, cancellationToken);
+
+            // Declined is not a failure: it means no state accepts this message right now.
+            activity?.SetTag("saga.outcome", outcome.ToString());
+            return outcome;
         }
         catch (Exception ex)
         {
-            SagaMetrics.RecordSagaFailed(nameof(MonitoredSaga));
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             throw;
         }

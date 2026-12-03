@@ -11,13 +11,9 @@ dotnet add package Excalibur.Dispatch.RabbitMQ
 ## Quick Start
 
 ```csharp
-services.AddDispatchRabbitMQ(dispatch =>
-{
-    dispatch.UseTransport<RabbitMQTransport>(options =>
-    {
-        options.HostName = "localhost";
-    });
-});
+// The first lambda configures the RabbitMQ transport. An optional second configures the dispatch
+// pipeline: AddDispatchRabbitMQ(rabbit => ..., dispatch => ...).
+services.AddDispatchRabbitMQ(rabbit => rabbit.HostName("localhost"));
 ```
 
 ## What's Included

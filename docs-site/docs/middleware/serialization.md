@@ -176,7 +176,7 @@ services.AddDispatch(dispatch =>
 {
     dispatch.UseKafka(kafka =>
     {
-        kafka.CompressionType(CompressionType.Gzip);
+        kafka.ConfigureProducer(producer => producer.CompressionType(CompressionType.Gzip));
     });
 });
 ```
@@ -276,7 +276,7 @@ services.AddMessagePackSerializer();
 
 ### Implementing ISerializer
 
-```csharp ignore
+```csharp
 using System.Buffers;
 using Excalibur.Dispatch.Serialization;
 
@@ -319,7 +319,7 @@ services.AddPluggableSerializer(200, new MyCustomSerializer(), setAsCurrent: tru
 
 ## Pool-Backed Serialization
 
-`EventSerializerExtensions` provides pool-backed serialization APIs for `IEventSerializer`. Measure allocations for the complete operation and payload.
+`SpanEventSerializer` provides the pool-backed serialization APIs. Measure allocations for the complete operation and payload.
 
 ### When to Use
 
@@ -330,51 +330,55 @@ services.AddPluggableSerializer(200, new MyCustomSerializer(), setAsCurrent: tru
 | Standard message dispatch | Standard serializers sufficient |
 | Cross-language systems | Use standard JSON |
 
-### EventSerializerExtensions
+### SpanEventSerializer members
 
-Span-based overloads are extension methods on `IEventSerializer`:
+The span-based members are on the concrete `SpanEventSerializer`, not on `IEventSerializer`. Note
+what is and is not span-based: snapshots can be sized and written into a pre-allocated buffer, and
+events can be *read* from a span, but event serialization returns a `byte[]`.
 
-```csharp
-public static class EventSerializerExtensions
+```csharp ignore
+public sealed class SpanEventSerializer : IEventSerializer
 {
-    // Serialize to pre-allocated span (pool-backed, low-allocation)
-    public static int SerializeEvent(this IEventSerializer s, IDomainEvent evt, Span<byte> buffer);
+    // Snapshots: size first, then write into a pre-allocated span
+    public int GetSnapshotSize(object snapshot);
+    public int SerializeSnapshot(object snapshot, Span<byte> buffer);
+    public object DeserializeSnapshot(ReadOnlySpan<byte> data, Type snapshotType);
 
-    // Deserialize from span
-    public static IDomainEvent DeserializeEvent(this IEventSerializer s, ReadOnlySpan<byte> data, Type type);
-
-    // Get serialized size for buffer allocation
-    public static int GetEventSize(this IEventSerializer s, IDomainEvent evt);
+    // Events: read from a span, but serialization allocates its own array
+    public IDomainEvent DeserializeEvent(ReadOnlySpan<byte> data, Type eventType);
+    public byte[] SerializeEvent(IDomainEvent domainEvent);
 }
 ```
 
 ### Usage Pattern
 
 ```csharp
-// 1. Get the serializer
-var serializer = serviceProvider.GetRequiredService<IEventSerializer>();
+// The size-then-write pattern applies to SNAPSHOTS, so take the concrete serializer: the
+// span members are not on IEventSerializer.
+var serializer = serviceProvider.GetRequiredService<SpanEventSerializer>();
 
-// 2. Estimate buffer size
-var size = serializer.GetEventSize(domainEvent);
+// 1. Ask for the exact size
+var size = serializer.GetSnapshotSize(snapshot);
 
-// 3. Rent buffer from pool (pool-backed, low-allocation)
+// 2. Rent a buffer from the pool
 var buffer = ArrayPool<byte>.Shared.Rent(size);
 try
 {
-    // 4. Serialize to rented buffer
-    var written = serializer.SerializeEvent(domainEvent, buffer);
+    // 3. Write into the rented buffer
+    var written = serializer.SerializeSnapshot(snapshot, buffer);
 
-    // 5. Use the serialized data -- an event store takes it as EventData; the buffer must stay
-    //    rented until the append completes
-    var eventData = new EventData(domainEvent.EventId, MessageNameHelper.GetName(domainEvent.GetType()),
-        domainEvent.OccurredAt, buffer.AsMemory(0, written), metadata: null);
-    await eventStore.AppendAsync(aggregateId, aggregateType, [eventData], expectedVersion, ct);
+    // 4. Use the serialized data while the buffer is still rented
+    await snapshotStore.SaveSnapshotAsync(
+        aggregateId, aggregateType, buffer.AsMemory(0, written), version, ct);
 }
 finally
 {
-    // 6. Return buffer to pool
+    // 5. Return the buffer to the pool
     ArrayPool<byte>.Shared.Return(buffer);
 }
+
+// Events serialize to their own array -- there is no event-size or span-write API:
+var eventBytes = serializer.SerializeEvent(domainEvent);
 ```
 
 ### SpanEventSerializer Implementation
@@ -402,48 +406,45 @@ public SpanEventSerializer(ISerializerRegistry registry)
 | GC behavior | Measure under the actual workload | Measure under the same workload |
 | Selection | Check required API and ownership semantics | Check span/buffer lifetime and ownership semantics |
 
-### Integration with Event Stores
+### Where pooling applies
+
+An event store does not serialize. `IEventStore.AppendAsync` takes `EventData` that is **already
+serialized**, so the pooling decision belongs to whoever builds the `EventData` — not to the store:
 
 ```csharp
-public class HighPerformanceEventStore : IEventStore
-{
-    private readonly IEventSerializer _serializer;
+using System.Buffers;
 
-    public async Task AppendAsync(
-        Guid streamId,
-        IReadOnlyList<IDomainEvent> events,
-        CancellationToken ct)
-    {
-        foreach (var evt in events)
-        {
-            var size = _serializer.GetEventSize(evt);
-            var buffer = ArrayPool<byte>.Shared.Rent(size);
-            try
-            {
-                var written = _serializer.SerializeEvent(evt, buffer);
-                await PersistAsync(streamId, buffer.AsSpan(0, written), ct);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buffer);
-            }
-        }
-    }
-}
+// Events: one call, one array. There is no event-size or span-write API to pool against.
+var payload = serializer.SerializeEvent(domainEvent);
+
+await eventStore.AppendAsync(
+    aggregateId.ToString(),
+    nameof(Order),
+    [new EventData(serializer.GetTypeName(domainEvent.GetType()), payload, metadata: null)],
+    expectedVersion,
+    ct);
 ```
 
-### Both APIs Available
-
-`EventSerializerExtensions` adds Span-based methods alongside the core byte[] API:
+Snapshots are the path where a pooled buffer pays off, because `SpanEventSerializer` can size the
+payload before writing it:
 
 ```csharp
-IEventSerializer serializer = ...;
+using System.Buffers;
 
-// Span-based API via extension (pool-backed, low-allocation)
-int written = serializer.SerializeEvent(evt, buffer.AsSpan());
+var serializer = serviceProvider.GetRequiredService<SpanEventSerializer>();
 
-// Core byte[] API (always available)
-byte[] data = serializer.SerializeEvent(evt);
+var size = serializer.GetSnapshotSize(snapshot);
+var buffer = ArrayPool<byte>.Shared.Rent(size);
+try
+{
+    var written = serializer.SerializeSnapshot(snapshot, buffer);
+    await snapshotStore.SaveSnapshotAsync(
+        aggregateId, aggregateType, buffer.AsMemory(0, written), version, ct);
+}
+finally
+{
+    ArrayPool<byte>.Shared.Return(buffer);
+}
 ```
 
 ---

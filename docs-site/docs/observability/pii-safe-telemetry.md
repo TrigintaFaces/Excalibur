@@ -209,6 +209,7 @@ When recording exceptions on OpenTelemetry spans, use the sanitized extension to
 ```csharp
 using Excalibur.Dispatch.Extensions;
 
+using System.Diagnostics;
 // Instead of:
 activity.SetStatus(ActivityStatusCode.Error, exception.Message); // PII risk!
 

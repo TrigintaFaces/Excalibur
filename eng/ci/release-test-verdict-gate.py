@@ -33,7 +33,13 @@ JOBS = {
     "unit-tests-macos-async-risk": ("Unit Tests (macOS - Async Risk)", ()),
     "integration-tests": ("Integration Tests (${{ matrix.shard.name }})", (
         "excalibur-eventsourcing", "excalibur-outbox", "excalibur-inbox", "excalibur-eventstore",
-        "excalibur-leaderelection", "excalibur-rest", "embedded", "dispatch")),
+        "excalibur-leaderelection", "excalibur-rest", "embedded",
+        # The single "dispatch" leg was split into seven, matching the shape the excalibur
+        # suite already had. This list is order-sensitive: it is compared against the matrix
+        # as written, so a reordering refuses here until it is reflected.
+        "dispatch-compliance-sqlserver", "dispatch-compliance-postgres", "dispatch-dispatchcore",
+        "dispatch-observability", "dispatch-transport", "dispatch-keymanagement",
+        "dispatch-rest")),
     "functional-tests": ("Functional Tests", ()),
     "contract-tests": ("Contract Tests", ()),
     "architecture-tests": ("Architecture Tests", ()),

@@ -40,7 +40,25 @@ public sealed class InMemoryLeaderElectionStoppedAcquireShould
 {
 	private const string Resource = "stopped-acquire-resource";
 	private const string RacingCandidate = "racing-candidate";
-	private const int RaceIterations = 200_000;
+	// 250, for the same measured reason as RenewalRaceIterations below -- and this constant is why that
+	// comment was not enough. It was left at 200_000 four lines above a nineteen-line diagnosis of exactly
+	// this cost, by the author of that diagnosis, so the right analysis sat adjacent to an unfixed
+	// instance of what it described. Two sibling constants in InMemoryLeaderElectionStaleReleaseShould
+	// were the same, and 200_000 is ~100x the count already measured at 443s on the CI runner: roughly
+	// twelve hours for one arm against a five-minute blame budget. These never completed. A blame kill is
+	// not a test failure, so the assembly still printed "Failed: 0" -- a false green that also took every
+	// other arm in the file down with it.
+	//
+	// THE TRADE, STATED BECAUSE IT IS NOT THE SAME TRADE AS THE SIBLING'S. For the stale-release arms the
+	// reduction cost nothing, because a review established that their target state was unreachable and a
+	// key-only removal was equivalent -- they were retired and the property is now bound deterministically
+	// in InMemoryExactOwnershipShould. THIS arm's property is different and is NOT known to be
+	// unreachable: it guards a stopped candidate still holding the resource, and what prevents that is the
+	// acquisition re-reading its own lifecycle state after the insert. Nobody has measured this arm's
+	// per-iteration probability of catching that interleaving, so the honest statement is that reducing
+	// the count makes it finish without establishing what it can still detect. It is retained rather than
+	// retired for exactly that reason, and a deterministic arm for it is owed.
+	private const int RaceIterations = 250;
 
 	// 250, not 2,000, and the number comes from a measurement rather than taste.
 	//

@@ -123,7 +123,7 @@ services.AddDispatch(dispatch =>
 {
     dispatch.UseRabbitMQ(rmq => rmq.HostName("localhost"));
     dispatch.UseObservability();
-    dispatch.ConfigurePipeline("default", p => p.UseValidation());
+    dispatch.UseValidation();
 });
 
 // 2. Configure Excalibur subsystems

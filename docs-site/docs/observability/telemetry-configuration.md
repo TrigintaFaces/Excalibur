@@ -26,6 +26,9 @@ Configure OpenTelemetry integration for metrics collection and distributed traci
 The simplest approach registers all framework meters and activity sources in a single call:
 
 ```csharp
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+
 builder.Services.AddOpenTelemetry()
     .AddDispatchInstrumentation()   // registers ALL meters + activity sources
     .WithTracing(t => t.AddOtlpExporter())
@@ -44,6 +47,9 @@ This follows the ASP.NET Core pattern (`AddAspNetCoreInstrumentation()`). The me
 For more control, register metrics and tracing separately:
 
 ```csharp
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
+
 builder.Services.AddOpenTelemetry()
     .AddAllDispatchMetrics()
     .AddAllDispatchTracing()
@@ -60,6 +66,9 @@ builder.Services.AddOpenTelemetry()
 `AddAllDispatchMetrics()` registers all known meters across the entire Excalibur framework:
 
 ```csharp
+using OpenTelemetry.Metrics;
+
+using OpenTelemetry;
 // On IOpenTelemetryBuilder (simplest)
 builder.Services.AddOpenTelemetry()
     .AddAllDispatchMetrics();
@@ -100,6 +109,9 @@ This registers the following meters:
 For fine-grained control, register individual meters:
 
 ```csharp
+using OpenTelemetry;        // IOpenTelemetryBuilder.WithMetrics lives here
+using OpenTelemetry.Metrics;
+
 builder.Services.AddOpenTelemetry()
     .WithMetrics(metrics =>
     {
@@ -340,6 +352,8 @@ of the contract either way: they change only under a documented breaking change.
 ## Complete Example
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // 1. Register Dispatch with pipeline telemetry

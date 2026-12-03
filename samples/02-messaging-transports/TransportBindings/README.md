@@ -37,6 +37,10 @@ public sealed class OrderArrivalHandler
     : IEventHandler<CronTimerTriggerMessage<OrderArrivalTimer>>
 {
     // Fires only for OrderArrivalTimer — no string-name filtering.
+    public ValueTask HandleAsync(
+        CronTimerTriggerMessage<OrderArrivalTimer> message,
+        IMessageContext context,
+        CancellationToken cancellationToken) => default;
 }
 ```
 
@@ -98,8 +102,10 @@ services.AddInMemoryTransport("orders");
 services.AddRabbitMQTransport("orders", r => r.ConnectionString("amqps://localhost"));
 services.AddKafkaTransport("orders", k => k.BootstrapServers("localhost:9092"));
 services.AddAzureServiceBusTransport("orders", sb => sb.ConnectionString("Endpoint=sb://..."));
-services.AddAwsSqsTransport("orders", s => s.Region("us-east-1").QueueName("orders"));
-services.AddGooglePubSubTransport("orders", g => g.ProjectId("my-project").SubscriptionName("orders"));
+// The binding name ("orders") is the queue this transport is bound to; the builder has no
+// QueueName method. Use WithQueuePrefix for a shared naming prefix.
+services.AddAwsSqsTransport("orders", s => s.UseRegion("us-east-1"));
+services.AddGooglePubSubTransport("orders", g => g.ProjectId("my-project").SubscriptionId("orders"));
 ```
 
 ## Learn more

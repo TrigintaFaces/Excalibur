@@ -209,8 +209,7 @@ public class Startup : FunctionsStartup
             opts.EnableColdStartOptimization = true;
             opts.Telemetry.EnableDistributedTracing = true;
             opts.Telemetry.EnableStructuredLogging = true;
-            opts.GoogleCloudFunctions.Runtime = "dotnet8";
-            opts.GoogleCloudFunctions.IngressSettings = "ALLOW_ALL";
+            opts.PreferredPlatform = ServerlessPlatform.GoogleCloudFunctions;
         });
     }
 }

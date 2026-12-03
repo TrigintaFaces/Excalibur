@@ -551,7 +551,28 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
             var snapshot = isHealthy.HasValue ? new LocalHealth(isHealthy.Value, isHealthy.Value ? 1 : 0, _localHealth.Metadata) : _localHealth;
             health = CreateHealth(snapshot); _candidateHealthCache[CandidateId] = health;
         }
-        await WriteHealthAsync(health, token).ConfigureAwait(false);
+        // THE SWALLOW LIVES HERE, NOT IN THE WRITER, and the distinction is the whole point.
+        //
+        // WriteHealthAsync now propagates a store failure, because its other caller is the public
+        // UpdateHealthAsync and a caller that asked to publish its health must learn that the write did
+        // not happen -- previously it could not, which made "Consul was unreachable" byte-identical to
+        // success for as long as the cluster was down.
+        //
+        // This path is different: it is the BACKGROUND lifecycle write, reached from the unhealthy
+        // step-down and from AcquireAsync. There is no caller to inform, and propagating here would make
+        // DISPOSAL throw -- which it did, caught by the new Consul arm escaping its `await using`. An
+        // operator reading diagnostics is the only audience this path has, so it gets the diagnostic and
+        // the lifecycle continues. Cancellation still propagates, because a cancelled shutdown is the
+        // caller's own signal rather than a store fault.
+        try
+        {
+            await WriteHealthAsync(health, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception error)
+        {
+            _notifications.EnqueueDiagnostic(LogFailedToUpdateHealth, error, _resourceName);
+        }
     }
     private async Task WriteHealthAsync(CandidateHealth health, CancellationToken token)
     {
@@ -561,7 +582,6 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
             await _retryPolicy.ExecuteAsync(async ct => { _ = await _consulClient.KV.Put(new KVPair(GetHealthKeyPath(CandidateId)) { Value = payload }, ConsulElectionConfiguration.WriteOptions(_options), ct).ConfigureAwait(false); }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception error) { _notifications.EnqueueDiagnostic(LogFailedToUpdateHealth, error, _resourceName); }
     }
     private PublicOperation EnterPublicOperation()
     {

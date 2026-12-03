@@ -66,7 +66,7 @@ The in-memory provider does not provide persistence across process termination.
 
 `AddWorkflows(payloadResolver)` registers the engine with explicit payload metadata (the `IWorkflowExecutor`, the workflow and activity registries, the in-process instance index, the `IWorkflowResumer`, the hosted pump, and validated `WorkflowOptions`). `AddWorkflow<TInput, TResult>(name, body)` registers a workflow body under a name, and `AddActivity<TActivity, TInput, TOutput>(name[, retryPolicy])` registers an at-least-once activity:
 
-```csharp ignore
+```csharp
 using Microsoft.Extensions.DependencyInjection;
 using Excalibur.Workflows;
 
@@ -179,7 +179,7 @@ A Roslyn analyzer flags non-deterministic calls (`DateTimeOffset.UtcNow`, `Guid.
 
 An `IActivity<TInput, TOutput>` is an at-least-once unit of side-effecting work invoked through `CallActivityAsync`:
 
-```csharp ignore
+```csharp
 using Excalibur.Workflows;
 
 public sealed class ReserveInventoryActivity : IActivity<OrderInput, ReservationResult>
@@ -332,7 +332,7 @@ each `signalId` at most once.
 
 Install `Excalibur.Workflows.SqlServer` and register the inbox after the workflow engine:
 
-```csharp ignore
+```csharp
 services.AddWorkflows(WorkflowPayloadContext.Default);
 services.AddSqlServerWorkflowSignalInbox(options =>
     options.ConnectionString = configuration.GetConnectionString("Workflows")!);
@@ -396,7 +396,7 @@ No index provider ships for Cosmos DB or Firestore.
 
 ## Child workflows
 
-```csharp ignore
+```csharp
 var receipt = await context.CallChildWorkflowAsync<Receipt>(
     "ship-order", order, ParentClosePolicy.Terminate, cancellationToken);
 ```

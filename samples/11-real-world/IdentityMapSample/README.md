@@ -33,7 +33,8 @@ public class CreateTransactionHandler : IRequestHandler<CreateTransactionCommand
     private readonly IIdentityMapStore _identityMap;
     private readonly IEventSourcedRepository<Transaction, Guid> _repo;
 
-    public async Task Handle(CreateTransactionCommand cmd, CancellationToken ct)
+    // IRequestHandler<TRequest> is IRequestHandler<TRequest, Unit>, so Handle returns Task<Unit>.
+    public async Task<Unit> Handle(CreateTransactionCommand cmd, CancellationToken ct)
     {
         // Resolve Account aggregate ID from business key
         var accountId = await _identityMap.ResolveAsync<Guid>(
@@ -44,6 +45,8 @@ public class CreateTransactionHandler : IRequestHandler<CreateTransactionCommand
 
         var transaction = Transaction.Create(Guid.NewGuid(), accountId.Value, cmd.Amount);
         await _repo.SaveAsync(transaction, ct);
+
+        return Unit.Value;
     }
 }
 ```

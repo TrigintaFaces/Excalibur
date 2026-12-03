@@ -143,6 +143,8 @@ dotnet add package Datadog.Trace
 ### Configure Tracer
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 // Program.cs
 using Datadog.Trace;
 
@@ -319,6 +321,29 @@ public class TracingEventStore : IEventStore
             return events;
         }
     }
+
+    // IEventStore also declares a fromVersion overload; a decorator must forward both.
+    public async ValueTask<IReadOnlyList<StoredEvent>> LoadAsync(
+        string aggregateId,
+        string aggregateType,
+        long fromVersion,
+        CancellationToken cancellationToken)
+    {
+        using (var scope = _tracer.StartActive("eventstore.load"))
+        {
+            var span = scope.Span;
+            span.ResourceName = $"Load Events {aggregateId} from {fromVersion}";
+            span.SetTag("aggregate.id", aggregateId);
+            span.SetTag("aggregate.type", aggregateType);
+            span.SetTag("aggregate.fromVersion", fromVersion);
+
+            var events = await _inner.LoadAsync(
+                aggregateId, aggregateType, fromVersion, cancellationToken);
+
+            span.SetTag("event.count", events.Count);
+            return events;
+        }
+    }
 }
 
 // Register decorator
@@ -338,6 +363,7 @@ dotnet add package DogStatsD-CSharp-Client
 ```csharp
 using StatsdClient;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Configure DogStatsD
@@ -452,6 +478,7 @@ dotnet add package Serilog.Sinks.Datadog.Logs
 using Serilog;
 using Serilog.Sinks.Datadog.Logs;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Configure Serilog with Datadog sink
@@ -531,6 +558,7 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 using Datadog.Trace;
 using Serilog.Context;
 
+using Microsoft.AspNetCore.Http;
 public class LogCorrelationMiddleware
 {
     private readonly RequestDelegate _next;
@@ -796,6 +824,7 @@ Enable continuous profiling:
 ```csharp
 using Datadog.Trace.Profiling;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Enable profiler

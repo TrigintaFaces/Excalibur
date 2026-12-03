@@ -281,6 +281,8 @@ builder.Services.AddSingleton<IHealthCheckPublisher, TcpHealthCheckPublisher>();
 ### Worker Health Check
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class WorkerHealthCheck : IHealthCheck
 {
     private static DateTime _lastProcessed = DateTime.UtcNow;

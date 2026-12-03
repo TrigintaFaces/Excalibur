@@ -39,6 +39,8 @@ dotnet add package Excalibur.Dispatch.Hosting.AspNetCore
 ### Setup
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Register Dispatch with ASP.NET Core integration
@@ -236,6 +238,8 @@ services.AddGoogleCloudFunctionsServerless(options =>
 ### Example Function
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 public class OrderFunction : IHttpFunction
 {
     private readonly IDispatcher _dispatcher;
@@ -277,7 +281,8 @@ Leader election is designed for multi-instance deployments (Kubernetes, App Serv
 
 ```csharp
 // ASP.NET Core — use leader election for background processing
-services.AddExcalibur(excalibur => excalibur.AddLeaderElection());
+services.AddExcalibur(excalibur => excalibur
+    .AddLeaderElection(le => le.UseInMemory()));
 
 // Serverless — use manual outbox processing instead
 // The function invocation IS the processing trigger

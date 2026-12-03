@@ -79,11 +79,11 @@ internal static class Program
         var directBody = await direct.Content.ReadFromJsonAsync(ProbeJsonContext.Default.OrderCreated);
         Check(direct.StatusCode == HttpStatusCode.OK && directBody is { Id: "gadget-2" }, "body bound directly as the action returns its typed response");
 
-        var notJson = await client.PostAsync("/orders", new StringContent("widget", Encoding.UTF8, "text/plain"));
+        var notJson = await client.PostAsync(new Uri("/orders", UriKind.Relative), new StringContent("widget", Encoding.UTF8, "text/plain"));
         Check(notJson.StatusCode == HttpStatusCode.UnsupportedMediaType && CreateOrderHandler.Calls == 2, "a non-JSON body is answered 415 and not dispatched");
-        var malformed = await client.PostAsync("/orders", new StringContent("{ not json", Encoding.UTF8, "application/json"));
+        var malformed = await client.PostAsync(new Uri("/orders", UriKind.Relative), new StringContent("{ not json", Encoding.UTF8, "application/json"));
         Check(malformed.StatusCode == HttpStatusCode.BadRequest && CreateOrderHandler.Calls == 2, "a malformed body is answered 400 and not dispatched");
-        var empty = await client.PostAsync("/orders", new StringContent("null", Encoding.UTF8, "application/json"));
+        var empty = await client.PostAsync(new Uri("/orders", UriKind.Relative), new StringContent("null", Encoding.UTF8, "application/json"));
         Check(empty.StatusCode == HttpStatusCode.BadRequest && CreateOrderHandler.Calls == 2, "a null body is answered 400 and not dispatched");
 
         foreach (var (method, path) in new[] { (HttpMethod.Get, "/orders/a1"), (HttpMethod.Post, "/orders/a2/view"), (HttpMethod.Put, "/orders/a3/view"), (HttpMethod.Delete, "/orders/a4/view") })
@@ -95,11 +95,11 @@ internal static class Program
 
         var renamed = await client.PutAsJsonAsync("/orders/b1", new RenameRequest("first"), ProbeJsonContext.Default.RenameRequest);
         Check(renamed.StatusCode == HttpStatusCode.Accepted && RenameOrderHandler.Last == "b1:first", "PUT binder action reads its own JSON body");
-        var queried = await client.PostAsync("/orders/b2/rename?name=second", content: null);
+        var queried = await client.PostAsync(new Uri("/orders/b2/rename?name=second", UriKind.Relative), content: null);
         Check(queried.StatusCode == HttpStatusCode.Accepted && RenameOrderHandler.Last == "b2:second", "POST binder action reads route and query values");
-        var deleted = await client.DeleteAsync("/orders/b3");
+        var deleted = await client.DeleteAsync(new Uri("/orders/b3", UriKind.Relative));
         Check(deleted.StatusCode == HttpStatusCode.Accepted && RenameOrderHandler.Last == "b3:deleted", "DELETE binder action is dispatched");
-        var seen = await client.PostAsync("/orders/c1/seen", content: null);
+        var seen = await client.PostAsync(new Uri("/orders/c1/seen", UriKind.Relative), content: null);
         Check(seen.StatusCode == HttpStatusCode.Accepted && OrderSeenHandler.Last == "c1", "POST binder event is dispatched");
 
         await app.StopAsync();

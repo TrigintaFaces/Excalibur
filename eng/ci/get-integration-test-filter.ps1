@@ -30,7 +30,23 @@ function Get-Alpha22KeyVaultScope {
     $suffix = (@($Metadata.tests | ForEach-Object { 'FullyQualifiedName!=' + $_.fullyQualifiedName }) -join '&')
     return [pscustomobject]@{ suffix = $suffix; plannedDeferredCount = 11; deferredTests = @($Metadata.tests); disposition = 'deferred-unverified' }
 }
-$baseFilter = '(Category=Integration|Category=EndToEnd)&Infrastructure!=CosmosEmulator'
+# Category!=RequiresCredentials matches the filter nightly-integration-evidence.ps1 already uses, and
+# the parentheses around the Category OR are load-bearing for the same reason it records there.
+#
+# WHY IT BELONGS ON THIS PATH TOO. The trait marks exactly the 11 Key Vault facts that call
+# SkipIfVaultUnavailable(), and nothing else in the tree carries it -- measured, both halves. Those
+# facts need a provisioned vault and credentials, which no PR run has, so on this path they could only
+# ever SKIP. A skip is strictly worse than a non-selection here: it had to be bought with a dated
+# allowlist entry, and when that date lapsed every integration leg refused -- including the legs whose
+# own tests had all passed, because the allowlist validates itself before it accounts for any skip.
+# Not selecting them removes the skip, which removes the need for the budget.
+#
+# This is NOT a claim that the Key Vault provider is covered. The request/response contract IS covered
+# deterministically by the 101 unit facts in tests/unit/Excalibur.Compliance.Tests/Azure against
+# StubVault, which run on every build with no credentials. What stays UNVERIFIED is that a real Azure
+# vault ACCEPTS what those requests send -- a fake answers what it was told, so it cannot reproduce the
+# service's own rejection. That gap needs a funded vault on a separate schedule and is tracked.
+$baseFilter = '(Category=Integration|Category=EndToEnd)&Infrastructure!=CosmosEmulator&Category!=RequiresCredentials'
 
 # LEG NARROWING. The excalibur suite is one assembly pinned to maxParallelThreads=1 by its
 # own xunit.runner.json, so it is split across jobs by namespace instead. Both halves of

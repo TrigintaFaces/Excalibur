@@ -228,6 +228,8 @@ By default, Excalibur infers Elasticsearch field mappings from CLR property type
 To customize mappings (e.g., full-text search with analyzers), implement `IIndexMappingConvention`:
 
 ```csharp
+using Elastic.Clients.Elasticsearch.Mapping; // Properties
+
 public class TextSearchConvention : IIndexMappingConvention
 {
     public Properties ConfigureMappings(Type projectionType, Properties inferredProperties)

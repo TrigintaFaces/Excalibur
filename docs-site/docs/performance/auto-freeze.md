@@ -151,6 +151,8 @@ public class WarmupService : IHostedService
 Check the freeze status programmatically:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class DiagnosticsController : ControllerBase
 {
     private readonly IDispatchCacheManager _cacheManager;
@@ -195,6 +197,8 @@ This optional configuration-status check reports freeze state, not overall appli
 Choose healthy/degraded policy according to the deployment's requirements:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 public class CacheHealthCheck : IHealthCheck
 {
     private readonly IDispatchCacheManager _cacheManager;

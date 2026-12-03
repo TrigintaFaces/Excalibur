@@ -82,7 +82,7 @@ Excalibur.Dispatch uses three message types:
 - **`IDispatchAction<TResponse>`** — queries (with return value)
 - **`IDispatchEvent`** — domain events (fan-out to multiple handlers)
 
-```csharp title="Messages/OrderMessages.cs" ignore
+```csharp title="Messages/OrderMessages.cs"
 using Excalibur.Dispatch;
 
 namespace OrderSystem.Messages;
@@ -113,7 +113,7 @@ public record OrderDto(Guid Id, string CustomerId, decimal Total, string Status,
 
 ### Command Handlers
 
-```csharp title="Handlers/CreateOrderHandler.cs" ignore
+```csharp title="Handlers/CreateOrderHandler.cs"
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 using OrderSystem.Domain;
@@ -144,7 +144,7 @@ public sealed class CreateOrderHandler(OrderStore store, IDispatcher dispatcher)
 }
 ```
 
-```csharp title="Handlers/CancelOrderHandler.cs" ignore
+```csharp title="Handlers/CancelOrderHandler.cs"
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 using OrderSystem.Domain;
@@ -170,6 +170,7 @@ public sealed class CancelOrderHandler(OrderStore store, IDispatcher dispatcher)
 
 ### Query Handlers
 
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp title="Handlers/GetOrderHandler.cs" ignore
 using Excalibur.Dispatch;
 using OrderSystem.Domain;
@@ -206,7 +207,7 @@ public sealed class GetCustomerOrdersHandler(OrderStore store)
 
 ### Event Handler
 
-```csharp title="Handlers/OrderEventHandlers.cs" ignore
+```csharp title="Handlers/OrderEventHandlers.cs"
 using Excalibur.Dispatch;
 using OrderSystem.Messages;
 
@@ -232,12 +233,13 @@ public sealed class OrderEventHandlers :
 
 ## Step 5: Wire It Up
 
-```csharp title="Program.cs" ignore
+```csharp title="Program.cs"
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 using OrderSystem.Domain;
 using OrderSystem.Messages;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Register Dispatch — auto-discovers all handlers in the entry assembly

@@ -219,15 +219,15 @@ services.AddRabbitMQTransport(rmq =>
        })
        .ConfigureCloudEvents(ce =>
        {
-           ce.ExchangeType = RabbitMQExchangeType.Topic;
-           ce.Persistence = RabbitMqPersistence.Persistent;
-           ce.RoutingStrategy = RabbitMqRoutingStrategy.EventType;
+           // Exchange settings are nested under ce.Exchange.
+           ce.Exchange.ExchangeType = RabbitMQExchangeType.Topic;
+           ce.Exchange.Persistence = RabbitMqPersistence.Persistent;
        });
 });
 ```
 
 Each exchange and queue is declared once, and the builder's settings are the ones declared. An exchange or
-queue configured here is not declared again from the CloudEvents defaults (`ce.ExchangeType`, the default
+queue configured here is not declared again from the CloudEvents defaults (`ce.Exchange.ExchangeType`, the default
 7-day `MessageTtl`), which apply only to the default exchange and queue of a transport that configures none.
 The broker refuses a second declaration of a name with different settings, so a host that declared both used
 to fail at its first publish. The queue the transport consumes still gets the dead-letter arguments from

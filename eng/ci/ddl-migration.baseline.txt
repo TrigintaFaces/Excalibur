@@ -116,7 +116,6 @@ refuse:src/Excalibur/Excalibur.Outbox.Marten/MartenOutboxClaims.cs:unresolvable 
 # was written to catch. Every line below is then stale, which this gate already fails on -- so the
 # block removes itself by the rule that governs the rest of this file.
 # ---------------------------------------------------------------------------------------------
-Excalibur.AuditLogging.Postgres:audit_events:TENANT_ID
 Excalibur.Compliance.Postgres:data_inventory_registrations:STORE_KIND
 Excalibur.Compliance.Postgres:data_inventory_registrations:TENANT_ID
 Excalibur.Compliance.Postgres:data_inventory_registrations:constraint:PRIMARY KEY (TABLE_NAME, FIELD_NAME, TENANT_ID)
@@ -175,3 +174,73 @@ Excalibur.Saga.Oracle:SAGAS:TENANTID
 Excalibur.Workflows.SqlServer:workflow_signal_inbox:TENANTID
 Excalibur.Workflows.SqlServer:workflow_signal_inbox:constraint:CONSTRAINT UQ_WORKFLOW_SIGNAL_INBOX UNIQUE (TENANTID, INSTAN
 #
+
+# ---------------------------------------------------------------------------------------------
+# Pre-release provisioning changes, recorded 2026-12-03.
+#
+# These are in-place edits to shipped CREATE TABLE scripts -- columns added or widened, and
+# constraints added -- made without a companion migration. The gate is right that a database
+# provisioned from an earlier build cannot follow them, and it is the only one of the three DDL
+# gates that can see it: the other two compare current artifacts against each other, and a freshly
+# provisioned database always matches the current script.
+#
+# The project's position, deliberately taken and recorded here rather than left implicit: before the
+# first stable release no upgrade path is promised from an earlier pre-release build. A consumer who
+# provisioned from one RE-PROVISIONS; they do not migrate. That is the whole reason these are
+# recorded as accepted rather than closed, and it has a consumer-visible consequence which belongs
+# in the release notes rather than only here.
+#
+# This is NOT a decision to stop writing migrations. Every entry below is still debt, the set is
+# still enforced in both directions, and a NEW gap after this point still fails. When a migration is
+# written the finding disappears, its line here goes stale, and the stale line must be deleted in the
+# same change.
+# ---------------------------------------------------------------------------------------------
+Excalibur.Compliance.SqlServer:DataInventoryRegistrations:TENANTIDLENGTH
+Excalibur.Compliance.SqlServer:ErasureRetentionDeclarations:AGGREGATETYPELENGTH
+Excalibur.Compliance.SqlServer:ErasureRetentionDeclarations:DECLARATIONID
+Excalibur.Compliance.SqlServer:ErasureRetentionDeclarations:TENANTIDLENGTH
+Excalibur.Compliance.SqlServer:ErasureRetentionDeclarations:constraint:CONSTRAINT [PK_ERASURERETENTIONDECLARATIONS] PRIMARY KEY CLU
+Excalibur.Compliance.SqlServer:ErasureRetentionDeclarations:constraint:CONSTRAINT [PK_{_OPTIONS.RETENTIONDECLARATIONSTABLENAME}] PR
+Excalibur.Compliance.SqlServer:ErasureRetentionDeclarations:constraint:CONSTRAINT [UQ_ERASURERETENTIONDECLARATIONS_IDENTITY] UNIQUE
+Excalibur.Compliance.SqlServer:ErasureRetentionDeclarations:constraint:CONSTRAINT [UQ_{_OPTIONS.RETENTIONDECLARATIONSTABLENAME}_IDE
+Excalibur.Data.SqlServer:ActivityGroup:TENANTIDLENGTH
+Excalibur.Data.SqlServer:ActivityGroup:constraint:CONSTRAINT PK_ACTIVITYGROUP PRIMARY KEY CLUSTERED (TENANTID,
+Excalibur.Data.SqlServer:Grant:TENANTIDLENGTH
+Excalibur.Data.SqlServer:Grant:constraint:CONSTRAINT PK_GRANT PRIMARY KEY CLUSTERED (USERID, TENANTID,
+Excalibur.EventSourcing.Oracle:EVENTSTOREEVENTS:APPENDKIND
+Excalibur.EventSourcing.Oracle:EVENTSTOREEVENTS:BATCHEVENTCOUNT
+Excalibur.EventSourcing.Oracle:EVENTSTOREEVENTS:BATCHFIRSTPOSITION
+Excalibur.EventSourcing.Postgres:events:APPEND_KIND
+Excalibur.EventSourcing.Postgres:events:BATCH_EVENT_COUNT
+Excalibur.EventSourcing.Postgres:events:BATCH_FIRST_POSITION
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:AGGREGATEID
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:AGGREGATEIDLENGTH
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:AGGREGATETYPE
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:AGGREGATETYPELENGTH
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:APPENDKIND
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:BATCHEVENTCOUNT
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:BATCHFIRSTPOSITION
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:EVENTID
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:EVENTIDLENGTH
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:TENANTIDLENGTH
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:constraint:CONSTRAINT [CK_EVENTSTOREEVENTS_BATCH] CHECK ( [BATCHFIRSTPO
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:constraint:CONSTRAINT [UQ_EVENTSTOREEVENTS_IDENTITY] UNIQUE ([TENANTID]
+Excalibur.EventSourcing.SqlServer:EventStoreEvents:constraint:CONSTRAINT [UQ_EVENTSTOREEVENTS_STREAM] UNIQUE ([AGGREGATEID
+Excalibur.EventSourcing.SqlServer:EventStoreSnapshots:AGGREGATEID
+Excalibur.EventSourcing.SqlServer:EventStoreSnapshots:AGGREGATEIDLENGTH
+Excalibur.EventSourcing.SqlServer:EventStoreSnapshots:AGGREGATETYPE
+Excalibur.EventSourcing.SqlServer:EventStoreSnapshots:AGGREGATETYPELENGTH
+Excalibur.EventSourcing.SqlServer:EventStoreSnapshots:TENANTIDLENGTH
+Excalibur.EventSourcing.SqlServer:ProjectionCursorMaps:PROJECTIONNAMELENGTH
+Excalibur.EventSourcing.SqlServer:ProjectionCursorMaps:STREAMIDLENGTH
+Excalibur.EventSourcing.SqlServer:ProjectionCursorMaps:TENANTIDLENGTH
+Excalibur.EventSourcing.SqlServer:ProjectionCursorMaps:constraint:CONSTRAINT [PK_PROJECTIONCURSORMAPS] PRIMARY KEY NONCLUSTERE
+Excalibur.EventSourcing.Sqlite:Events:APPENDKIND
+Excalibur.EventSourcing.Sqlite:Events:BATCHEVENTCOUNT
+Excalibur.EventSourcing.Sqlite:Events:BATCHFIRSTPOSITION
+Excalibur.Inbox.SqlServer:inbox_messages:TENANTIDLENGTH
+Excalibur.Inbox.SqlServer:inbox_messages:constraint:CONSTRAINT PK_INBOX_MESSAGES PRIMARY KEY NONCLUSTERED (MESSA
+Excalibur.Outbox.Oracle:OUTBOX:DELIVERY_COUNT
+Excalibur.Saga.Oracle:SAGATIMEOUTS:TENANTID
+Excalibur.Workflows.SqlServer:workflow_signal_inbox:TENANTIDLENGTH
+Excalibur.Workflows.SqlServer:workflow_signal_inbox:constraint:CONSTRAINT UQ_WORKFLOW_SIGNAL_INBOX UNIQUE (TENANTID, TENANT

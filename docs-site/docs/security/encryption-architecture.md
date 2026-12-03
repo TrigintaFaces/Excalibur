@@ -193,12 +193,19 @@ public interface IKeyManagementProvider
     Task<KeyMetadata?> GetKeyAsync(string keyId, CancellationToken ct);
     Task<KeyMetadata?> GetKeyVersionAsync(string keyId, int version, CancellationToken ct);
     Task<KeyMetadata?> GetActiveKeyAsync(string? purpose, CancellationToken ct);
-    Task<IReadOnlyList<KeyMetadata>> ListKeysAsync(KeyStatus? status, string? purpose, CancellationToken ct);
 
     // Key lifecycle
     Task<KeyRotationResult> RotateKeyAsync(string keyId, EncryptionAlgorithm algorithm,
         string? purpose, DateTimeOffset? expiresAt, CancellationToken ct);
+}
+
+// Administrative operations are a separate interface, so ordinary encryption paths cannot
+// enumerate, suspend or delete keys.
+public interface IKeyManagementAdmin
+{
+    Task<IReadOnlyList<KeyMetadata>> ListKeysAsync(KeyStatus? status, string? purpose, CancellationToken ct);
     Task<bool> SuspendKeyAsync(string keyId, string reason, CancellationToken ct);
+    Task<bool> ReactivateKeyAsync(string keyId, CancellationToken ct);
     Task<bool> DeleteKeyAsync(string keyId, int retentionDays, CancellationToken ct);
 }
 ```
@@ -242,17 +249,20 @@ builder.Services.AddAzureKeyVaultKeyManagement(azure =>
 ```csharp
 using Excalibur.Compliance.Aws;
 
-builder.Services.AddAwsKmsKeyManagement(options =>
-{
-    options.Region = "us-east-1";
-    options.KeyId = "arn:aws:kms:us-east-1:123456789:key/12345678-...";
+builder.Services.AddAwsKmsKeyManagement(aws => aws
+    .Region("us-east-1")
 
     // Optional: Custom endpoint for LocalStack testing
-    options.ServiceUrl = configuration["AWS:ServiceUrl"];
+    .ServiceUrl(configuration["AWS:ServiceUrl"]!)
 
-    // Key alias for rotation
-    options.KeyAlias = "alias/dispatch-encryption";
-});
+    // Alias prefix used when keys are created and rotated
+    .KeyAliasPrefix("alias/dispatch-encryption"));
+
+// The key ARN is not a provider-builder setting, and it is not on the Compliance encryption
+// options either -- it belongs to Excalibur.Security's own EncryptionOptions. The two types share
+// a name, so qualify it.
+builder.Services.Configure<Excalibur.Security.EncryptionOptions>(options =>
+    options.AwsKmsKeyArn = "arn:aws:kms:us-east-1:123456789:key/12345678-...");
 ```
 
 ### HashiCorp Vault
@@ -522,6 +532,9 @@ The decorators build the `EncryptionContext` for you, per record, and bind a ten
 The decorators support seamless migration from plaintext to encrypted data:
 
 ```csharp
+using Excalibur.Compliance;               // EncryptionMode
+using Excalibur.Compliance.Configuration; // EncryptionOptions
+
 // Phase 1: Start encrypting new data, decrypt both old and new
 builder.Services.Configure<EncryptionOptions>(o =>
     o.Mode = EncryptionMode.EncryptNewDecryptAll);
@@ -532,7 +545,6 @@ builder.Services.Configure<EncryptionOptions>(o =>
 // Phase 3: All data encrypted, normal operation
 builder.Services.Configure<EncryptionOptions>(o =>
     o.Mode = EncryptionMode.EncryptAndDecrypt);
-});
 ```
 
 ## Key Rotation
@@ -586,7 +598,8 @@ public class KeyRotationJob : BackgroundService
 Configure lazy migration to automatically re-encrypt plaintext data on read/write:
 
 ```csharp
-using Excalibur.Compliance;
+using Excalibur.Compliance;               // LazyMigrationMode
+using Excalibur.Compliance.Configuration; // EncryptionOptions
 
 builder.Services.Configure<EncryptionOptions>(options =>
 {
@@ -613,10 +626,8 @@ if (!isFipsCompliant)
 ### Configuration
 
 ```csharp
-builder.Services.AddEncryption(options =>
-{
-    options.RequireFipsComplianceByDefault = true;
-});
+builder.Services.AddEncryption(encryption => encryption
+    .ConfigureOptions(options => options.RequireFipsCompliance = true));
 
 // Per-operation enforcement
 var context = new EncryptionContext
@@ -664,7 +675,8 @@ For GDPR right-to-erasure compliance, delete the encryption key to render all da
 // Crypto-shredding for GDPR compliance
 public class GdprErasureHandler
 {
-    private readonly IKeyManagementProvider _keyManagement;
+    // Key deletion is an administrative operation, so this takes IKeyManagementAdmin.
+    private readonly IKeyManagementAdmin _keyManagement;
 
     public async Task ExecuteErasureAsync(string userId, CancellationToken ct)
     {

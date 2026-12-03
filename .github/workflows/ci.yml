@@ -2657,7 +2657,19 @@ jobs:
           require_exact    PublishAot                                  true  AOT_PUBLISHAOT
           require_exact    TrimMode                                    full  AOT_TRIMMODE
           require_exact    JsonSerializerIsReflectionEnabledByDefault  false AOT_JSONREFLECTION
-          require_contains InterceptorsNamespaces  Excalibur.Dispatch.Generated AOT_INTERCEPTORS
+          # InterceptorsNamespaces is deliberately NOT required OF THIS SAMPLE. The dispatch
+          # generator's own interceptors were removed -- the runtime builds plans from the generated
+          # table instead -- so nothing emits into Excalibur.Dispatch.Generated, and the sample's
+          # property naming that namespace was deleted in the same change. Requiring it here asked
+          # the sample to opt into a mechanism that no longer exists, which is why this arm failed.
+          #
+          # INTERCEPTORS ARE STILL USED IN THIS REPOSITORY, so do not read the removal of this arm
+          # as "interceptors are gone" and do not delete an InterceptorsNamespaces property you find
+          # elsewhere. The configuration-binding source generator is enabled repository-wide and
+          # emits [InterceptsLocation] into its own namespace, which the root Directory.Build.props
+          # allows by name. Deleting that allow-list entry stops the binder intercepting and silently
+          # drops configuration binding back to reflection -- an ahead-of-time regression that no arm
+          # here would catch, because this check only ever read the sample's project file.
 
           [ "$FAILED" -eq 0 ] || exit 1
           echo "AOT configuration verified: all four properties read from $CSPROJ."
@@ -2722,7 +2734,7 @@ jobs:
           echo "| PublishAot | ${{ env.AOT_PUBLISHAOT || 'NOT MEASURED' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| TrimMode | ${{ env.AOT_TRIMMODE || 'NOT MEASURED' }} |" >> $GITHUB_STEP_SUMMARY
           echo "| JsonSerializerIsReflectionEnabledByDefault | ${{ env.AOT_JSONREFLECTION || 'NOT MEASURED' }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Interceptors | ${{ env.AOT_INTERCEPTORS || 'NOT MEASURED' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Interceptors | not required of this sample (dispatch emits none; the binder generator's own namespace is allowed repository-wide) |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Source Generators Demonstrated" >> $GITHUB_STEP_SUMMARY
           echo "- HandlerRegistrySourceGenerator" >> $GITHUB_STEP_SUMMARY

@@ -180,6 +180,8 @@ Dispatch supports railway-oriented programming patterns that enable cleaner, mor
 Traditional result handling requires verbose conditional logic:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 // Verbose pattern - lots of null checks and early returns
 public async Task<IActionResult> GetOrder(Guid orderId, CancellationToken ct)
 {
@@ -206,6 +208,8 @@ public async Task<IActionResult> GetOrder(Guid orderId, CancellationToken ct)
 Functional composition enables cleaner, more declarative code:
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 // Functional pattern - chain operations cleanly
 public async Task<IActionResult> GetOrder(Guid orderId, CancellationToken ct)
 {
@@ -248,6 +252,8 @@ Full signatures and async overloads for each method are in the [Result API refer
 ## Complete Example: Order Processing
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 public class OrderController : ControllerBase
 {
     private readonly IDispatcher _dispatcher;
@@ -360,7 +366,7 @@ public interface IMessageProblemDetails
 
 ### Creating Problem Details
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
 var problemDetails = new MessageProblemDetails

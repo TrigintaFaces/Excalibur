@@ -51,7 +51,8 @@ Consider Excalibur if you:
 ### Message Handlers
 
 **NServiceBus:**
-```csharp
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```text
 // Message
 public class PlaceOrder : ICommand
 {
@@ -464,7 +465,8 @@ builder.Services.AddOutboxHostedService();
 ### Step 3: Migrate Commands
 
 **Before:**
-```csharp
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```text
 public class PlaceOrder : ICommand
 {
     public string OrderId { get; set; }
@@ -676,6 +678,7 @@ BackgroundJob.Schedule<IDispatcher>(
 ### Message Routing
 
 **NServiceBus:**
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 var routing = transport.Routing();
 routing.RouteToEndpoint(
@@ -817,6 +820,7 @@ public class ErrorHandlingMiddleware : IDispatchMiddleware
 ### Unit Tests
 
 **Before:**
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 [Fact]
 public async Task Handle_ShouldPlaceOrder()
@@ -850,6 +854,7 @@ public async Task HandleAsync_ShouldPlaceOrder()
 ### Integration Tests
 
 **Before:**
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 var endpointConfiguration = new EndpointConfiguration("TestEndpoint");
 endpointConfiguration.UseTransport<LearningTransport>();

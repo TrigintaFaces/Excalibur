@@ -259,6 +259,31 @@ public sealed class ConsulTenureProtocolShould
     }
 
     [Fact]
+    public async Task ReportAStoreFailureFromUpdateHealthInsteadOfReturningAsIfItHadWritten()
+    {
+        // THE MUTANT THIS ARM EXISTS FOR, stated so the next reader can re-run it rather than trust me:
+        // restore the swallowing `catch (Exception error) { _notifications.EnqueueDiagnostic(...); }` in
+        // ConsulLeaderElection.WriteHealthAsync (i.e. delete the `throw;`) and this arm goes RED on
+        // ShouldThrowAsync, because the method then returns normally while nothing was written.
+        //
+        // The defect: a health report that never reached Consul was indistinguishable from one that did,
+        // so a caller polling its own health believed it was publishing for as long as the cluster was
+        // unreachable, and nothing downstream ever corrected it. The other four health-based providers
+        // surface a store failure -- SQL Server and PostgreSQL have no catch around their upsert at all --
+        // so swallowing here also made this provider the one that could not substitute for its siblings.
+        // Settings() sets MaxRetryAttempts = 0, so the failure surfaces without waiting on a retry policy.
+        await using var h = new Harness();
+        await h.Sut.StartAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+        A.CallTo(() => h.Kv.Put(A<KVPair>._, A<WriteOptions>._, A<CancellationToken>._))
+            .Throws(() => new InvalidOperationException("consul unreachable"));
+
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(
+            () => h.Sut.UpdateHealthAsync(isHealthy: false, metadata: null, CancellationToken.None));
+
+        thrown.Message.ShouldBe("consul unreachable");
+    }
+
+    [Fact]
     public void ValidateTimingAgainstActualSessionTtlInsteadOfNominalLeaseDuration()
     {
         var options = Harness.Settings(); options.LeaseDuration = TimeSpan.FromSeconds(1);

@@ -25,6 +25,7 @@ dotnet add package Excalibur.Dispatch.Hosting.Grpc
 ```csharp
 using Excalibur.Dispatch.Hosting.Grpc;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateSlimBuilder(args);
 
 builder.Services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());

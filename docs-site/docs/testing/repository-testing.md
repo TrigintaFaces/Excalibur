@@ -33,7 +33,7 @@ Repository tests verify that aggregates can be saved to and loaded from the even
 
 For fast integration tests without external dependencies:
 
-```csharp ignore
+```csharp
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing;
 

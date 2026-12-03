@@ -89,6 +89,55 @@ public sealed class InMemoryExactOwnershipShould
         }
     }
 
+    [Fact]
+    public async Task NeverRemoveASuccessorsRecordWhenAPublishedIncumbentFinallyReleases()
+    {
+        // BINDS THE COMPARE-AND-REMOVE IN ReleaseLeadershipIfHeld, and it has to MANUFACTURE its own
+        // precondition at the shared-store boundary -- exactly as its sibling above does -- because no
+        // production interleaving reaches that state.
+        //
+        // The invariant this provider maintains: A PUBLISHED TENURE IS THE RECORD. For every candidate,
+        // a non-null published tenure implies Leaders["resource"] is that same object, so at most one
+        // candidate believes it leads. Three things preserve it, and changing any one reopens the hazard:
+        // the acquisition is a conditional insert the loser fails; the publish is guarded by a read of
+        // the record inside the same critical section; and the release removes the record and clears the
+        // belief in ONE critical section. Because of the third, two releases by one candidate serialize
+        // and the second returns before reaching the removal at all -- which is why a probabilistic race
+        // hunt over this seam cannot construct the state below however many iterations it runs.
+        //
+        // What the compare is load-bearing FOR is therefore a shape change, not an interleaving: it keeps
+        // the invariant true even if `_publishedTenure = null` stops sharing that critical section.
+        // MUTANTS worth planting, and re-run them rather than trusting this comment: (a) move
+        // `_publishedTenure = null` out from under the lock, which makes the hazard genuinely reachable
+        // in production, and (b) swap the compare-and-remove for a key-only Leaders.TryRemove(resource).
+        var state = new InMemoryLeaderElectionSharedState();
+        await using var incumbent = Create(state);
+        await using var successor = Create(state);
+
+        await incumbent.StartAsync(CancellationToken.None);
+        incumbent.IsLeader.ShouldBeTrue();
+        var published = state.Leaders["resource"];
+
+        // Construct what the invariant forbids: the incumbent still believes in `published` while the
+        // record belongs to a successor. RenewInterval is an hour, so nothing corrects it meanwhile.
+        state.Leaders.TryRemove(
+            new KeyValuePair<string, InMemoryLeaderElectionSharedState.TenureOwnership>("resource", published))
+            .ShouldBeTrue("the incumbent's own record must be the one removed, or this arm proves nothing");
+        await successor.StartAsync(CancellationToken.None);
+        successor.IsLeader.ShouldBeTrue();
+        var successorRecord = state.Leaders["resource"];
+        successorRecord.ShouldNotBeSameAs(published);
+
+        // The incumbent releases while holding a stale belief. It may relinquish only its OWN tenure.
+        await incumbent.StopAsync(CancellationToken.None);
+
+        state.Leaders["resource"].ShouldBeSameAs(successorRecord,
+            "an outgoing incumbent must remove only its own tenure, never a successor's record");
+        successor.IsLeader.ShouldBeTrue(
+            "a successor whose record survives must still believe it leads -- this provider never expires "
+            + "a tenure, so nothing downstream would ever correct a revoked belief");
+    }
+
     private static InMemoryLeaderElection Create(InMemoryLeaderElectionSharedState state,
         TimeProvider? clock = null, IFencingTokenIssuer? fence = null) =>
         new("resource", Options.Create(new LeaderElectionOptions

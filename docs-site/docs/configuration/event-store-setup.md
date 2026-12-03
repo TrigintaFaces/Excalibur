@@ -270,6 +270,9 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 // Define upcaster
 public class OrderCreatedV1ToV2Upcaster : IMessageUpcaster<OrderCreatedV1, OrderCreated>
 {
+    public int FromVersion => 1;
+    public int ToVersion => 2;
+
     public OrderCreated Upcast(OrderCreatedV1 source)
     {
         return new OrderCreated

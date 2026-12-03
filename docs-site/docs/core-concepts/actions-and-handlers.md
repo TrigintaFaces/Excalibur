@@ -85,7 +85,7 @@ need to store it or combine it with `Task.WhenAll`.
 
 ### Action Handler Without Return
 
-```csharp ignore
+```csharp
 using Excalibur.Dispatch;
 
 public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>

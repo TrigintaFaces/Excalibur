@@ -302,6 +302,7 @@ Query handlers read from the projection store — a denormalized, query-optimize
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing;
 
+using Dapper;
 namespace OrderSystem;
 
 public sealed class GetOrderHandler(
@@ -319,8 +320,9 @@ public sealed class GetCustomerOrdersHandler(
     : IActionHandler<GetCustomerOrdersQuery, IReadOnlyList<OrderSummary>>
 {
     public async ValueTask<IReadOnlyList<OrderSummary>> HandleAsync(
+        GetCustomerOrdersQuery action,
         IMessageContext context,
-        GetCustomerOrdersQuery action, CancellationToken ct)
+        CancellationToken ct)
     {
         return await projections.QueryAsync(
             new Dictionary<string, object> { ["CustomerId"] = action.CustomerId },
@@ -461,6 +463,7 @@ builder.Services.AddPostgresProjectionStore<OrderSummary>(opts => opts.Connectio
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Hosting.AspNetCore;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // ... the connection string and the two provider lines from the tab above ...

@@ -1,0 +1,17 @@
+# Known findings for PublishedDocExamplesBindToTheRealSurfaceShould.
+# Each row: relative path, tab, diagnostic id, tab, the compiler's message.
+# The LINE NUMBER is deliberately excluded so editing prose does not churn this file.
+#
+# SHRINK-ONLY IS A REVIEW PROPERTY, NOT A GATE PROPERTY. Nothing can tell a real
+# reduction from rows deleted to silence a regression; `git diff` on this file is the
+# reviewable act, and a commit that GROWS it owes an explanation in its body.
+#
+# Regenerate only to record a reduction:
+#   DOC_EXAMPLE_BASELINE=write dotnet test tests/architecture/Boundary.Tests/Boundary.Tests.csproj \
+#     -p:BuildExamplesAndTests=true --filter NotNameAMemberTheFrameworkDoesNotHave
+# rows: 0
+#
+# UNMEASURED is a COUNT of examples the checker could not bind (a type name ambiguous
+# between one of ours and one the example itself imports). They are neither clean nor
+# broken - their findings are UNKNOWN. The count may fall, never rise.
+UNMEASURED	0

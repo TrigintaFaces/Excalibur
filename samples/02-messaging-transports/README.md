@@ -104,7 +104,7 @@ builder.Services.AddAzureServiceBusTransport("azuresb", asb =>
 // AWS SQS
 builder.Services.AddAwsSqsTransport("sqs", sqs =>
 {
-    _ = sqs.Region("us-east-1");
+    _ = sqs.UseRegion("us-east-1");
 });
 ```
 

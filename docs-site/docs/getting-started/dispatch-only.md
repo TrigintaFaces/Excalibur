@@ -41,6 +41,7 @@ This is a complete ASP.NET Core application with commands, queries, events, and 
 ```csharp title="Program.cs"
 using Excalibur.Dispatch;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Register Dispatch — auto-discovers handlers from the entry assembly.

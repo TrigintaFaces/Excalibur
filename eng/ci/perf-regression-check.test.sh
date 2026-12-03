@@ -50,9 +50,18 @@ assert_exit() {
 	fi
 }
 
+# The gate REFUSES a baseline whose figures were not recorded on the SDK now running, because
+# both timing and allocation move with the runtime. Every fixture that is meant to reach a
+# COMPARISON must therefore declare the SDK this run is on -- hardcoding a version here would
+# make the whole suite REFUSE on the next SDK bump, which is the defect this arm set exists to
+# detect rather than to reproduce.
+RUNNING_SDK="$(dotnet --version 2>/dev/null | head -n 1 | tr -d '')"
+[ -n "$RUNNING_SDK" ] || { echo "  REFUSE: 'dotnet --version' produced nothing; cannot build a comparable fixture." >&2; exit 2; }
+
 make_baselines() { # <path> <meanNs> [allocatedBytes]
 	cat >"$1" <<EOF
 { "regressionThreshold": 0.10,
+  "measuredOnSdk": "$RUNNING_SDK",
   "baselines": { "dispatch": { "Bench_A": { "meanNs": $2, "allocatedBytes": ${3:-0} } } } }
 EOF
 }
@@ -116,11 +125,31 @@ assert_exit 2 "REFUSE: zero result files (the originally filed defect)" "$WORK/e
 
 assert_exit 2 "REFUSE: baselines file missing" "$WORK/clean" "$WORK/does-not-exist.json"
 
-echo '{ "regressionThreshold": 0.10, "baselines": {} }' >"$WORK/empty-baselines.json"
+printf '{ "regressionThreshold": 0.10, "measuredOnSdk": "%s", "baselines": {} }
+' "$RUNNING_SDK" >"$WORK/empty-baselines.json"
 assert_exit 2 "REFUSE: baselines file has zero entries" "$WORK/clean" "$WORK/empty-baselines.json"
 
 make_result "$WORK/renamed" "Bench_RENAMED" 100  # benchmark exists, matches no baseline
 assert_exit 2 "REFUSE: results present but nothing matched a baseline" "$WORK/renamed" "$BASE"
+
+# ---- REFUSE: the baseline's SDK provenance ----------------------------------------
+# These two arms were absent when the provenance check was added, so the only behaviour proving
+# a cross-runtime comparison cannot happen was itself unproven. Both must REFUSE, never compare.
+#
+# SCOPE OF THE MUTANT PROOF, stated because the obvious mutation does NOT redden them: the two
+# REFUSE branches overlap. An absent measuredOnSdk leaves the baseline SDK empty, and empty is
+# also unequal to the running SDK, so disabling only the missing-field branch still REFUSES via
+# the mismatch branch and both arms stay green. They bind the GUARANTEE -- no comparison runs
+# without valid provenance -- not either branch in isolation. The mutation that reddens them is
+# disabling BOTH branches (measured: 11 of 13, these two and no others). Do not read a green on
+# the single-branch mutant as evidence these arms are vacuous.
+printf '{ "regressionThreshold": 0.10, "baselines": { "dispatch": { "Bench_A": { "meanNs": 100, "allocatedBytes": 0 } } } }
+' >"$WORK/no-sdk-baselines.json"
+assert_exit 2 "REFUSE: baselines file declares no measuredOnSdk" "$WORK/clean" "$WORK/no-sdk-baselines.json"
+
+printf '{ "regressionThreshold": 0.10, "measuredOnSdk": "0.0.000-not-this-sdk", "baselines": { "dispatch": { "Bench_A": { "meanNs": 100, "allocatedBytes": 0 } } } }
+' >"$WORK/other-sdk-baselines.json"
+assert_exit 2 "REFUSE: baseline measured on a different SDK" "$WORK/clean" "$WORK/other-sdk-baselines.json"
 
 # ---- Boundary: exactly at the threshold is not a regression ------------------------
 make_result "$WORK/exact" "Bench_A" 110          # exactly +10%, must not FAIL

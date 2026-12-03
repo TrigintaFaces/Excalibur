@@ -42,6 +42,29 @@ public sealed class InMemoryLeaderElectionDisposalFaultShould
 	}
 
 	[Fact]
+	public async Task ThrowObjectDisposed_WhenHealthIsReportedAfterDisposal()
+	{
+		// THE MUTANT, named so the next reader re-runs it instead of trusting this comment: delete
+		// `ObjectDisposedException.ThrowIf(_disposed, this);` from the top of
+		// InMemoryLeaderElection.UpdateHealthAsync and this arm goes RED. The call then returns a
+		// COMPLETED TASK rather than throwing -- because disposal is what SEALS the producer gate, so the
+		// method returns success at its `_producers.TryEnter` line and never reaches a disposed check at
+		// all. That is why the guard has to sit above the gate and not beside the `_state` check below it.
+		//
+		// Why this provider needed it most: Consul, Kubernetes and the SQL Server / PostgreSQL pair all
+		// throw when disposed, so returning success made this the one implementation that could not
+		// substitute for its siblings -- and it is the implementation a consumer reaches for to exercise
+		// their own health-probe loop locally. A loop written as `catch (ObjectDisposedException) { break; }`
+		// had an unreachable exit arm here, so it would spin after disposal while the consumer's own test
+		// went green. The test they wrote to protect themselves was the one that could not fail.
+		var election = await CreateLeadingElectionAsync();
+		await election.DisposeAsync();
+
+		_ = await Should.ThrowAsync<ObjectDisposedException>(
+			() => election.UpdateHealthAsync(isHealthy: true, metadata: null, CancellationToken.None));
+	}
+
+	[Fact]
 	public async Task PreserveTheExceptionAlreadyInFlight_WhenAUsingBlockExitsAndDisposalCleanupFaults()
 	{
 		var election = await CreateLeadingElectionAsync();

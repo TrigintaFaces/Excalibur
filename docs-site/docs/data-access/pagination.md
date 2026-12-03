@@ -48,7 +48,7 @@ dotnet add package Excalibur.Data.ElasticSearch
 
 A traditional page-number result with computed metadata:
 
-```csharp ignore
+```csharp
 using Excalibur.EventSourcing;
 
 // From a query handler
@@ -75,6 +75,8 @@ return new PagedResult<OrderDto>(items, pageNumber: 2, pageSize: 25, totalItems:
 ### Controller Example
 
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+
 [HttpGet]
 public async Task<ActionResult<PagedResult<OrderDto>>> GetOrders(
     CancellationToken cancellationToken,
@@ -118,7 +120,7 @@ foreach (var order in result)
 
 A continuation-token result following the pattern used by Azure SDKs (`ContinuationToken`) and Google Cloud APIs (`nextPageToken`):
 
-```csharp ignore
+```csharp
 using Excalibur.EventSourcing;
 
 return new CursorPagedResult<OrderDto>(items, pageSize: 25, totalRecords: 1000, nextCursor: "eyJ...");

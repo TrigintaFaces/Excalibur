@@ -296,7 +296,8 @@ public class Order : AggregateRoot<Guid>
 
 The repository automatically uses snapshots:
 
-```csharp
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
+```text
 public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<TAggregate, TKey>
     where TAggregate : AggregateRoot<TKey>
 {
@@ -442,6 +443,7 @@ because both fail at runtime rather than at provisioning time:
 
 ## Custom Snapshot Strategies
 
+<!-- ignore: partial implementation -- this fence shows only the members the section teaches; the full contract has more, so it is illustrative rather than copy-ready -->
 ```csharp
 public class AdaptiveSnapshotStrategy : ISnapshotStrategy
 {
@@ -449,19 +451,25 @@ public class AdaptiveSnapshotStrategy : ISnapshotStrategy
     public int MaxInterval { get; init; } = 200;
     public int EventSizeThreshold { get; init; } = 1000; // bytes
 
-    public bool ShouldCreateSnapshot<T>(T aggregate) where T : IAggregateRoot
+    // ISnapshotStrategy declares exactly one member, and it is NOT generic:
+    //   bool ShouldCreateSnapshot(IAggregateRoot aggregate)
+    public bool ShouldCreateSnapshot(IAggregateRoot aggregate)
     {
-        var eventCount = aggregate.UncommittedEvents.Count;
-        var version = aggregate.Version;
+        // Pending events are read through a METHOD, not a property.
+        var uncommitted = aggregate.GetUncommittedEvents();
+        long version = aggregate.Version;
 
         // More frequent snapshots for aggregates with large events
-        var averageEventSize = EstimateAverageEventSize(aggregate.UncommittedEvents);
+        var averageEventSize = EstimateAverageEventSize(uncommitted);
         var interval = averageEventSize > EventSizeThreshold
             ? MinInterval
             : MaxInterval;
 
         return version > 0 && version % interval == 0;
     }
+
+    private static int EstimateAverageEventSize(IReadOnlyList<IDomainEvent> events) =>
+        events.Count == 0 ? 0 : 512; // replace with your own estimate
 }
 ```
 

@@ -233,7 +233,7 @@ your dead-letter window.
 
 ### Azure Service Bus Integration
 
-```csharp ignore
+```csharp
 // ServiceBusFunction.cs
 using Microsoft.Azure.Functions.Worker;
 using Excalibur.Dispatch;

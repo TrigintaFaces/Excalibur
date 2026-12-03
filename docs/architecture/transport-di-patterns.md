@@ -12,14 +12,12 @@
 
 ## Common Pattern
 
-All transports follow the same DI registration pattern:
+All transports follow the same DI registration pattern — a per-transport `Use*` extension taking an
+optional name and a fluent builder. There is no generic `AddTransport<TOptions>`:
 ```csharp
 services.AddDispatch(dispatch =>
 {
-    dispatch.AddTransport<RabbitMQTransportOptions>("rabbitmq", transport =>
-    {
-        transport.ConnectionString = "amqps://...";
-    });
+    dispatch.UseRabbitMQ("rabbitmq", rmq => rmq.ConnectionString("amqps://..."));
 });
 ```
 

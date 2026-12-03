@@ -97,7 +97,7 @@ The middleware will check whether the current user has a grant for `"Orders.Crea
 
 Use `IRequireActivityAuthorization` when the permission is scoped to a specific resource:
 
-```csharp ignore
+```csharp
 using Excalibur.A3.Authorization;
 
 public record UpdateOrderAction(Guid OrderId, string NewStatus)
@@ -128,7 +128,7 @@ public record DeleteUserAction(Guid UserId)
 
 Use `IRequireCustomAuthorization` to supply arbitrary `IAuthorizationRequirement` instances:
 
-```csharp ignore
+```csharp
 using Excalibur.A3.Authorization;
 using Microsoft.AspNetCore.Authorization;
 
@@ -205,8 +205,8 @@ var grant = new Grant(
     grantedBy: "admin-456");
 
 // Check grant state
-grant.IsActive();   // true if not expired and not revoked
-grant.IsExpired();   // true if ExpiresOn <= UtcNow
+grant.IsActive(DateTimeOffset.UtcNow);   // true if not expired and not revoked
+grant.IsExpired(DateTimeOffset.UtcNow);   // true if ExpiresOn <= UtcNow
 grant.IsRevoked();   // true if RevokedOn has a value
 
 // Revoke a grant
@@ -255,7 +255,7 @@ bool hasResourceGrant = policy.HasGrant("Order", "order-123");
 
 `IAccessToken` combines `IAuthenticationToken` and `IAuthorizationPolicy` into a single object — it provides both identity and authorization checks:
 
-```csharp ignore
+```csharp
 using Excalibur.A3;
 
 IAccessToken token = ...;

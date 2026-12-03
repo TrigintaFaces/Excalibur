@@ -55,6 +55,7 @@ dotnet add package Excalibur.AuditLogging.Datadog
 ```csharp
 using Excalibur.AuditLogging.SqlServer;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add audit logging with SQL Server storage
@@ -369,6 +370,8 @@ builder.Services.Configure<DatadogExporterOptions>(options =>
 ### Export Background Service
 
 ```csharp
+using Dapper;
+
 public class AuditExportService : BackgroundService
 {
     private readonly IAuditStore _auditStore;
@@ -386,11 +389,12 @@ public class AuditExportService : BackgroundService
                 MaxResults = 1000
             };
 
+            // QueryAsync returns an AuditPage; the events are on Records.
             var events = await _auditStore.QueryAsync(query, stoppingToken);
 
-            if (events.Count > 0)
+            if (events.Records.Count > 0)
             {
-                var result = await _exporter.ExportBatchAsync(events, stoppingToken);
+                var result = await _exporter.ExportBatchAsync(events.Records, stoppingToken);
                 _logger.LogInformation(
                     "Exported {Success}/{Total} events",
                     result.SuccessCount, result.TotalCount);
@@ -419,6 +423,8 @@ public class AuditExportService : BackgroundService
 ### Configuration
 
 ```csharp
+using Microsoft.AspNetCore.Http;
+
 builder.Services.AddAuditLogging()
     .AddRbacAuditStore();
 

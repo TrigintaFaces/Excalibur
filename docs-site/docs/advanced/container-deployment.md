@@ -104,6 +104,8 @@ Chiseled base image. No .NET runtime needed. Requires `AddGeneratedServices()` i
 ### 3.1 Framework Health Check Setup
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddExcalibur(excalibur => { /* configure dispatch */ });
@@ -160,6 +162,8 @@ The liveness probe must NOT check transport or database dependencies. If a broke
 **Liveness endpoint setup:**
 
 ```csharp
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+
 app.MapHealthChecks("/healthz/live", new HealthCheckOptions
 {
     Predicate = _ => false // No dependency checks -- just "process is alive"

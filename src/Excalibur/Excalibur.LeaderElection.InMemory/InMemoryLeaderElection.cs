@@ -309,6 +309,18 @@ public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection,
     /// <inheritdoc />
     public Task UpdateHealthAsync(bool isHealthy, IDictionary<string, string>? metadata, CancellationToken cancellationToken)
     {
+        // A DISPOSED ELECTION THROWS, and the check must come BEFORE the producer gate below, because
+        // disposal is exactly what seals that gate -- so a disposed instance would otherwise return
+        // success at the TryEnter line and never reach a disposed check at all.
+        //
+        // Why this matters more here than in the other providers: every other health-based election
+        // already throws when disposed (Consul, Kubernetes, and SQL Server/PostgreSQL through their
+        // shared lifetime). Returning success made this provider the one that is not substitutable for
+        // its siblings -- and THIS is the provider a consumer reaches for to test their own health-probe
+        // loop locally. A loop written as `catch (ObjectDisposedException) { break; }` has an unreachable
+        // exit arm against this provider, so it spins after disposal while their test passes. The test
+        // they wrote to protect themselves is the one that could not fail.
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_producers.TryEnter(out var operation)) { return Task.CompletedTask; }
         using var healthOperation = operation;
         if (_state == 0 || _disposed) { return Task.CompletedTask; }
@@ -495,12 +507,29 @@ public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection,
     /// otherwise <see langword="false"/>.
     /// </returns>
     /// <remarks>
-    /// The check and the removal are one atomic compare-and-remove, so a candidate can never delete a
-    /// leadership record belonging to a successor. Splitting them into a read followed by a remove-by-key
-    /// would let a candidate that observed itself leader, and then lost the resource to a successor,
-    /// delete the successor's record — leaving that successor believing it still leads while the
-    /// resource is free for a third candidate to acquire. This provider has no lease expiry, so nothing
-    /// downstream would ever correct that.
+    /// <para>
+    /// The invariant is <b>a published tenure is the record</b>: a non-null <c>_publishedTenure</c> implies
+    /// the resource's entry is that same object, so at most one candidate believes it leads. Three things
+    /// preserve it — the acquisition is a conditional insert the loser fails, the publish is guarded by a
+    /// read of the entry inside the same critical section, and this method removes the entry and clears the
+    /// belief inside <i>one</i> critical section.
+    /// </para>
+    /// <para>
+    /// The compare-and-remove is a structural guard, not a defence against an interleaving. Because the
+    /// belief is cleared in the same critical section that removes the entry, two releases by one candidate
+    /// serialize and the second returns at the null check above without reaching the removal — so a
+    /// key-only removal would be <i>equivalent</i> here in every reachable state. What the compare buys is
+    /// that the invariant stays true even if that clearing stops sharing this critical section: move it out
+    /// and a candidate holding a stale belief becomes reachable, at which point removing by key alone would
+    /// delete a successor's entry and leave that successor believing it still leads. This provider has no
+    /// lease expiry, so nothing downstream would ever correct that.
+    /// </para>
+    /// <para>
+    /// Stated as a scenario rather than as an invariant, this previously read as a reachable hazard and two
+    /// test arms hunted it 200,000 times each without ever completing. The property is bound deterministically
+    /// by <c>InMemoryExactOwnershipShould.NeverRemoveASuccessorsRecordWhenAPublishedIncumbentFinallyReleases</c>,
+    /// which constructs the forbidden state at the shared-store boundary because production cannot reach it.
+    /// </para>
     /// </remarks>
     private bool ReleaseLeadershipIfHeld(DateTimeOffset lostAt)
     {

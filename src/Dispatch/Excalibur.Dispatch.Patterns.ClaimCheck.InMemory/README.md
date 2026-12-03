@@ -79,6 +79,7 @@ Add the InMemory claim check provider to your dependency injection container:
 ```csharp
 using Excalibur.Dispatch.Patterns.ClaimCheck.InMemory;
 
+using Microsoft.AspNetCore.Builder;
 var builder = WebApplication.CreateBuilder(args);
 
 // Register InMemory claim check provider with default settings
@@ -109,6 +110,7 @@ public class OrderService
             // Store payload and get reference
             var reference = await _claimCheckProvider.StoreAsync(
                 orderPayload,
+                CancellationToken.None,
                 metadata: new ClaimCheckMetadata
                 {
                     MessageType = "OrderCreated",
@@ -128,13 +130,13 @@ public class OrderService
     public async Task<byte[]> RetrieveLargeOrderAsync(ClaimCheckReference reference)
     {
         // Retrieve the original payload
-        return await _claimCheckProvider.RetrieveAsync(reference);
+        return await _claimCheckProvider.RetrieveAsync(reference, CancellationToken.None);
     }
 
     public async Task DeleteClaimCheckAsync(ClaimCheckReference reference)
     {
         // Delete the stored payload (optional - will auto-expire based on TTL)
-        await _claimCheckProvider.DeleteAsync(reference);
+        await _claimCheckProvider.DeleteAsync(reference, CancellationToken.None);
     }
 }
 ```
@@ -227,17 +229,17 @@ builder.Services.AddInMemoryClaimCheck(
 var payload = Encoding.UTF8.GetBytes("Large payload content...");
 
 // Store
-var reference = await claimCheckProvider.StoreAsync(payload);
+var reference = await claimCheckProvider.StoreAsync(payload, CancellationToken.None);
 Console.WriteLine($"Stored as: {reference.Id}");
 Console.WriteLine($"Location: {reference.Location}");
 Console.WriteLine($"Expires: {reference.ExpiresAt}");
 
 // Retrieve
-var retrievedPayload = await claimCheckProvider.RetrieveAsync(reference);
+var retrievedPayload = await claimCheckProvider.RetrieveAsync(reference, CancellationToken.None);
 var content = Encoding.UTF8.GetString(retrievedPayload);
 
 // Delete (optional)
-var deleted = await claimCheckProvider.DeleteAsync(reference);
+var deleted = await claimCheckProvider.DeleteAsync(reference, CancellationToken.None);
 ```
 
 ### Example 2: With Metadata
@@ -258,7 +260,7 @@ var metadata = new ClaimCheckMetadata
     }
 };
 
-var reference = await claimCheckProvider.StoreAsync(payload, metadata);
+var reference = await claimCheckProvider.StoreAsync(payload, CancellationToken.None, metadata);
 
 // Metadata is preserved in the reference
 Console.WriteLine($"Message Type: {reference.Metadata?.MessageType}");
@@ -272,14 +274,14 @@ Console.WriteLine($"Correlation ID: {reference.Metadata?.CorrelationId}");
 var largePayload = new byte[100_000];
 Array.Fill(largePayload, (byte)'A');
 
-var reference = await claimCheckProvider.StoreAsync(largePayload);
+var reference = await claimCheckProvider.StoreAsync(largePayload, CancellationToken.None);
 
 Console.WriteLine($"Original Size: {reference.Size} bytes");
 Console.WriteLine($"Compressed: {reference.Metadata?.IsCompressed}");
 Console.WriteLine($"Compressed Size: {reference.Metadata?.OriginalSize} bytes");
 
 // Retrieve - automatically decompressed
-var retrieved = await claimCheckProvider.RetrieveAsync(reference);
+var retrieved = await claimCheckProvider.RetrieveAsync(reference, CancellationToken.None);
 Console.WriteLine($"Retrieved Size: {retrieved.Length} bytes");
 ```
 
@@ -287,7 +289,7 @@ Console.WriteLine($"Retrieved Size: {retrieved.Length} bytes");
 
 ```csharp
 // Store with default TTL (7 days)
-var reference = await claimCheckProvider.StoreAsync(payload);
+var reference = await claimCheckProvider.StoreAsync(payload, CancellationToken.None);
 Console.WriteLine($"Expires At: {reference.ExpiresAt}");
 
 // Wait for expiration (simulated with shorter TTL in options)
@@ -297,7 +299,7 @@ try
 {
     // An expired payload is no longer retrievable, so this throws KeyNotFoundException -
     // the same exception a deleted or never-stored payload raises.
-    var retrieved = await claimCheckProvider.RetrieveAsync(reference);
+    var retrieved = await claimCheckProvider.RetrieveAsync(reference, CancellationToken.None);
 }
 catch (KeyNotFoundException ex)
 {
@@ -360,8 +362,8 @@ public class OrderServiceTests : IDisposable
         var payload = Encoding.UTF8.GetBytes("Test payload");
 
         // Act
-        var reference = await _claimCheckProvider.StoreAsync(payload);
-        var retrieved = await _claimCheckProvider.RetrieveAsync(reference);
+        var reference = await _claimCheckProvider.StoreAsync(payload, CancellationToken.None);
+        var retrieved = await _claimCheckProvider.RetrieveAsync(reference, CancellationToken.None);
 
         // Assert
         Assert.Equal(payload, retrieved);
@@ -381,14 +383,14 @@ public class OrderServiceTests : IDisposable
             .GetRequiredService<IClaimCheckProvider>();
 
         var payload = new byte[100];
-        var reference = await provider.StoreAsync(payload);
+        var reference = await provider.StoreAsync(payload, CancellationToken.None);
 
         // Act - wait for expiration
         await Task.Delay(200);
 
         // Assert
         await Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await provider.RetrieveAsync(reference));
+            async () => await provider.RetrieveAsync(reference, CancellationToken.None));
     }
 
     public void Dispose()
@@ -409,7 +411,7 @@ public async Task MessageWithClaimCheck_ShouldPreservePayload()
     new Random().NextBytes(largePayload);
 
     // Act - store claim check
-    var reference = await _claimCheckProvider.StoreAsync(largePayload);
+    var reference = await _claimCheckProvider.StoreAsync(largePayload, CancellationToken.None);
 
     // Simulate sending message with reference only
     var message = new OrderMessage
@@ -423,7 +425,7 @@ public async Task MessageWithClaimCheck_ShouldPreservePayload()
 
     // Retrieve payload using reference
     var retrievedPayload = await _claimCheckProvider
-        .RetrieveAsync(receivedMessage.ClaimCheckReference);
+        .RetrieveAsync(receivedMessage.ClaimCheckReference, CancellationToken.None);
 
     // Assert
     Assert.Equal(largePayload, retrievedPayload);

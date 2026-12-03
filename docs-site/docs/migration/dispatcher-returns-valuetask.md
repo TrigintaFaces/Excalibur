@@ -1,7 +1,7 @@
 ---
 sidebar_position: 9
 title: Dispatcher Returns ValueTask
-description: IDispatcher.DispatchAsync returns ValueTask, and a typed dispatch returns the MessageResult<T> value type. What stops compiling and the mechanical change that fixes it.
+description: IDispatcher.DispatchAsync returns ValueTask, and a typed dispatch returns a MessageResult value type. What stops compiling and the mechanical change that fixes it.
 ---
 
 # The dispatcher returns `ValueTask` and `MessageResult<T>`

@@ -222,7 +222,7 @@ Bundles: transport + Azure Key Vault integration.
 ```csharp
 services.AddDispatchAws(aws =>
 {
-    aws.Region = "us-east-1";
+    aws.UseRegion("us-east-1");
 });
 ```
 

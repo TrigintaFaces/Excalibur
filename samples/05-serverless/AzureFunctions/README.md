@@ -157,8 +157,7 @@ builder.Services.AddExcaliburAzureFunctionsServerless(opts =>
     opts.EnableColdStartOptimization = true;
     opts.Telemetry.EnableDistributedTracing = true;
     opts.Telemetry.EnableStructuredLogging = true;
-    opts.AzureFunctions.HostingPlan = "Consumption";
-    opts.AzureFunctions.RuntimeVersion = "~4";
+    opts.PreferredPlatform = ServerlessPlatform.AzureFunctions;
 });
 ```
 

@@ -470,8 +470,11 @@ public sealed class PaymentTimeout : ISagaEvent
     public string? StepId => "PaymentTimeout";
 }
 
-public sealed partial class OrderFulfillmentSaga
-    : SagaBase<OrderSagaState>,
+public sealed partial class OrderFulfillmentSaga(
+    OrderSagaState initialState,
+    IDispatcher dispatcher,
+    ILogger<OrderFulfillmentSaga> logger)
+    : SagaBase<OrderSagaState>(initialState, dispatcher, logger),
       ISagaTimeout<PaymentTimeout>
 {
     // Schedule a timeout in HandleAsync
@@ -745,11 +748,9 @@ services.AddExcalibur(x => x.AddSagas(saga =>
 
 // AWS DynamoDB
 services.AddExcalibur(x => x.AddSagas(saga =>
-    saga.UseDynamoDb(options =>
-    {
-        options.Connection.Region = "us-east-1";
-        options.TableName = "sagas";
-    })));
+    saga.UseDynamoDb(dynamo => dynamo
+        .Region("us-east-1")
+        .TableName("sagas"))));
 
 // MongoDB
 services.AddExcalibur(x => x.AddSagas(saga =>

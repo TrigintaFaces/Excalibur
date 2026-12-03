@@ -11,6 +11,8 @@ dotnet add package Excalibur.Dispatch.AspNetCore
 ## Quick Start
 
 ```csharp
+using Microsoft.AspNetCore.Builder;
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDispatchAspNetCore(dispatch =>

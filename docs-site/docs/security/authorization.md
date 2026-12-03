@@ -297,6 +297,11 @@ public sealed class ClaimsPrincipalAuthenticationToken(ClaimsPrincipal principal
     public string? FirstName => principal.FindFirst(ClaimTypes.GivenName)?.Value;
     public string? LastName => principal.FindFirst(ClaimTypes.Surname)?.Value;
     public string FullName => $"{FirstName} {LastName}".Trim();
+
+    // IAuthenticationToken declares these as methods, not properties.
+    public bool IsAuthenticated() => AuthenticationState == AuthenticationState.Authenticated;
+
+    public bool IsAnonymous() => !IsAuthenticated();
     public string? Jwt { get; set; }
 }
 
@@ -310,7 +315,7 @@ services.AddScoped<IAuthenticationToken, ClaimsPrincipalAuthenticationToken>();
 
 `IAccessToken` unifies authentication and authorization into a single object that combines `IAuthenticationToken` and `IAuthorizationPolicy`:
 
-```csharp ignore
+```csharp
 using Excalibur.A3;
 
 // IAccessToken identifies the caller: who they are, and which tenant they belong to.
@@ -357,7 +362,7 @@ public class DeleteOrderAction : IAmAuthorizable
 
 `IAuthorizationPolicy` provides tenant-scoped, activity-based authorization checks:
 
-```csharp ignore
+```csharp
 using Excalibur.A3.Authorization;
 
 // Acquire the policy ONCE, then ask it N times: it is a snapshot at a single instant, so its
@@ -416,6 +421,7 @@ and a minimal API endpoint passes an instance to `RequireAuthorization`:
 ```csharp
 using Excalibur.A3.AspNetCore;
 
+using Microsoft.AspNetCore.Mvc;
 // Controller action
 [HttpGet("/orders/{id}")]
 [RequireGrant("Read", "Order", "id")]
@@ -509,7 +515,7 @@ A runnable example covering both hosting styles is in `samples/06-security/Grant
 
 `IDispatchAuthorizationService` evaluates authorization using ASP.NET Core `IAuthorizationRequirement` and named policies:
 
-```csharp ignore
+```csharp
 using Excalibur.A3.Authorization;
 
 public sealed class OrderHandler : IActionHandler<CreateOrderAction>
@@ -963,13 +969,14 @@ The governance layer adds enterprise IAM capabilities (role management, access r
 Add governance capabilities via the fluent `AddGovernance()` extension on `IA3Builder`:
 
 ```csharp
+// AddRoles extends IA3Builder, so it sits beside AddGovernance rather than inside it.
 services.AddExcaliburA3Core()
+    .AddRoles(opts =>
+    {
+        opts.MaxHierarchyDepth = 3;
+        opts.EnforceUniqueNames = true;
+    })
     .AddGovernance(g => g
-        .AddRoles(opts =>
-        {
-            opts.MaxHierarchyDepth = 3;
-            opts.EnforceUniqueNames = true;
-        })
         .AddAccessReviews(opts =>
         {
             opts.DefaultCampaignDuration = TimeSpan.FromDays(14);
@@ -1332,7 +1339,7 @@ services.AddExcaliburA3Core()
         {
             opts.MaxKeysPerPrincipal = 5;
             opts.DefaultExpirationDays = 90;
-            opts.MinimumExpirationDays = 1;
+            opts.DefaultExpirationDays = 1;
         }));
 ```
 
@@ -1464,7 +1471,7 @@ services.AddExcaliburA3(a3 =>
 {
     a3.UseOpaPolicy(opa =>
     {
-        opa.BaseUrl = "http://localhost:8181";
+        opa.Endpoint = "http://localhost:8181";
         opa.PolicyPath = "/v1/data/excalibur/authz";
     });
 });
@@ -1484,7 +1491,7 @@ services.AddExcaliburA3(a3 =>
     a3.UseCedarPolicy(cedar =>
     {
         cedar.Mode = CedarMode.AwsVerifiedPermissions;
-        cedar.BaseUrl = "https://verifiedpermissions.us-east-1.amazonaws.com";
+        cedar.Endpoint = "https://verifiedpermissions.us-east-1.amazonaws.com";
         cedar.PolicyStoreId = "ps-example123";
     });
 });

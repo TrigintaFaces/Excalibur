@@ -172,8 +172,8 @@ public class TransactionCdcHandler : IDataChangeHandler
     {
         var legacyTxnId = change.GetNewValue<string>("TransactionId");
         var legacyAccountKey = CompositeKey.Create(
-            "ClientNo", change.GetValue<string>("ClientNo"),
-            "AccountNo", change.GetValue<string>("AccountNo"));
+            "ClientNo", change.GetNewValue<string>("ClientNo"),
+            "AccountNo", change.GetNewValue<string>("AccountNo"));
 
         // 1. Resolve the Account aggregate
         var accountId = await _identityMap.ResolveAsync<Guid>(
@@ -192,14 +192,14 @@ public class TransactionCdcHandler : IDataChangeHandler
             var txn = Transaction.Create(
                 Guid.Parse(bind.AggregateId),
                 accountId.Value,
-                change.GetValue<decimal>("Amount"));
+                change.GetNewValue<decimal>("Amount"));
             await _repo.SaveAsync(txn, ct);
         }
         else
         {
             // Already imported -- reconcile
-            var txn = await _repo.LoadAsync(Guid.Parse(bind.AggregateId), ct);
-            txn.Reconcile(change.GetValue<decimal>("Amount"));
+            var txn = await _repo.GetByIdAsync(Guid.Parse(bind.AggregateId), ct);
+            txn.Reconcile(change.GetNewValue<decimal>("Amount"));
             await _repo.SaveAsync(txn, ct);
         }
     }

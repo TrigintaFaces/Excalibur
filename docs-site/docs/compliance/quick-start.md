@@ -338,9 +338,10 @@ builder.Services.AddErasureScheduler();
 
 **Usage:**
 
-```csharp ignore
+```csharp
 using Excalibur.Compliance;
 
+using Microsoft.AspNetCore.Mvc;
 public class UserController : ControllerBase
 {
     private readonly IErasureService _erasureService;

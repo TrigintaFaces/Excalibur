@@ -136,8 +136,9 @@ public sealed class GetOrderHandler : IActionHandler<GetOrderAction, Order>
     public GetOrderHandler(IOrderRepository repository) => _repository = repository;
 
     public async ValueTask<Order> HandleAsync(
+        GetOrderAction action,
         IMessageContext context,
-        GetOrderAction action, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         return await _repository.GetByIdAsync(action.OrderId, cancellationToken)
             ?? throw new OrderNotFoundException(action.OrderId);
@@ -207,8 +208,9 @@ public sealed class SendOrderConfirmationHandler : IEventHandler<OrderCreatedEve
         => _emailService = emailService;
 
     public async ValueTask HandleAsync(
+        OrderCreatedEvent @event,
         IMessageContext context,
-        OrderCreatedEvent @event, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         await _emailService.SendOrderConfirmationAsync(
             @event.OrderId, @event.CustomerId, cancellationToken);
@@ -228,6 +230,7 @@ public class SendOrderConfirmationHandlerShould
         // Act
         await handler.HandleAsync(
             new OrderCreatedEvent(orderId, "customer-123"),
+            new TestMessageContext(),
             CancellationToken.None);
 
         // Assert
@@ -277,8 +280,10 @@ public class ValidationMiddlewareShould
 
         var options = Microsoft.Extensions.Options.Options.Create(
             new ValidationOptions { Enabled = true, UseCustomValidation = true });
+        // The ctor also takes an IValidatorResolver.
         var middleware = new ValidationMiddleware(
-            options, _validationService, A.Fake<ILogger<ValidationMiddleware>>());
+            options, _validationService, A.Fake<IValidatorResolver>(),
+            A.Fake<ILogger<ValidationMiddleware>>());
         var message = A.Fake<IDispatchMessage>();
         var context = A.Fake<IMessageContext>();
 
@@ -300,8 +305,10 @@ public class ValidationMiddlewareShould
 
         var options = Microsoft.Extensions.Options.Options.Create(
             new ValidationOptions { Enabled = true, UseCustomValidation = true });
+        // The ctor also takes an IValidatorResolver.
         var middleware = new ValidationMiddleware(
-            options, _validationService, A.Fake<ILogger<ValidationMiddleware>>());
+            options, _validationService, A.Fake<IValidatorResolver>(),
+            A.Fake<ILogger<ValidationMiddleware>>());
         var message = A.Fake<IDispatchMessage>();
         var context = A.Fake<IMessageContext>();
 
@@ -393,11 +400,24 @@ For tests that read and write context items, a concrete implementation is simple
 public sealed class TestMessageContext : IMessageContext
 {
     private readonly Dictionary<string, object> _items = [];
+    private readonly Dictionary<Type, object> _features = [];
 
+    // IMessageContext
     public string? MessageId { get; set; } = Guid.NewGuid().ToString();
-    public string? UserId { get; set; }
-    public string? TenantId { get; set; }
+    public string? CorrelationId { get; set; }
+    public string? CausationId { get; set; }
+    public IDispatchMessage? Message { get; set; }
+    public IServiceProvider RequestServices { get; set; } =
+        new ServiceCollection().BuildServiceProvider();
     public IDictionary<string, object> Items => _items;
+    public IDictionary<Type, object> Features => _features;
+
+    // Convenience for tests; TenantId is carried as an ordinary context item.
+    public string? TenantId
+    {
+        get => GetItem<string>("TenantId");
+        set => SetItem("TenantId", value);
+    }
 
     public T? GetItem<T>(string key) =>
         _items.TryGetValue(key, out var value) && value is T typed ? typed : default;
@@ -408,7 +428,7 @@ public sealed class TestMessageContext : IMessageContext
 
 Use it when your handler reads context items set by middleware:
 
-```csharp ignore
+```csharp
 [Fact]
 public async Task Use_tenant_from_context()
 {
@@ -532,7 +552,7 @@ public async Task Reject_invalid_action_before_handler_runs()
 
 If you write your own middleware, test that it correctly calls `next` (or doesn't) and that it modifies context or results as expected.
 
-```csharp ignore
+```csharp
 public class CorrelationIdMiddleware : IDispatchMiddleware
 {
     public DispatchMiddlewareStage? Stage => DispatchMiddlewareStage.Start;

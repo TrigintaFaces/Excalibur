@@ -21,6 +21,10 @@ namespace Excalibur.Dispatch.Integration.Tests.Cdc;
 /// Never skipped.
 /// </remarks>
 [IntegrationTest]
+// This class starts a Cosmos emulator through CosmosDbCdcContainerFixture, so it must carry the
+// emulator trait as well: the emulator-free shard filter excludes on this trait, and without it the
+// class is admitted on a path that provides no emulator.
+[Trait("Infrastructure", "CosmosEmulator")]
 [Trait("Infrastructure", TestInfrastructure.CosmosDb)]
 [Trait(TraitNames.Category, TestCategories.Integration)]
 [Trait(TraitNames.Component, TestComponents.Core)]

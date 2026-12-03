@@ -135,13 +135,7 @@ services.AddAzureServiceBusTransport(sb =>
           ce.UseSessionsForOrdering = true;
           ce.DefaultSessionId = "orders";
 
-          // Duplicate detection
-          ce.EnableDuplicateDetection = true;
-          ce.DuplicateDetectionWindow = TimeSpan.FromMinutes(10);
-
-          // Dead-letter and delivery settings
-          ce.EnableDeadLetterQueue = true;
-          ce.MaxDeliveryCount = 10;
+          // Message time-to-live
           ce.TimeToLive = TimeSpan.FromDays(14);
       });
 });
@@ -165,10 +159,15 @@ backed by a source-generated serializer.
 services.AddDispatch(dispatch => dispatch.AddCloudEvents(MyPayloadContext.Default));
 services.AddCloudEventsForServiceBus(options =>
 {
-    options.EnableDuplicateDetection = true;
-    options.MaxDeliveryCount = 10;
+    options.UseSessionsForOrdering = true;
+    options.TimeToLive = TimeSpan.FromDays(14);
 });
 ```
+
+Duplicate detection, the dead-letter queue and the maximum delivery count are properties of the
+Service Bus queue or topic itself, not of this transport. Set them on the entity when you create
+it -- in the portal, in an ARM or Bicep template, or with the Azure CLI -- and the transport
+honours whatever the entity is configured to do.
 
 ## Session Support for Ordered CloudEvents
 
@@ -291,7 +290,11 @@ in flight.
 stamps the scheduling property for you:
 
 ```csharp
-builder.UseScheduling(message => message.DueAt);
+// The selector receives the TransportMessage; carry the due time in Properties when you enqueue.
+builder.UseScheduling(message =>
+    message.Properties.TryGetValue("DueAt", out var due) && due is DateTimeOffset at
+        ? at
+        : (DateTimeOffset?)null);
 ```
 
 This is the supported way, and it is the one to reach for: the property name is a `const` the compiler
@@ -368,6 +371,8 @@ The name defaults to `azure-servicebus`. Override it, the failure status, or the
 existing health-check layout:
 
 ```csharp
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+
 services.AddHealthChecks()
     .AddAzureServiceBusHealthCheck(
         name: "servicebus",

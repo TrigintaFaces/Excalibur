@@ -1673,7 +1673,7 @@ using Excalibur.Dispatch;
 services.AddErasureRetention(new ErasureRetention
 {
     AggregateType = "SalesRecord",
-    TenantId = TenantScope.UntenantedSentinel, // or the tenant whose obligation this is
+    Tenant = TenantScope.UntenantedSentinel, // or the tenant whose obligation this is
     Basis = LegalHoldBasis.LegalObligation,
     Justification = "Vehicle sales records are kept for six years under the tax code's "
                   + "record-keeping requirement and for product-recall traceability.",
