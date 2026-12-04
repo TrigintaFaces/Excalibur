@@ -1,14 +1,28 @@
 # Transport DI Registration Patterns
 
-## 4 Transport Providers
+## Transport Providers
 
-| Transport | Entry Point | Builder | Health Check | CloudEvents | DLQ |
-|-----------|------------|---------|-------------|-------------|-----|
-| RabbitMQ | `AddRabbitMQ()` | `IRabbitMqBuilder` | Yes | Yes | Yes |
-| Kafka | `AddKafka()` | `IKafkaBuilder` | Yes | Yes | Yes |
-| Azure ServiceBus | `AddAzureServiceBus()` | `IAzureServiceBusBuilder` | Yes | Yes | Yes |
-| Google Pub/Sub | `AddGooglePubSub()` | `IPubSubBuilder` | Yes | Yes | Yes |
-| AWS SQS | `AddAwsSqs()` | `IAwsSqsBuilder` | Yes | No | Yes |
+Each transport ships two entry points: a `Use*` extension on `IDispatchBuilder` (the fluent path, used
+inside `AddDispatch`) and the `Add*Transport` extension on `IServiceCollection` that it delegates to.
+Both take the same `Action<T>` configuration delegate, so the builder interface is the contract that
+matters.
+
+The five below are the fully-featured transports. Sixteen `Add*Transport` extensions exist in total —
+the others are `AddAwsSnsTransport`, `AddAwsEventBridgeTransport`, `AddAzureEventHubsTransport`,
+`AddAzureStorageQueueTransport`, `AddEventGridTransport`, `AddCronTimerTransport`,
+`AddGrpcTransport`, `AddIbmMqTransport`, `AddInMemoryTransport`, `AddMqttTransport` and
+`AddPulsarTransport`.
+
+| Transport | Fluent entry point | Service-collection entry point | Builder |
+|-----------|--------------------|-------------------------------|---------|
+| RabbitMQ | `UseRabbitMQ()` | `AddRabbitMQTransport()` | `IRabbitMQTransportBuilder` |
+| Kafka | `UseKafka()` | `AddKafkaTransport()` | `IKafkaTransportBuilder` |
+| Azure Service Bus | `UseAzureServiceBus()` | `AddAzureServiceBusTransport()` | `IAzureServiceBusTransportBuilder` |
+| Google Pub/Sub | `UseGooglePubSub()` | `AddGooglePubSubTransport()` | `IGooglePubSubTransportBuilder` |
+| AWS SQS | `UseAwsSqs()` | `AddAwsSqsTransport()` | `IAwsSqsTransportBuilder` |
+
+Each `Use*` has two overloads — `(configure)` and `(name, configure)` — where `name` keys the
+transport for multi-transport hosts.
 
 ## Common Pattern
 

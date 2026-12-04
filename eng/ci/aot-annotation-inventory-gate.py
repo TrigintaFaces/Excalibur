@@ -210,8 +210,14 @@ def main():
             shipping=shipping_projects(shipping_filter,repo)
             receipt['shippingPathSelfTest']={'count':len(shipping),'allFilesExist':True}
             # Fixed census control requested for this release. A deliberate project change updates this control.
-            if len(shipping)!=194:
-                raise Refusal('Release shipping-path control expected194 valid projects')
+            # 194 -> 202 on 2026-12-03: eight projects were ADDED to ShippingOnly.slnf since the 194 was
+            # written (AgentTools, AgentTools.AspNetCore, Aspire, Hosting.Grpc, Security.Redis,
+            # Security.SqlServer, Workflows.MongoDB, Workflows.Postgres). Measured zero REMOVED, which is
+            # the direction that matters: a project vanishing from the shipping census means a shipped
+            # package stopped being enumerated, and raising the number would hide it. Check the direction,
+            # never just the count, before updating this again.
+            if len(shipping)!=202:
+                raise Refusal('Release shipping-path control expected 202 valid projects')
             synthetic=output/'synthetic-filter'
             synthetic.mkdir()
             (synthetic/'project.csproj').write_text('<Project />',encoding='utf-8')

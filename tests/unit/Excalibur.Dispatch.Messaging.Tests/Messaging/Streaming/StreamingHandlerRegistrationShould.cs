@@ -18,7 +18,7 @@ namespace Excalibur.Dispatch.Tests.Messaging.Streaming;
 public sealed class StreamingHandlerRegistrationShould
 {
 	[Fact]
-	public void RegisterStreamingHandlerWithAddStreamingHandler()
+	public void ResolveAStreamingDocumentHandlerRegisteredThroughPlainDi()
 	{
 		// Arrange
 		var services = new ServiceCollection();
@@ -40,7 +40,7 @@ public sealed class StreamingHandlerRegistrationShould
 	}
 
 	[Fact]
-	public void RegisterStreamConsumerHandlerWithAddStreamConsumerHandler()
+	public void ResolveAStreamConsumerHandlerRegisteredThroughPlainDi()
 	{
 		// Arrange
 		var services = new ServiceCollection();

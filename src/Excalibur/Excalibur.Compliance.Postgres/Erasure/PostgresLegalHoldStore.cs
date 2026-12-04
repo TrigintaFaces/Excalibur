@@ -906,7 +906,13 @@ public sealed partial class PostgresLegalHoldStore : ILegalHoldStore, ILegalHold
 				hold_id UUID NOT NULL PRIMARY KEY,
 				data_subject_id_hash VARCHAR(128) NULL,
 				id_type INT NULL,
-				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL,
+				-- The DEFAULT is part of the contract, not a convenience: a writer that omits the tenant
+				-- entirely must land the reserved sentinel rather than fail. This auto-create path and the
+				-- shipped 001_CreateComplianceSchema.sql must agree, because both guard on table existence
+				-- and whichever runs first silently wins -- so a disagreement here hands two consumers of
+				-- the same package different schemas, and the one provisioned by this path gets a not-null
+				-- violation where the other gets the sentinel.
+				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL DEFAULT '__untenanted__',
 				basis_v2 INT NOT NULL,
 				case_reference VARCHAR(256) NOT NULL,
 				description VARCHAR(2000) NOT NULL,

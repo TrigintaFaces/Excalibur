@@ -684,7 +684,7 @@ public async Task<Order?> GetByIdAsync(Guid id, CancellationToken ct)
 | Package | Provider | IDb Implementation | Notes |
 |---------|----------|-------------------|-------|
 | `Excalibur.Data.SqlServer` | SQL Server | `SqlDb` | Uses `SqlConnection`, full Dapper integration |
-| `Excalibur.Data.Postgres` | Postgres | Via `IDataExecutor` | Uses `NpgsqlConnection`, executor pattern |
+| `Excalibur.Data.Postgres` | Postgres | Via `IDataRequestExecutor` | Uses `NpgsqlConnection`, executor pattern (`AddPostgresDataExecutors()`) |
 | `Excalibur.Data.MongoDB` | MongoDB | N/A | Document-based, uses `IMongoCollection<T>` |
 | `Excalibur.Data.CosmosDb` | Azure Cosmos DB | N/A | Document-based, uses `CosmosClient` |
 | `Excalibur.Data.InMemory` | In-Memory | N/A | Testing only, uses in-memory storage |

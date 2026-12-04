@@ -22,7 +22,7 @@ Excalibur.Jobs provides background job scheduling, multi-step workflows, and dis
 | Package | Purpose |
 |---------|---------|
 | `Excalibur.Jobs` | Job scheduling, workflows, coordination, distributed locks, built-in jobs |
-| `Excalibur.Jobs.Abstractions` | `IBackgroundJob`, `IBackgroundJob<TContext>`, `IJobConfig` interfaces |
+| `Excalibur.Jobs.Abstractions` | `IBackgroundJob`, `IBackgroundJob<TContext>`, `IJobConfigurator` interfaces |
 
 ## Quick Start
 

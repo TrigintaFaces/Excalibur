@@ -1,1 +1,4 @@
 #nullable enable
+Excalibur.EventSourcing.StreamIdentity
+static Excalibur.EventSourcing.StreamIdentity.HasSurroundingWhitespace(string? value) -> bool
+static Excalibur.EventSourcing.StreamIdentity.ThrowIfSurroundingWhitespace(string? value, string! paramName) -> void

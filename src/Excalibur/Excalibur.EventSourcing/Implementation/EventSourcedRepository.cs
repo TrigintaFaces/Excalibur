@@ -514,6 +514,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	public async Task<SaveResult> SaveAsync(TAggregate aggregate, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);
+		RefusePaddedStreamKey(aggregate);
 		var entryTenant = _tenantContext is null ? (TenantScope?)null : TenantScope.FromContext(_tenantContext);
 
 		var rawEvents = aggregate.GetUncommittedEvents();
@@ -953,6 +954,10 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	{
 		var id = ((Domain.Model.IAggregateRoot)aggregate).Id;
 
+		// NOT the place for the padded-identifier refusal: StreamId serves the READ path too, and a
+		// padded key already in the store is not ours to invalidate. The refusal belongs to the write
+		// operation, which is what mints identity — see SaveAsync.
+		//
 		// Refused here, by name: left to the store, an empty identifier fails an argument check on a parameter the
 		// caller never passed empty, which says nothing about the factory that dropped the key.
 		return !string.IsNullOrWhiteSpace(id)
@@ -962,6 +967,32 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 				"aggregate's own Id, so the factory passed to AddRepository must construct the aggregate with the key " +
 				$"it is given, for example AddRepository<{typeof(TAggregate).Name}>(id => new {typeof(TAggregate).Name}(id)), " +
 				"and a new aggregate must have its identifier before it is saved.");
+	}
+
+	/// <summary>
+	/// Refuses a padded stream key before a write mints identity with it.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Applied to the WRITE path only, and that asymmetry is the contract rather than an oversight. An
+	/// append CREATES identity, so it owes canonicality: exactly one byte sequence addresses a given
+	/// stream, or a padded key mints a second stream nobody intended. A load RESOLVES identity that
+	/// already exists, and a padded key already in a consumer's store is not ours to invalidate —
+	/// guarding the read path would make their own history unreachable through the API.
+	/// </para>
+	/// <para>
+	/// SQL comparison pads the shorter operand, so <c>order-1 </c> and <c>order-1</c> are one value to a
+	/// bare equality and two values to the shipped key, which carries a persisted byte length beside each
+	/// key column. Trimming here would silently merge the caller's stream with another's, so the value is
+	/// refused and the caller is told. <c>IsNullOrWhiteSpace</c> does not catch this: it rejects a value
+	/// made only of whitespace, never one that merely ends in a space.
+	/// </para>
+	/// </remarks>
+	private static void RefusePaddedStreamKey(TAggregate aggregate)
+	{
+		StreamIdentity.ThrowIfSurroundingWhitespace(
+			((Domain.Model.IAggregateRoot)aggregate).Id, "aggregateId");
+		StreamIdentity.ThrowIfSurroundingWhitespace(aggregate.AggregateType, "aggregateType");
 	}
 
 	/// <summary>

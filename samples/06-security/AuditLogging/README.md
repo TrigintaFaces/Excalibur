@@ -140,18 +140,31 @@ AuditLogging/
 
 ### Configuring Sensitive Fields
 
-```json
-{
-  "AuditLogging": {
-    "SensitiveFields": [
-      "Password",
-      "Secret",
-      "Token",
-      "CreditCard",
-      "SocialSecurityNumber"
-    ]
-  }
-}
+Redaction is **not configured by a list of field names.** There is no
+`AuditLogging:SensitiveFields` setting — a configuration key the binder does not recognise is ignored
+in silence, so a list like that would leave every value unredacted while looking configured.
+
+Two real mechanisms, and they compose:
+
+**1. Mark the member.** `[Sensitive]` carries a `Classification` (default `Confidential`), so the
+member is declared sensitive at the type rather than matched by name at runtime — which is also what
+keeps it working under trimming and Native AOT.
+
+```csharp
+public sealed record PaymentSubmitted(
+    string OrderId,
+    [property: Sensitive] string CardNumber,
+    [property: Sensitive(Classification = DataClassification.Restricted)] string Ssn);
+```
+
+**2. Choose the pattern rules.** `MaskingRules` drives `IDataMasker` by value *shape* rather than by
+field name, which catches a credit-card number that happens to be in a field nobody thought to list.
+Four presets ship — `MaskingRules.Default`, `.Strict`, `.PciDss` (card numbers only) and `.Hipaa`
+(PHI patterns) — and each toggle is settable individually: `MaskEmail`, `MaskPhone`, `MaskSsn`,
+`MaskCardNumber`, `MaskIpAddress`, `MaskDateOfBirth`.
+
+```csharp
+var masker = new RegexDataMasker(MaskingRules.PciDss);
 ```
 
 ## Compliance Mapping

@@ -164,6 +164,20 @@ public sealed class PostgresAutoCreateMatchesTheShippedScriptsShould : IAsyncLif
 	}
 
 	/// <summary>Asks the engine for every table and its columns, so no list here can drift.</summary>
+	/// <remarks>
+	/// SCOPE, AND WHAT A GREEN HERE DOES NOT ESTABLISH. This projects column NAMES only, so the arm above
+	/// compares the two paths' column SETS and nothing about each column's contract: a difference in
+	/// <c>column_default</c>, <c>is_nullable</c>, <c>data_type</c> or collation is invisible to it. The
+	/// distinction is not academic -- measured 2026-12-03, every one of the 14 interpolated auto-create
+	/// sites under <c>src/</c> declares <c>tenant_id NOT NULL</c> with NO default while ten shipped .sql
+	/// tables declare <c>DEFAULT '__untenanted__'</c>, and a writer that omits the tenant therefore gets
+	/// the sentinel on one path and a not-null violation on the other. Both inventory tables this arm
+	/// actually shares are in that set, so widening the projection WOULD go red here, correctly.
+	/// It is deliberately not widened yet: the two tables carry <c>tenant_id</c> in their PRIMARY KEY plus
+	/// a fail-fast and a pre-tenant regress fixture, and ADR-345 records that a uniform tenancy sweep is
+	/// what previously broke the outbox, so each table's default is a per-table ruling rather than a
+	/// mechanical edit. Widen this to the full column contract AS that ruling lands, not before.
+	/// </remarks>
 	private static async Task<Dictionary<string, HashSet<string>>> DescribeAsync(
 		string connectionString,
 		CancellationToken cancellationToken)

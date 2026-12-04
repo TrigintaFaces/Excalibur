@@ -141,10 +141,10 @@ services.AddDispatch(dispatch => dispatch.AddAgentTools(tools =>
 
 ### In a test
 
+The claims types below come from `System.Security.Claims`.
+
 <!-- snippet: caller-test -->
 ```csharp
-using System.Security.Claims;
-
 var alice = new ClaimsPrincipal(new ClaimsIdentity(
 	[new Claim(ClaimTypes.NameIdentifier, "alice"), new Claim(ClaimTypes.Role, "teller")],
 	authenticationType: "test"));

@@ -288,27 +288,62 @@ await manager.SaveSnapshotAsync(streamId, snapshot, ct);
 
 ### Bulk Snapshot Creation
 
-For existing aggregates without snapshots:
+For existing aggregates without snapshots, snapshot each one through `ISnapshotManager` — the same two
+calls as above, in a loop:
 
 ```csharp
-public class SnapshotMigrationJob
+public sealed class SnapshotMigrationJob(
+    IEventSourcedRepository<Order> repository,
+    ISnapshotManager snapshots)
 {
-    public async Task MigrateAsync(CancellationToken ct)
+    public async Task MigrateAsync(IReadOnlyList<string> aggregateIds, CancellationToken ct)
     {
-        var aggregateIds = await _eventStore.GetAllStreamIdsAsync(ct);
-
         foreach (var id in aggregateIds)
         {
-            var aggregate = await _repository.GetByIdAsync(id, ct);
-            if (aggregate is not null)
+            var aggregate = await repository.GetByIdAsync(id, ct);
+            if (aggregate is null)
             {
-                var snapshot = aggregate.CreateSnapshot();
-                await _snapshotStore.SaveSnapshotAsync(snapshot, ct);
+                continue;
             }
+
+            var snapshot = await snapshots.CreateSnapshotAsync(aggregate, ct);
+            await snapshots.SaveSnapshotAsync(id, snapshot, ct);
         }
     }
 }
 ```
+
+:::note Where the aggregate ids come from
+`IEventStore` loads and appends a **named** stream, so it has no "give me every aggregate id" call. Use
+`IGlobalStreamQuery` for that — it pages the global stream, and each `PositionedEvent` carries the
+`StoredEvent.AggregateId` you need:
+
+```csharp
+var seen = new HashSet<string>(StringComparer.Ordinal);
+var position = GlobalStreamPosition.Start;
+
+while (true)
+{
+    var batch = await globalStream.ReadAllAsync(position, maxCount: 500, ct);
+    if (batch.Count == 0)
+    {
+        break;
+    }
+
+    foreach (var positioned in batch)
+    {
+        seen.Add(positioned.Event.AggregateId);
+    }
+
+    var last = batch[^1];
+    position = new GlobalStreamPosition(last.GlobalPosition, last.Event.Timestamp);
+}
+```
+
+`ReadAllAsync` is exclusive of the position you pass and ascending, so paging on the last position of
+each batch terminates and never revisits an event. If a projection or your own table already tracks your
+aggregates, read the ids from there instead — it is cheaper than a full scan.
+:::
 
 ## Performance Considerations
 

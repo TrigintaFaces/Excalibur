@@ -64,6 +64,17 @@ public sealed partial class EventBatchMigrator : IEventBatchMigrator
 		ArgumentOutOfRangeException.ThrowIfNegative(options.MaxEvents, nameof(options));
 
 		var targetType = plan.TargetAggregateType ?? plan.AggregateType;
+
+		// The TARGET key is refused if padded; the SOURCE is not. This operation exists to choose a new
+		// key, and the new key is consumer-authored, so it is the one write path where a padded value is
+		// most likely and most costly: the read at the checkpoint below and the appends after it would
+		// both use the padded key, agree with each other, and report a successful migration whose output
+		// sits where nothing will look for it. The source key is only read, and a padded key already in
+		// the consumer's store is not ours to invalidate — refusing it would make the very history this
+		// operation exists to move unmovable. ThrowIfNullOrWhiteSpace above does not catch either case:
+		// it rejects a value made only of whitespace, never one that merely ends in a space.
+		StreamIdentity.ThrowIfSurroundingWhitespace(plan.TargetAggregateId, nameof(plan));
+		StreamIdentity.ThrowIfSurroundingWhitespace(targetType, nameof(plan));
 		if (string.Equals(plan.SourceAggregateId, plan.TargetAggregateId, StringComparison.Ordinal)
 			&& string.Equals(plan.AggregateType, targetType, StringComparison.Ordinal))
 		{

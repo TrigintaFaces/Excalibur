@@ -623,19 +623,27 @@ az webapp config set \
   --health-check-path "/health"
 ```
 
-**appsettings.json:**
-```json
-{
-  "HealthChecks": {
-    "Enabled": true,
-    "Path": "/health",
-    "Port": null,
-    "FailureThreshold": 3,
-    "SuccessStatusCodes": "200-299",
-    "Interval": "00:01:00"
-  }
-}
+**There is no `HealthChecks` appsettings section that sets the probe path.** The endpoint is
+registered in code and the probe is configured on the platform — the two halves shown above and
+below, not a configuration block. A key the binder does not recognise is ignored without a warning,
+so a block setting `Path` or `FailureThreshold` would look configured and change nothing.
+
+```csharp
+// The path lives here, not in appsettings.
+app.MapHealthChecks("/health");
 ```
+
+The probe's own cadence and failure threshold belong to whatever is probing you — the
+`az webapp config set --health-check-path` call above, a Kubernetes `livenessProbe`, or a load
+balancer's target group. Set them there.
+
+What *is* bindable is the framework's own check behaviour, and it carries three settings:
+
+| Setting | Type | Default |
+|---------|------|---------|
+| `Enabled` | `bool` | `false` |
+| `Timeout` | `TimeSpan` | `00:00:10` |
+| `Interval` | `TimeSpan` | `00:00:30` |
 
 ## AWS Application Load Balancer
 

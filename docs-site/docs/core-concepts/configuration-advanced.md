@@ -475,11 +475,11 @@ The following packages register `ValidateOnStart()` + `ValidateDataAnnotations()
 | `Excalibur.Dispatch` | `DispatchTelemetryOptions`, `CircuitBreakerOptions`, `TimePolicyOptions`, `OutboxOptions` | Yes |
 | `Excalibur.Dispatch.Observability` | `ContextObservabilityOptions`, `TelemetrySanitizerOptions` | Yes |
 | `Excalibur.Security` | `JwtAuthenticationOptions`, `SigningOptions` | Yes |
-| `Excalibur.Dispatch.Resilience.Polly` | `PollyResilienceOptions` | Yes |
+| `Excalibur.Dispatch.Resilience.Polly` | `PollyResilienceAdapterOptions` | Yes |
 | `Excalibur.Dispatch.Caching` | `CacheOptions` | Yes |
 | `Excalibur.Compliance` | `ErasureOptions` | Yes |
 | `Excalibur.Dispatch.Patterns` | `ClaimCheckOptions` | Yes |
-| `Excalibur.Dispatch.Transport.RabbitMQ` | `RabbitMqTransportOptions` | Yes |
+| `Excalibur.Dispatch.Transport.RabbitMQ` | `RabbitMqOptions` | Yes |
 | `Excalibur.Dispatch.Transport.GooglePubSub` | `OrderingKeyOptions` | Yes |
 | `Excalibur.Dispatch.LeaderElection` | `LeaderElectionOptions` | Yes |
 | `Excalibur.EventSourcing` | `MaterializedViewOptions`, `SnapshotUpgradingOptions` | Yes |

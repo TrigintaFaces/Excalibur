@@ -4,18 +4,35 @@
 # outside the blocking number becomes a parking space.
 # Format: <rows>\t<file>\t<warningId>. The gate fails on an INCREASE
 # or a NEW pair. Lower a number ONLY by proving a verdict, never by asserting one.
+#
+# RAISED 2026-12-03. 31 new pair(s) and 12 raised pair(s) were recorded, because
+# the audit baseline (aot-suppression-baseline.json) grew from 663 to 711 rows when 48
+# suppressions PRESENT IN THE SOURCE were recorded in it. This gate's population IS that
+# baseline, so recording them surfaced them here. The suppressions were not added by the
+# commit that raised this floor: sampled provenance is 2026-02-01 and 2026-11-29.
+#
+# READ THIS AS DEBT RECORDED, NOT DEBT DISCHARGED. Every pair below is a suppression whose
+# verdict nobody has proven. No verdict was written to clear it -- the floor rose instead,
+# so further growth still fails while the honest undecided pile stays visible and countable.
+# Lower these by PROVING a verdict, never by asserting one.
 1	src/Dispatch/Excalibur.Dispatch.Abstractions/EventSourcing/EventSerializationDefaults.cs	IL2026
 2	src/Dispatch/Excalibur.Dispatch.Abstractions/EventSourcing/EventSerializationDefaults.cs	IL3050
 1	src/Dispatch/Excalibur.Dispatch.Caching/AotCachedValueJsonConverter.cs	IL2026
 1	src/Dispatch/Excalibur.Dispatch.Caching/AotCachedValueJsonConverter.cs	IL3050
+1	src/Dispatch/Excalibur.Dispatch.Caching/CacheOptions.cs	IL2026
+1	src/Dispatch/Excalibur.Dispatch.Caching/CacheOptions.cs	IL3050
 2	src/Dispatch/Excalibur.Dispatch.Caching/CachedValueJsonConverter.cs	IL2026
 2	src/Dispatch/Excalibur.Dispatch.Caching/CachedValueJsonConverter.cs	IL3050
+1	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL2026
+1	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL2067
 1	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL2070
 1	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL2072
-2	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL2075
-4	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL3050
+4	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL2075
+7	src/Dispatch/Excalibur.Dispatch.Caching/CachingMiddleware.cs	IL3050
 1	src/Dispatch/Excalibur.Dispatch.Caching/CachingServiceCollectionExtensions.cs	IL2046
 1	src/Dispatch/Excalibur.Dispatch.Caching/CachingServiceCollectionExtensions.cs	IL3051
+1	src/Dispatch/Excalibur.Dispatch.Caching/DefaultCacheKeyBuilder.cs	IL2026
+1	src/Dispatch/Excalibur.Dispatch.Caching/DefaultCacheKeyBuilder.cs	IL3050
 1	src/Dispatch/Excalibur.Dispatch.Hosting.AwsLambda/AwsLambdaHostProvider.cs	IL2026
 1	src/Dispatch/Excalibur.Dispatch.Hosting.AwsLambda/AwsLambdaServiceCollectionExtensions.cs	IL3050
 1	src/Dispatch/Excalibur.Dispatch.Hosting.Serverless.Abstractions/ServerlessHostBuilderExtensions.cs	IL2026
@@ -90,7 +107,7 @@
 1	src/Dispatch/Excalibur.Dispatch/Delivery/Pipeline/DispatchPipeline.cs	IL2067
 1	src/Dispatch/Excalibur.Dispatch/Delivery/Pipeline/MiddlewareChainBuilder.cs	IL2067
 1	src/Dispatch/Excalibur.Dispatch/Delivery/Registry/MessageTypeRegistry.cs	IL2026
-1	src/Dispatch/Excalibur.Dispatch/Delivery/StreamingHandlerHealthCheck.cs	IL2026
+2	src/Dispatch/Excalibur.Dispatch/Delivery/StreamingHandlerHealthCheck.cs	IL2026
 2	src/Dispatch/Excalibur.Dispatch/DispatchServiceCollectionExtensions.cs	IL2026
 1	src/Dispatch/Excalibur.Dispatch/DispatchServiceCollectionExtensions.cs	IL2072
 2	src/Dispatch/Excalibur.Dispatch/DispatchServiceCollectionExtensions.cs	IL3050
@@ -103,9 +120,9 @@
 2	src/Dispatch/Excalibur.Dispatch/EventSourcing/JsonEventSerializer.cs	IL3050
 1	src/Dispatch/Excalibur.Dispatch/EventSourcing/UndeclaredEventNameStartupValidator.cs	IL2026
 1	src/Dispatch/Excalibur.Dispatch/EventSourcing/UndeclaredEventNameStartupValidator.cs	IL2070
-1	src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs	IL2026
+2	src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs	IL2026
 1	src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs	IL2069
-4	src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs	IL3050
+5	src/Dispatch/Excalibur.Dispatch/LocalMessageBus.cs	IL3050
 1	src/Dispatch/Excalibur.Dispatch/Middleware/Auth/TenantIdentityMiddleware.cs	IL2075
 1	src/Dispatch/Excalibur.Dispatch/Middleware/ErrorHandling/TypedExceptionHandlerMiddleware.cs	IL2026
 1	src/Dispatch/Excalibur.Dispatch/Middleware/ErrorHandling/TypedExceptionHandlerMiddleware.cs	IL3050
@@ -123,7 +140,7 @@
 1	src/Dispatch/Excalibur.Dispatch/Middleware/Validation/InputSanitizationMiddleware.cs	IL2070
 1	src/Dispatch/Excalibur.Dispatch/Middleware/Validation/InputSanitizationMiddleware.cs	IL2072
 1	src/Dispatch/Excalibur.Dispatch/Middleware/Validation/ValidationMiddleware.cs	IL2026
-1	src/Dispatch/Excalibur.Dispatch/Middleware/Versioning/ContractVersionCheckMiddleware.cs	IL2072
+2	src/Dispatch/Excalibur.Dispatch/Middleware/Versioning/ContractVersionCheckMiddleware.cs	IL2072
 2	src/Dispatch/Excalibur.Dispatch/Performance/DispatchCacheManager.cs	IL2026
 2	src/Dispatch/Excalibur.Dispatch/Performance/DispatchCacheManager.cs	IL3050
 1	src/Dispatch/Excalibur.Dispatch/Routing/Policies/RoutingPolicyFileLoader.cs	IL2026
@@ -155,7 +172,7 @@
 2	src/Excalibur/Excalibur.Compliance.Aws/AwsComplianceServiceCollectionExtensions.cs	IL3050
 2	src/Excalibur/Excalibur.Compliance.Azure/AzureKeyVaultServiceCollectionExtensions.cs	IL2026
 2	src/Excalibur/Excalibur.Compliance.Azure/AzureKeyVaultServiceCollectionExtensions.cs	IL3050
-1	src/Excalibur/Excalibur.Compliance/CryptoShredding/SubjectFieldCryptor.cs	IL2067
+3	src/Excalibur/Excalibur.Compliance/CryptoShredding/SubjectFieldCryptor.cs	IL2067
 1	src/Excalibur/Excalibur.Compliance/CryptoShredding/SubjectFieldCryptor.cs	IL2072
 1	src/Excalibur/Excalibur.Compliance/Erasure/PersonalDataAnnotationSource.cs	IL2026
 1	src/Excalibur/Excalibur.Compliance/Erasure/PersonalDataAnnotationSource.cs	IL2075
@@ -178,12 +195,16 @@
 1	src/Excalibur/Excalibur.Data.ElasticSearch/ElasticIndexMappingBuilder.cs	IL2060
 6	src/Excalibur/Excalibur.Data.ElasticSearch/ElasticSearchServiceCollectionExtensions.cs	IL2026
 6	src/Excalibur/Excalibur.Data.ElasticSearch/ElasticSearchServiceCollectionExtensions.cs	IL3050
+1	src/Excalibur/Excalibur.Data.ElasticSearch/ElasticsearchDeadLetterHandler.cs	IL2026
+1	src/Excalibur/Excalibur.Data.ElasticSearch/ElasticsearchDeadLetterHandler.cs	IL3050
 2	src/Excalibur/Excalibur.Data.ElasticSearch/IndexManagement/IndexAliasManager.cs	IL2026
 2	src/Excalibur/Excalibur.Data.ElasticSearch/IndexManagement/IndexAliasManager.cs	IL3050
 1	src/Excalibur/Excalibur.Data.ElasticSearch/IndexManagement/IndexOperationsManager.cs	IL2026
 1	src/Excalibur/Excalibur.Data.ElasticSearch/IndexManagement/IndexOperationsManager.cs	IL3050
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Internal/ComponentTemplateStoreAdapter.cs	IL2026
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Internal/ComponentTemplateStoreAdapter.cs	IL3050
+1	src/Excalibur/Excalibur.Data.ElasticSearch/Internal/FrameworkDocumentJsonContext.cs	IL2026
+1	src/Excalibur/Excalibur.Data.ElasticSearch/Internal/FrameworkDocumentJsonContext.cs	IL3050
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Internal/IndexTemplateStoreAdapter.cs	IL2026
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Internal/IndexTemplateStoreAdapter.cs	IL3050
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Internal/SchemaEvolutionOperationsAdapter.cs	IL2026
@@ -193,8 +214,8 @@
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Monitoring/ElasticsearchRequestLogger.cs	IL2075
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Persistence/ElasticsearchPersistenceServiceCollectionExtensions.cs	IL2026
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Persistence/ElasticsearchPersistenceServiceCollectionExtensions.cs	IL3050
-2	src/Excalibur/Excalibur.Data.ElasticSearch/Projections/SchemaEvolutionHandler.cs	IL2026
-2	src/Excalibur/Excalibur.Data.ElasticSearch/Projections/SchemaEvolutionHandler.cs	IL3050
+3	src/Excalibur/Excalibur.Data.ElasticSearch/Projections/SchemaEvolutionHandler.cs	IL2026
+3	src/Excalibur/Excalibur.Data.ElasticSearch/Projections/SchemaEvolutionHandler.cs	IL3050
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Resilience/MonitoredResilientElasticsearchClient.cs	IL2026
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Resilience/MonitoredResilientElasticsearchClient.cs	IL2075
 1	src/Excalibur/Excalibur.Data.ElasticSearch/Resilience/MonitoredResilientElasticsearchClient.cs	IL3050
@@ -210,6 +231,8 @@
 3	src/Excalibur/Excalibur.Data.Firestore/Snapshots/FirestoreSnapshotStore.cs	IL3050
 1	src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotDocument.cs	IL2026
 1	src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotDocument.cs	IL3050
+1	src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotMetadataJson.cs	IL2026
+1	src/Excalibur/Excalibur.Data.MongoDB/Snapshots/MongoDbSnapshotMetadataJson.cs	IL3050
 1	src/Excalibur/Excalibur.Data.OpenSearch/IndexManagement/IndexAliasManager.cs	IL2026
 1	src/Excalibur/Excalibur.Data.OpenSearch/IndexManagement/IndexAliasManager.cs	IL3050
 1	src/Excalibur/Excalibur.Data.OpenSearch/IndexManagement/IndexLifecycleManager.cs	IL2026
@@ -237,6 +260,8 @@
 2	src/Excalibur/Excalibur.EventSourcing.MongoDB/MongoDbEventStore.cs	IL3050
 1	src/Excalibur/Excalibur.EventSourcing.Oracle/OracleEventStore.cs	IL2026
 1	src/Excalibur/Excalibur.EventSourcing.Oracle/OracleEventStore.cs	IL3050
+1	src/Excalibur/Excalibur.EventSourcing.Oracle/OracleSnapshotMetadataJson.cs	IL2026
+1	src/Excalibur/Excalibur.EventSourcing.Oracle/OracleSnapshotMetadataJson.cs	IL3050
 1	src/Excalibur/Excalibur.EventSourcing.Oracle/Requests/GetLatestSnapshotRequest.cs	IL2026
 1	src/Excalibur/Excalibur.EventSourcing.Oracle/Requests/GetLatestSnapshotRequest.cs	IL3050
 1	src/Excalibur/Excalibur.EventSourcing.Oracle/Requests/SaveSnapshotRequest.cs	IL2026
@@ -244,10 +269,14 @@
 1	src/Excalibur/Excalibur.EventSourcing.Postgres/DependencyInjection/PostgresProjectionStoreExtensions.cs	IL2091
 3	src/Excalibur/Excalibur.EventSourcing.Postgres/PostgresEventStore.cs	IL2026
 3	src/Excalibur/Excalibur.EventSourcing.Postgres/PostgresEventStore.cs	IL3050
+1	src/Excalibur/Excalibur.EventSourcing.Postgres/PostgresSnapshotMetadataJson.cs	IL2026
+1	src/Excalibur/Excalibur.EventSourcing.Postgres/PostgresSnapshotMetadataJson.cs	IL3050
 1	src/Excalibur/Excalibur.EventSourcing.Postgres/Requests/SaveSnapshotRequest.cs	IL2026
 1	src/Excalibur/Excalibur.EventSourcing.Postgres/Requests/SaveSnapshotRequest.cs	IL3050
 1	src/Excalibur/Excalibur.EventSourcing.Redis/RedisEventStore.cs	IL2026
 1	src/Excalibur/Excalibur.EventSourcing.Redis/RedisEventStore.cs	IL3050
+1	src/Excalibur/Excalibur.EventSourcing.Redis/RedisSnapshotMetadataJson.cs	IL2026
+1	src/Excalibur/Excalibur.EventSourcing.Redis/RedisSnapshotMetadataJson.cs	IL3050
 2	src/Excalibur/Excalibur.EventSourcing.Redis/RedisSnapshotStore.cs	IL2026
 2	src/Excalibur/Excalibur.EventSourcing.Redis/RedisSnapshotStore.cs	IL3050
 1	src/Excalibur/Excalibur.EventSourcing.SqlServer/DependencyInjection/EventSourcingBuilderSqlServerExtensions.cs	IL2026
@@ -257,6 +286,8 @@
 1	src/Excalibur/Excalibur.EventSourcing.SqlServer/DependencyInjection/SqlServerProjectionStoreExtensions.cs	IL2091
 1	src/Excalibur/Excalibur.EventSourcing.SqlServer/Requests/SaveSnapshotRequest.cs	IL2026
 1	src/Excalibur/Excalibur.EventSourcing.SqlServer/Requests/SaveSnapshotRequest.cs	IL3050
+1	src/Excalibur/Excalibur.EventSourcing.SqlServer/SqlServerSnapshotMetadataJson.cs	IL2026
+1	src/Excalibur/Excalibur.EventSourcing.SqlServer/SqlServerSnapshotMetadataJson.cs	IL3050
 1	src/Excalibur/Excalibur.EventSourcing.Sqlite/SqliteEventStore.cs	IL2026
 1	src/Excalibur/Excalibur.EventSourcing.Sqlite/SqliteEventStore.cs	IL3050
 2	src/Excalibur/Excalibur.EventSourcing/DependencyInjection/AutoSnapshotServiceCollectionExtensions.cs	IL2026
@@ -284,14 +315,20 @@
 1	src/Excalibur/Excalibur.Hosting.HealthChecks/HealthChecks/HealthReportJsonConverter.cs	IL3050
 1	src/Excalibur/Excalibur.Hosting/HostApplicationBuilderExtensions.cs	IL2026
 1	src/Excalibur/Excalibur.Hosting/HostApplicationBuilderExtensions.cs	IL3050
+1	src/Excalibur/Excalibur.Inbox.ElasticSearch/ElasticsearchInboxJsonContext.cs	IL2026
+1	src/Excalibur/Excalibur.Inbox.ElasticSearch/ElasticsearchInboxJsonContext.cs	IL3050
 2	src/Excalibur/Excalibur.Inbox.ElasticSearch/InboxBuilderElasticsearchExtensions.cs	IL2026
 2	src/Excalibur/Excalibur.Inbox.ElasticSearch/InboxBuilderElasticsearchExtensions.cs	IL3050
+1	src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxMetadataJson.cs	IL2026
+1	src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxMetadataJson.cs	IL3050
 1	src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxStore.cs	IL2026
 1	src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxStore.cs	IL3050
 1	src/Excalibur/Excalibur.Inbox.Postgres/PostgresInboxStore.cs	IL2026
 1	src/Excalibur/Excalibur.Inbox.Postgres/PostgresInboxStore.cs	IL3050
 3	src/Excalibur/Excalibur.Inbox.Redis/RedisInboxStore.cs	IL2026
 3	src/Excalibur/Excalibur.Inbox.Redis/RedisInboxStore.cs	IL3050
+1	src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxMetadataJson.cs	IL2026
+1	src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxMetadataJson.cs	IL3050
 1	src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxStore.cs	IL2026
 1	src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxStore.cs	IL3050
 2	src/Excalibur/Excalibur.Jobs.Cdc/Cdc/CdcJob.cs	IL2026
@@ -318,6 +355,8 @@
 2	src/Excalibur/Excalibur.MultiTenancy/MultiTenancyServiceCollectionExtensions.cs	IL3050
 2	src/Excalibur/Excalibur.Outbox.ElasticSearch/OutboxBuilderElasticsearchExtensions.cs	IL2026
 2	src/Excalibur/Excalibur.Outbox.ElasticSearch/OutboxBuilderElasticsearchExtensions.cs	IL3050
+1	src/Excalibur/Excalibur.Outbox.ElasticSearch/Serialization/ElasticsearchOutboxJsonContext.cs	IL2026
+1	src/Excalibur/Excalibur.Outbox.ElasticSearch/Serialization/ElasticsearchOutboxJsonContext.cs	IL3050
 1	src/Excalibur/Excalibur.Outbox.InMemory/InMemoryOutboxStore.cs	IL2026
 1	src/Excalibur/Excalibur.Outbox.InMemory/InMemoryOutboxStore.cs	IL3050
 1	src/Excalibur/Excalibur.Outbox.Marten/MartenOutboxStore.cs	IL2026
@@ -332,8 +371,8 @@
 3	src/Excalibur/Excalibur.Outbox.Redis/RedisOutboxStore.cs	IL3050
 1	src/Excalibur/Excalibur.Outbox.SqlServer/OutboxBuilderSqlServerExtensions.cs	IL2026
 1	src/Excalibur/Excalibur.Outbox.SqlServer/OutboxBuilderSqlServerExtensions.cs	IL3050
-2	src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerDeadLetterQueue.cs	IL2026
-2	src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerDeadLetterQueue.cs	IL3050
+3	src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerDeadLetterQueue.cs	IL2026
+3	src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerDeadLetterQueue.cs	IL3050
 3	src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerOutboxStore.cs	IL2026
 3	src/Excalibur/Excalibur.Outbox.SqlServer/SqlServerOutboxStore.cs	IL3050
 1	src/Excalibur/Excalibur.Outbox/Inbox/InboxProcessor.cs	IL2026
@@ -348,6 +387,8 @@
 1	src/Excalibur/Excalibur.Outbox/Outbox/OutboxMessage.cs	IL3050
 3	src/Excalibur/Excalibur.Outbox/Outbox/OutboxProcessor.cs	IL2026
 3	src/Excalibur/Excalibur.Outbox/Outbox/OutboxProcessor.cs	IL3050
+1	src/Excalibur/Excalibur.Outbox/Serialization/OutboxHeaderJsonWriter.cs	IL2026
+1	src/Excalibur/Excalibur.Outbox/Serialization/OutboxHeaderJsonWriter.cs	IL3050
 1	src/Excalibur/Excalibur.Saga/DependencyInjection/SagaExcaliburBuilderExtensions.cs	IL2026
 1	src/Excalibur/Excalibur.Saga/DependencyInjection/SagaExcaliburBuilderExtensions.cs	IL3050
 2	src/Excalibur/Excalibur.Saga/DependencyInjection/SagaServiceCollectionExtensions.cs	IL2026
@@ -356,7 +397,8 @@
 2	src/Excalibur/Excalibur.Saga/DependencyInjection/SagaTimeoutServiceCollectionExtensions.cs	IL3050
 1	src/Excalibur/Excalibur.Saga/Orchestration/InMemorySagaStore.cs	IL2026
 1	src/Excalibur/Excalibur.Saga/Orchestration/InMemorySagaStore.cs	IL3050
-2	src/Excalibur/Excalibur.Saga/Orchestration/SagaCoordinator.cs	IL2026
+3	src/Excalibur/Excalibur.Saga/Orchestration/SagaCoordinator.cs	IL2026
+1	src/Excalibur/Excalibur.Saga/Orchestration/SagaCoordinator.cs	IL3050
 1	src/Excalibur/Excalibur.Saga/Orchestration/SagaHandlingMiddleware.cs	IL2026
 1	src/Excalibur/Excalibur.Saga/Orchestration/SagaHandlingMiddleware.cs	IL3050
 1	src/Excalibur/Excalibur.Saga/Services/SagaTimeoutDeliveryService.cs	IL2026

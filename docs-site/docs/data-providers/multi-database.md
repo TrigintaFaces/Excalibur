@@ -47,7 +47,7 @@ Excalibur solves this with marker interfaces that extend `IDb`. Each interface i
 | `IProjectionDb` | `Excalibur.Data` | SQL read-side projections | `SqlServerProjectionStore`, `PostgresProjectionStore` |
 | ~~`IDataProcessorDb`~~ | ~~`Excalibur.Data.DataProcessing`~~ | **Removed** -- use `Func<IDbConnection>` factory instead |
 | ~~`IDataToProcessDb`~~ | ~~`Excalibur.Data.DataProcessing`~~ | **Removed** -- use `Func<IDbConnection>` factory instead |
-| `IDocumentDb` | `Excalibur.Data.Abstractions` | Cloud-native document databases | CosmosDB, DynamoDB, MongoDB, Firestore |
+| `ICloudNativePersistenceProvider` | `Excalibur.Data.Abstractions` | Cloud-native document databases | CosmosDB, DynamoDB, MongoDB, Firestore |
 
 All SQL-based interfaces inherit from `IDb`:
 
@@ -599,7 +599,7 @@ builder.Services.AddElasticSearchProjectionStore<OrderReadModel>(options =>
 
 | Package | Types |
 |---------|-------|
-| `Excalibur.Data.Abstractions` | `IDb`, `Db`, `IDocumentDb` |
+| `Excalibur.Data.Abstractions` | `IDb`, `Db`, `ICloudNativePersistenceProvider` |
 | `Excalibur.Data` | `IDomainDb`, `DomainDb`, `ISagaDb`, `SagaDb`, `IOutboxDb`, `OutboxDb`, `IProjectionDb`, `ProjectionDb` |
 | `Excalibur.Data.DataProcessing` | `Func<IDbConnection>` factory (via `AddDataProcessing`), `AddDataProcessor<T>`, `AddRecordHandler<T, TRecord>` |
 

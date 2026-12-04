@@ -31,7 +31,11 @@ public sealed class EventData
 	/// also treated as no metadata: it is what a <see langword="null"/> byte array converts to, and it is never a
 	/// valid encoding of metadata.
 	/// </param>
-	/// <exception cref="ArgumentException"><paramref name="eventId"/> or <paramref name="eventType"/> is empty or white space.</exception>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="eventId"/> or <paramref name="eventType"/> is empty or white space, or carries
+	/// leading or trailing whitespace. A padded value is refused rather than trimmed — see
+	/// <see cref="StreamIdentity"/> for why.
+	/// </exception>
 	/// <exception cref="ArgumentNullException"><paramref name="eventId"/> or <paramref name="eventType"/> is <see langword="null"/>.</exception>
 	public EventData(
 		string eventId,
@@ -42,6 +46,12 @@ public sealed class EventData
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(eventType);
+		// ThrowIfNullOrWhiteSpace rejects a value made ONLY of whitespace; it admits "evt-1 ". The event
+		// id is part of the stored identity key and the event type is what a reader resolves to a CLR
+		// type, so a padded value either addresses the wrong row under padded SQL comparison or resolves
+		// to no type at all. Refused here, at construction, rather than at whichever provider notices.
+		StreamIdentity.ThrowIfSurroundingWhitespace(eventId, nameof(eventId));
+		StreamIdentity.ThrowIfSurroundingWhitespace(eventType, nameof(eventType));
 		EventId = eventId;
 		EventType = eventType;
 		OccurredAt = occurredAt.ToUniversalTime();

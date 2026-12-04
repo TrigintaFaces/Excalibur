@@ -29,7 +29,7 @@ Excalibur provides a **unified data access abstraction** across SQL, document, a
                        │
 ┌──────────────────────▼──────────────────────────────┐
 │         Core Abstractions                            │
-│  IDb · IUnitOfWork · IDocumentDb                    │
+│  IDb · IUnitOfWork · ICloudNativePersistenceProvider │
 │  IPersistenceProvider (5 core members)              │
 │    ├─ IPersistenceProviderHealth (via GetService)   │
 │    ├─ IPersistenceProviderConnection (via GetSvc)   │
@@ -97,34 +97,64 @@ public interface IUnitOfWork : IAsyncDisposable
 }
 ```
 
-### IDocumentDb
+### ICloudNativePersistenceProvider
 
-Document store operations for NoSQL providers. All operations require a mandatory partition key for correctness and performance (CosmosDB, DynamoDB, Firestore all require it):
+Document store operations for NoSQL providers. Every single-document operation takes an
+`IPartitionKey`, because CosmosDB, DynamoDB and Firestore all require one for correctness and
+performance:
 
 ```csharp
-public interface IDocumentDb
+public interface ICloudNativePersistenceProvider : IDocumentPersistenceProvider
 {
-    Task<T?> GetAsync<T>(string id, string partitionKey, CancellationToken cancellationToken) where T : class;
-    Task UpsertAsync<T>(T document, string partitionKey, CancellationToken cancellationToken) where T : class;
-    Task DeleteAsync(string id, string partitionKey, CancellationToken cancellationToken);
-    Task<IReadOnlyList<T>> QueryAsync<T>(string query, string partitionKey, CancellationToken cancellationToken) where T : class;
-    object? GetService(Type serviceType) => null; // Escape hatch for IDocumentDbCrossPartition
+    Task<TDocument?> GetByIdAsync<TDocument>(
+        string id,
+        IPartitionKey partitionKey,
+        IConsistencyOptions? consistencyOptions,
+        CancellationToken cancellationToken) where TDocument : class;
+
+    Task<CloudOperationResult<TDocument>> CreateAsync<TDocument>(
+        TDocument document,
+        IPartitionKey partitionKey,
+        CancellationToken cancellationToken) where TDocument : class;
+
+    Task<CloudOperationResult<TDocument>> UpdateAsync<TDocument>(
+        TDocument document,
+        IPartitionKey partitionKey,
+        string? etag,
+        CancellationToken cancellationToken) where TDocument : class;
+
+    Task<CloudOperationResult> DeleteAsync(
+        string id,
+        IPartitionKey partitionKey,
+        string? etag,
+        CancellationToken cancellationToken);
+
+    bool SupportsChangeFeed { get; }
+    bool SupportsMultiRegionWrites { get; }
 }
 ```
 
-Cross-partition operations (without explicit partition key) are available via `GetService`:
+`UpdateAsync` and `DeleteAsync` take an optional `etag` for optimistic concurrency, and each returns a
+`CloudOperationResult` rather than throwing — so a lost update is a value you inspect, not an exception
+you have to catch.
+
+Querying and batching are separate interfaces, so a provider that cannot do them does not have to
+pretend it can:
 
 ```csharp
-public interface IDocumentDbCrossPartition
-{
-    Task<T?> GetAsync<T>(string id, CancellationToken cancellationToken) where T : class;
-    Task UpsertAsync<T>(T document, CancellationToken cancellationToken) where T : class;
-    Task<IReadOnlyList<T>> QueryAsync<T>(string query, CancellationToken cancellationToken) where T : class;
-}
+// Queries carry their own request object, which is where a cross-partition query is expressed.
+Task<CloudQueryResult<TDocument>> QueryAsync<TDocument>(
+    CloudQueryRequest query,
+    CancellationToken cancellationToken) where TDocument : class;
 
-// Usage:
-var crossPartition = documentDb.GetService(typeof(IDocumentDbCrossPartition))
-    as IDocumentDbCrossPartition;
+// Batches are partition-scoped by construction.
+public interface ICloudNativePersistenceBatchOperations
+{
+    Task<CloudBatchResult> ExecuteBatchAsync(
+        IPartitionKey partitionKey,
+        IEnumerable<ICloudBatchOperation> operations,
+        CancellationToken cancellationToken);
+}
 ```
 
 ### IDataRequest

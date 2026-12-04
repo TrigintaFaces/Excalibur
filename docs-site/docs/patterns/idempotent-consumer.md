@@ -625,7 +625,7 @@ The result:
 
 | Concern | Mechanism | Excalibur Feature |
 |---------|-----------|---------------------------|
-| Duplicate publishes | Transactional Outbox | `IOutboxStore` + `OutboxMiddleware` |
+| Duplicate publishes | Transactional Outbox | `IOutboxStore` + `OutboxStagingMiddleware` |
 | Duplicate consumption | Idempotent Consumer | `InboxMiddleware` + `IInboxStore` |
 | Atomic side effects | First-writer-wins claim, release-on-failure | `IClaimableInboxStore.TryClaimAsync` |
 | External API duplicates | Idempotency keys or stored intent | Business-key message ids + Outbox |

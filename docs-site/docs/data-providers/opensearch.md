@@ -275,7 +275,7 @@ await host.RunAsync();
 | Index lifecycle | ILM (Index Lifecycle Management) | ISM (Index State Management) |
 | Projection store | `AddElasticSearchProjectionStore<T>` | `AddOpenSearchProjectionStore<T>` |
 | Batch registration | `AddElasticSearchProjections()` | `AddOpenSearchProjections()` |
-| Health check | `AddElasticsearchHealthCheck()` | `AddOpenSearchHealthCheck(name, timeout)` |
+| Health check | `AddElasticHealthCheck()` | `AddOpenSearchHealthCheck(name, timeout)` |
 | Index management | `AddElasticsearchIndexManagement()` | `AddOpenSearchIndexManagement()` |
 | Tenant sharding | `UseElasticSearchTenantProjectionStore<T>` | `UseOpenSearchTenantProjectionStore<T>` |
 | Event ID range | 106000-106999 | 108000-108999 |

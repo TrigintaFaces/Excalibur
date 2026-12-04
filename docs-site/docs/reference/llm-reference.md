@@ -111,7 +111,7 @@ Event sourcing types are in `Excalibur.EventSourcing.Abstractions`.
 | `IEventStore` | Event persistence | 3 methods: `LoadAsync` (2 overloads — full stream + from-version), `AppendAsync` (optimistic concurrency via `expectedVersion`). Takes `aggregateId` + `aggregateType` as explicit parameters. |
 | `IEventSourcedRepository<TAggregate, TKey>` | Repository | 5 methods: `GetByIdAsync`, `SaveAsync` (2 overloads: with/without ETag), `ExistsAsync`, `DeleteAsync` |
 | `IEventSourcedRepository<TAggregate>` | String-key shorthand | Extends `IEventSourcedRepository<TAggregate, string>` |
-| `ISnapshotStore` | Snapshot persistence | `GetLatestAsync`, `SaveAsync` |
+| `ISnapshotStore` | Snapshot persistence | 4 methods: `GetLatestSnapshotAsync`, `SaveSnapshotAsync`, `DeleteSnapshotsAsync`, `DeleteSnapshotsOlderThanAsync`. The read and delete members take `aggregateId` + `aggregateType`. |
 | `ISnapshotStrategy` | When to snapshot | `ShouldCreateSnapshot(aggregate)` |
 
 ## Message Type Decision Tree

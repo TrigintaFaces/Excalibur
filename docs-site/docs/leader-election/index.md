@@ -285,7 +285,7 @@ options when their provider is constructed. Configure the complete timing budget
 |--------|---------|---------|
 | `UseInMemory()` | `Excalibur.LeaderElection.InMemory` | Testing and development |
 | `UseRedis(Action<IRedisLeaderElectionBuilder>)` | `Excalibur.LeaderElection.Redis` | Redis-based leader election |
-| `UseRedisFactory()` | `Excalibur.LeaderElection.Redis` | Redis factory for multiple elections |
+| `UseRedis()` | `Excalibur.LeaderElection.Redis` | Redis-backed election |
 | `UseSqlServer(conn, lock)` | `Excalibur.LeaderElection.SqlServer` | SQL Server-based leader election |
 | `UseSqlServerFactory(conn)` | `Excalibur.LeaderElection.SqlServer` | SQL Server factory for multiple elections |
 | `UsePostgres(Action<IPostgresLeaderElectionBuilder>)` | `Excalibur.LeaderElection.Postgres` | PostgreSQL advisory lock-based leader election |
@@ -1159,8 +1159,8 @@ Ensure only one instance publishes outbox messages:
 public class OutboxPublisher : BackgroundService
 {
     private readonly ILeaderElection _leaderElection;
-    private readonly IOutboxStore _outbox;
-    private readonly IMessageBus _messageBus;
+    private readonly IOutboxProcessor _outbox;
+    private readonly ILogger<OutboxPublisher> _logger;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -1172,13 +1172,8 @@ public class OutboxPublisher : BackgroundService
             {
                 if (_leaderElection.IsLeader)
                 {
-                    var messages = await _outbox.GetUnsentMessagesAsync(100, ct);
-
-                    foreach (var message in messages)
-                    {
-                        await _messageBus.PublishAsync(message, ct);
-                        await _outbox.MarkSentAsync(message.Id, ct);
-                    }
+                    var dispatched = await _outbox.DispatchPendingMessagesAsync(ct);
+                    _logger.LogDebug("Dispatched {Count} outbox messages", dispatched);
                 }
 
                 await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
@@ -1191,6 +1186,14 @@ public class OutboxPublisher : BackgroundService
     }
 }
 ```
+
+:::warning Do not hand-roll the read-publish-mark loop
+`DispatchPendingMessagesAsync` claims each message before publishing it and records the outcome under
+that claim. A loop that reads a batch, publishes, and then marks it sent has no claim between the read
+and the mark, so a crash after the publish redelivers on restart with nothing recording that it already
+went out, and two instances that both read the same batch both publish it. Leader election narrows that
+window; it does not close it, because leadership can lapse mid-batch. Use the processor.
+:::
 
 ### Scheduled Tasks
 

@@ -436,7 +436,7 @@ you get an `AggregateException`, and its `InnerExceptions` carries every fault.
 ```csharp
 try
 {
-    await bus.PublishAsync(new OrderCreatedEvent(...), context, ct);
+    await _dispatcher.DispatchAsync(new OrderCreatedEvent(...), context.CreateChildContext(), ct);
 }
 catch (InventoryUnavailableException ex)
 {

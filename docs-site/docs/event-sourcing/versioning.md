@@ -457,7 +457,7 @@ public class EventVersioningTests
         v2Event.OrderId.ShouldBe(v1Event.OrderId);
         v2Event.CustomerId.ShouldBe(v1Event.CustomerId);
         v2Event.Total.Amount.ShouldBe(100m);
-        v2Event.Total.ISOCurrencyCode.ShouldBe("USD");
+        v2Event.Total.CurrencyCode.ShouldBe("USD");
     }
 
     [Fact]

@@ -88,12 +88,26 @@ public sealed class CosmosDbTenantEventStoreResolverShould
 #pragma warning restore RS0030
         };
 #pragma warning disable RS0030 // Controlled concurrent Resolve/Dispose against the real provider binding publication gate.
-        var resolving = Task.Run(() => fixture.Resolver.Resolve("tenant-1"));
+        // BOTH tasks below BLOCK a thread for the whole arm by design -- the resolve parks in
+        // AfterClient on release.Wait(), and the dispose parks behind the construction gate. Dispatched
+        // with Task.Run they take THREAD-POOL threads, which makes the waits below a bound on pool
+        // availability rather than on progress: on a loaded runner the work is simply never scheduled,
+        // entered is never set, and the arm fails as a TimeoutException that looks like a product hang.
+        // LongRunning gives each a dedicated thread, so the timeouts bound only real progress.
+        var resolving = Task.Factory.StartNew(
+            () => fixture.Resolver.Resolve("tenant-1"),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
         Task shutdown = Task.CompletedTask;
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            shutdown = Task.Run(async () => { disposing.TrySetResult(); await fixture.Resolver.DisposeAsync(); });
+            shutdown = Task.Factory.StartNew(
+                async () => { disposing.TrySetResult(); await fixture.Resolver.DisposeAsync(); },
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default).Unwrap();
             await disposing.Task.WaitAsync(TimeSpan.FromSeconds(5));
             shutdown.IsCompleted.ShouldBeFalse();
         }

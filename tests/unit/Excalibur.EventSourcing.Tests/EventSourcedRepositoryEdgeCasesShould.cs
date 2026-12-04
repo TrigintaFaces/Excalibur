@@ -868,6 +868,98 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 
 	#endregion
 
+	#region Padded stream identifier
+
+	/// <summary>
+	/// A write refuses a padded stream key; a read does not.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The asymmetry is the contract. An append CREATES identity, so it owes canonicality: SQL comparison
+	/// pads the shorter operand, so a caller who saves under <c>edge-1 </c> and reads under <c>edge-1</c>
+	/// would silently address a different stream than they named. A load RESOLVES identity that already
+	/// exists, and a padded key already in a consumer's store is not ours to invalidate — refusing it on
+	/// read would make their own history unreachable through the API.
+	/// </para>
+	/// <para>
+	/// An earlier revision of this arm asserted that <c>GetByIdAsync</c> throws. That was the wrong
+	/// requirement — recorded here so the superseded expectation is recognisable if anyone saw it.
+	/// </para>
+	/// </remarks>
+	[Theory]
+	[InlineData("edge-1 ")]
+	[InlineData(" edge-1")]
+	[InlineData("edge-1\t")]
+	public async Task RefuseAPaddedAggregateIdentifierOnSave(string paddedId)
+	{
+		var eventStore = A.Fake<IEventStore>();
+		var repository = new EventSourcedRepository<EdgeCaseAggregate>(
+			eventStore,
+			CreateMockSerializer(),
+			id => new EdgeCaseAggregate(id),
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
+			tenantContext: TestTenantContext.SingleTenantDefault);
+
+		var aggregate = new EdgeCaseAggregate(paddedId);
+
+		var thrown = await Should.ThrowAsync<ArgumentException>(
+			() => repository.SaveAsync(aggregate, CancellationToken.None));
+
+		thrown.Message.ShouldContain("refused");
+
+		// Refused BEFORE any I/O: no provider ever sees the padded key.
+		A.CallTo(() => eventStore.AppendAsync(
+				A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
+			.MustNotHaveHappened();
+	}
+
+	// THE READ HALF. A padded key already in the store stays readable: this is the arm that fails if
+	// someone "tightens" the guard by moving it into StreamId, which the read path also calls.
+	[Theory]
+	[InlineData("edge-1 ")]
+	[InlineData(" edge-1")]
+	public async Task StillLoadAStreamWhoseStoredIdentifierIsPadded(string paddedId)
+	{
+		var eventStore = A.Fake<IEventStore>();
+		_ = A.CallTo(() => eventStore.LoadAsync(paddedId, "EdgeCaseAggregate", A<long>._, A<CancellationToken>._))
+			.Returns(new List<StoredEvent>());
+
+		var repository = new EventSourcedRepository<EdgeCaseAggregate>(
+			eventStore,
+			CreateMockSerializer(),
+			id => new EdgeCaseAggregate(id),
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
+			tenantContext: TestTenantContext.SingleTenantDefault);
+
+		_ = await repository.GetByIdAsync(paddedId, CancellationToken.None);
+
+		A.CallTo(() => eventStore.LoadAsync(
+				paddedId, "EdgeCaseAggregate", A<long>._, A<CancellationToken>._))
+			.MustHaveHappened();
+	}
+
+	// LIVENESS for the write half: a guard that refused every key would pass the refusal arm above while
+	// breaking every host, and nothing else here would notice.
+	[Fact]
+	public async Task StillSaveAnAggregateWhoseIdentifierIsNotPadded()
+	{
+		var eventStore = A.Fake<IEventStore>();
+		var repository = new EventSourcedRepository<EdgeCaseAggregate>(
+			eventStore,
+			CreateMockSerializer(),
+			id => new EdgeCaseAggregate(id),
+			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
+			tenantContext: TestTenantContext.SingleTenantDefault);
+
+		var aggregate = new EdgeCaseAggregate("edge-1");
+
+		// No uncommitted events, so this returns without touching the store. What matters is that the
+		// key guard admitted it rather than throwing.
+		await Should.NotThrowAsync(() => repository.SaveAsync(aggregate, CancellationToken.None));
+	}
+
+	#endregion
+
 	#region Helper Methods
 
 	private static IEventSerializer CreateMockSerializer()

@@ -91,12 +91,24 @@ public sealed class GeneratedConfigurationBindingParityTests
 			+ string.Join("\n  ", Shipped.Value.NotExamined));
 	}
 
-	/// <summary>Writes the full table; run this arm alone to read the population.</summary>
+	/// <summary>
+	/// Writes the full table to <c>generated-binding-parity.txt</c> in the system temp directory; run this
+	/// arm alone and read that file to see the population.
+	/// </summary>
+	/// <remarks>
+	/// NOT <see cref="AppContext.BaseDirectory"/>, which is the test assembly's own output directory. The
+	/// required-test-evidence gate hashes EVERY file under that directory before and after the run and
+	/// refuses the invocation when the two differ -- a dependency/configuration bundle that changes
+	/// mid-run means the thing that was measured is not the thing that was discovered. A diagnostic dump
+	/// landing there is indistinguishable from that, so this arm alone turned the whole
+	/// Boundary.Tests invocation into "Execution dependency/configuration/data bundle changed", a message
+	/// that names the bundle and not the writer. Measured 2026-12-03: it refused all three unit legs.
+	/// </remarks>
 	[Fact]
 	public void Report_the_population()
 	{
 		var census = Shipped.Value;
-		var path = Path.Combine(AppContext.BaseDirectory, "generated-binding-parity.txt");
+		var path = Path.Combine(Path.GetTempPath(), "generated-binding-parity.txt");
 		File.WriteAllText(path,
 			$"assemblies={census.Assemblies} types={census.Compared.Count} members-given-a-value={census.MembersGivenAValue} "
 			+ $"types-with-a-difference={census.Compared.Count(result => result.Members.Count > 0 || result.Failure is not null)} "
@@ -105,7 +117,7 @@ public sealed class GeneratedConfigurationBindingParityTests
 			+ "NOT EXAMINED\n  " + string.Join("\n  ", census.NotExamined) + "\n"
 			+ $"MEMBERS GIVEN NO VALUE ({census.MembersGivenNoValue.Count}): the instrument has no value for the member's type, so it cannot differ here\n  "
 			+ string.Join("\n  ", census.MembersGivenNoValue) + "\n");
-		File.Exists(path).ShouldBeTrue();
+		File.Exists(path).ShouldBeTrue($"the population table should have been written to {path}");
 	}
 
 	private static string Render(IEnumerable<TypeResult> results)
