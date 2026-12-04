@@ -15,8 +15,18 @@ public interface IActivityAudited : IDomainEvent, IAuditIdentity, IAuditContext,
 	/// Gets the correlation ID used to trace the activity across distributed systems or services.
 	/// </summary>
 	/// <remarks>
-	/// This hides the <see cref="IDomainEvent.CorrelationId"/> property with a strongly-typed <see cref="Guid"/> version.
+	/// Redeclared only to resolve the ambiguity between <see cref="IDomainEvent.CorrelationId"/> and
+	/// <see cref="IAuditContext.CorrelationId"/>, which this interface inherits from both. It is the
+	/// SAME type as both — <see langword="string"/>.
+	/// <para>
+	/// It was <c>new Guid CorrelationId</c>, which made the same property name carry two different types
+	/// on one object: a caller holding <see cref="IDomainEvent"/> saw <see langword="string"/>, a caller
+	/// holding this interface saw <see cref="Guid"/>, and which one applied depended on the reference
+	/// being held. The audit column it lands in is <c>NVARCHAR(64) NULL</c>, so the string was always the
+	/// storage shape, and the <see cref="Guid"/> forced a <c>Guid.Empty</c> sentinel whenever a request
+	/// carried no correlation id — indistinguishable from one that genuinely stored an empty value.
+	/// </para>
 	/// </remarks>
 	/// <value>The correlation ID used to trace the activity across distributed systems or services.</value>
-	new Guid CorrelationId { get; init; }
+	new string? CorrelationId { get; init; }
 }

@@ -75,15 +75,21 @@ public static class ActivityContextExtensions
 	/// Retrieves the correlation ID from the activity context.
 	/// </summary>
 	/// <param name="context"> The activity context. </param>
-	/// <returns> The correlation ID, or <see cref="Guid.Empty" /> if not set. </returns>
+	/// <returns> The correlation ID, or <see langword="null" /> if not set. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown if <paramref name="context" /> is <c> null </c>. </exception>
-	public static Guid? CorrelationId(this IActivityContext context)
+	/// <remarks>
+	/// A <see cref="string"/>, matching <see cref="ICorrelationId"/> and every other tier that carries a
+	/// correlation id. It was <c>Guid?</c>, which could not represent an identifier a caller chose — so
+	/// an inbound <c>order-abc-123</c> never reached here intact.
+	/// </remarks>
+	public static string? CorrelationId(this IActivityContext context)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 
-		// Returns null when the context carries no correlation id, rather than Guid.Empty. The sentinel
-		// was ambiguous three ways: absent, present-but-unset, and a genuinely stored Guid.Empty all read
-		// identically, and a correlation id is exactly the value a caller wants to know it does not have.
+		// Returns null when the context carries no correlation id, rather than an empty sentinel. The
+		// sentinel was ambiguous three ways: absent, present-but-unset, and a genuinely stored empty
+		// value all read identically, and a correlation id is exactly the value a caller wants to know
+		// it does not have.
 		return context.Get<ICorrelationId>(nameof(CorrelationId))?.Value;
 	}
 

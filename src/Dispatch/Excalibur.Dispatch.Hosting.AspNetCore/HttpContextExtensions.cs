@@ -47,8 +47,8 @@ public static class HttpContextExtensions
 
 		var context = new MessageContext
 		{
-			CorrelationId = httpContext.CorrelationId().Value.ToString(),
-			CausationId = httpContext.CausationId()?.Value.ToString(),
+			CorrelationId = httpContext.CorrelationId(),
+			CausationId = httpContext.CausationId(),
 			RequestServices = httpContext.RequestServices,
 		};
 
@@ -158,40 +158,78 @@ public static class HttpContextExtensions
 	}
 
 	/// <summary>
-	/// Retrieves the correlation ID from the request headers, or generates a new one if not present or invalid.
+	/// Retrieves the correlation identifier the caller supplied, or generates one when they supplied none.
 	/// </summary>
 	/// <param name="httpContext"> The current HTTP context. </param>
-	/// <returns> A <see cref="Guid" /> representing the correlation ID. </returns>
+	/// <returns> The caller's correlation identifier, or a generated one. </returns>
 	/// <exception cref="ArgumentNullException"> Thrown if <paramref name="httpContext" /> is null. </exception>
-	public static ICorrelationId CorrelationId(this HttpContext httpContext)
+	/// <remarks>
+	/// <para>
+	/// <strong>The caller's value is preserved exactly, whatever its shape.</strong> This previously
+	/// parsed the header as a <see cref="Guid" /> and, when it did not parse, returned a freshly
+	/// generated identifier — so a caller who sent <c>order-abc-123</c> and then searched their logs for
+	/// it found nothing, and no error told them why.
+	/// </para>
+	/// <para>
+	/// The policy lives in <see cref="Excalibur.Dispatch.CorrelationId.FromInboundHeader(string?)" />,
+	/// not here, so this entry point and every other inbound producer cannot drift apart again. That is
+	/// how the defect arose: two web entry points each implemented it and each fabricated. This method
+	/// owns only WHICH headers are consulted; what a value is allowed to be belongs to that factory.
+	/// </para>
+	/// <para>
+	/// <c>X-Correlation-Id</c> is preferred, then <c>X-Request-Id</c> and <c>X-Trace-Id</c>, which
+	/// reverse proxies and gateways commonly set. The first header present wins, even if its value is
+	/// unusable, so adding a header never changes which one is authoritative.
+	/// </para>
+	/// </remarks>
+	public static string CorrelationId(this HttpContext httpContext)
 	{
 		ArgumentNullException.ThrowIfNull(httpContext);
 
-		if (httpContext.Request.Headers.TryGetValue(WellKnownHeaderNames.CorrelationId, out var correlationId) &&
-			Guid.TryParse(correlationId, out var id))
-		{
-			return new CorrelationId(id);
-		}
-
-		return new CorrelationId(Guid.NewGuid());
+		return Excalibur.Dispatch.CorrelationId.FromInboundHeader(SuppliedCorrelationHeader(httpContext)).Value;
 	}
 
 	/// <summary>
-	/// Gets the causation ID from request headers when present.
+	/// The correlation header spellings consulted, in precedence order.
 	/// </summary>
-	/// <param name="httpContext"> The current HTTP context. </param>
-	/// <returns> The causation ID if present; otherwise, <see langword="null"/>. </returns>
-	public static ICausationId? CausationId(this HttpContext httpContext)
-	{
-		ArgumentNullException.ThrowIfNull(httpContext);
+	/// <remarks>
+	/// The latter two are not <see cref="WellKnownHeaderNames" /> entries because this framework does not
+	/// emit them; they are accepted because infrastructure in front of the application emits them.
+	/// </remarks>
+	private static readonly string[] CorrelationHeaderNames =
+		[WellKnownHeaderNames.CorrelationId, "X-Request-Id", "X-Trace-Id"];
 
-		if (httpContext.Request.Headers.TryGetValue(WellKnownHeaderNames.CausationId, out var causationId) &&
-			Guid.TryParse(causationId, out var id))
+	private static string? SuppliedCorrelationHeader(HttpContext httpContext)
+	{
+		foreach (var name in CorrelationHeaderNames)
 		{
-			return new CausationId(id);
+			if (httpContext.Request.Headers.TryGetValue(name, out var supplied))
+			{
+				return supplied;
+			}
 		}
 
 		return null;
+	}
+
+	/// <summary>
+	/// Gets the causation identifier the caller supplied, when they supplied a usable one.
+	/// </summary>
+	/// <param name="httpContext"> The current HTTP context. </param>
+	/// <returns> The causation identifier if present and usable; otherwise, <see langword="null"/>. </returns>
+	/// <remarks>
+	/// Returns <see langword="null"/> rather than generating, which is the correct half and unchanged: an
+	/// absent causation identifier means nothing caused this operation, and a generated one would assert
+	/// a cause that does not exist. What changed is that a non-GUID identifier is now preserved instead
+	/// of being treated as absent.
+	/// </remarks>
+	public static string? CausationId(this HttpContext httpContext)
+	{
+		ArgumentNullException.ThrowIfNull(httpContext);
+
+		_ = httpContext.Request.Headers.TryGetValue(WellKnownHeaderNames.CausationId, out var supplied);
+
+		return Excalibur.Dispatch.CausationId.FromInboundHeader(supplied)?.Value;
 	}
 
 	/// <summary>

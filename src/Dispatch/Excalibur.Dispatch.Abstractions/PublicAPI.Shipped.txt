@@ -50,10 +50,9 @@ Excalibur.Dispatch.BufferPoolStatistics.TotalDeallocations.init -> void
 Excalibur.Dispatch.Caching.DistributedCacheServiceKeys
 Excalibur.Dispatch.CausationId
 Excalibur.Dispatch.CausationId.CausationId() -> void
-Excalibur.Dispatch.CausationId.CausationId(System.Guid value) -> void
-Excalibur.Dispatch.CausationId.CausationId(string? value) -> void
+Excalibur.Dispatch.CausationId.CausationId(string! value) -> void
 Excalibur.Dispatch.CausationId.Equals(Excalibur.Dispatch.CausationId? other) -> bool
-Excalibur.Dispatch.CausationId.Value.get -> System.Guid
+Excalibur.Dispatch.CausationId.Value.get -> string!
 Excalibur.Dispatch.CausationId.Value.set -> void
 Excalibur.Dispatch.CdcConsumerStatus
 Excalibur.Dispatch.CdcConsumerStatus.CanCalculateLag.get -> bool
@@ -149,10 +148,9 @@ Excalibur.Dispatch.Configuration.TransportValidationResult.IsValid.init -> void
 Excalibur.Dispatch.Configuration.TransportValidationResult.TransportValidationResult() -> void
 Excalibur.Dispatch.CorrelationId
 Excalibur.Dispatch.CorrelationId.CorrelationId() -> void
-Excalibur.Dispatch.CorrelationId.CorrelationId(System.Guid value) -> void
-Excalibur.Dispatch.CorrelationId.CorrelationId(string? value) -> void
+Excalibur.Dispatch.CorrelationId.CorrelationId(string! value) -> void
 Excalibur.Dispatch.CorrelationId.Equals(Excalibur.Dispatch.CorrelationId? other) -> bool
-Excalibur.Dispatch.CorrelationId.Value.get -> System.Guid
+Excalibur.Dispatch.CorrelationId.Value.get -> string!
 Excalibur.Dispatch.CorrelationId.Value.set -> void
 Excalibur.Dispatch.DeduplicationStatistics
 Excalibur.Dispatch.DeduplicationStatistics.CapturedAt.get -> System.DateTimeOffset
@@ -701,8 +699,7 @@ Excalibur.Dispatch.IBackoffSchedulableOutboxStore.MarkFailedWithBackoffAsync(str
 Excalibur.Dispatch.ICascade
 Excalibur.Dispatch.ICascade.Messages.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.IDispatchMessage!>!
 Excalibur.Dispatch.ICausationId
-Excalibur.Dispatch.ICausationId.ToString() -> string!
-Excalibur.Dispatch.ICausationId.Value.get -> System.Guid
+Excalibur.Dispatch.ICausationId.Value.get -> string!
 Excalibur.Dispatch.ICausationId.Value.set -> void
 Excalibur.Dispatch.ICdcStateStore
 Excalibur.Dispatch.ICdcStateStore.DeletePositionAsync(string! consumerId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
@@ -727,8 +724,7 @@ Excalibur.Dispatch.ICorrelationAware
 Excalibur.Dispatch.ICorrelationAware.CorrelationId.get -> System.Guid?
 Excalibur.Dispatch.ICorrelationAware.CorrelationId.set -> void
 Excalibur.Dispatch.ICorrelationId
-Excalibur.Dispatch.ICorrelationId.ToString() -> string!
-Excalibur.Dispatch.ICorrelationId.Value.get -> System.Guid
+Excalibur.Dispatch.ICorrelationId.Value.get -> string!
 Excalibur.Dispatch.ICorrelationId.Value.set -> void
 Excalibur.Dispatch.IDeadLetterableOutboxStore
 Excalibur.Dispatch.IDeadLetterableOutboxStore.MarkDeadLetteredAsync(string! messageId, string! reason, int attemptCount, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.OutboxCompletionOutcome>
@@ -2278,15 +2274,6 @@ Excalibur.Dispatch.Serialization.SerializableAuthorizationResult.FailureMessage.
 Excalibur.Dispatch.Serialization.SerializableAuthorizationResult.IsAuthorized.get -> bool
 Excalibur.Dispatch.Serialization.SerializableAuthorizationResult.IsAuthorized.init -> void
 Excalibur.Dispatch.Serialization.SerializableAuthorizationResult.SerializableAuthorizationResult() -> void
-Excalibur.Dispatch.Serialization.SerializableCausationId
-Excalibur.Dispatch.Serialization.SerializableCausationId.SerializableCausationId() -> void
-Excalibur.Dispatch.Serialization.SerializableCausationId.Value.get -> System.Guid
-Excalibur.Dispatch.Serialization.SerializableCausationId.Value.set -> void
-Excalibur.Dispatch.Serialization.SerializableCorrelationId
-Excalibur.Dispatch.Serialization.SerializableCorrelationId.CorrelationId.get -> string!
-Excalibur.Dispatch.Serialization.SerializableCorrelationId.SerializableCorrelationId() -> void
-Excalibur.Dispatch.Serialization.SerializableCorrelationId.Value.get -> System.Guid
-Excalibur.Dispatch.Serialization.SerializableCorrelationId.Value.set -> void
 Excalibur.Dispatch.Serialization.SerializableTenantId
 Excalibur.Dispatch.Serialization.SerializableTenantId.SerializableTenantId() -> void
 Excalibur.Dispatch.Serialization.SerializableTenantId.Value.get -> string!
@@ -2829,6 +2816,8 @@ abstract Excalibur.Dispatch.ChangePosition.Equals(Excalibur.Dispatch.ChangePosit
 abstract Excalibur.Dispatch.ChangePosition.IsValid.get -> bool
 abstract Excalibur.Dispatch.ChangePosition.ToToken() -> string!
 const Excalibur.Dispatch.Caching.DistributedCacheServiceKeys.ApplicationScoped = "excalibur:application-scoped" -> string!
+const Excalibur.Dispatch.CausationId.MaxLength = 64 -> int
+const Excalibur.Dispatch.CorrelationId.MaxLength = 64 -> int
 const Excalibur.Dispatch.ErrorConstants.AccessDeniedForMessageType = "Access denied for message type {MessageType}." -> string!
 const Excalibur.Dispatch.ErrorConstants.AcquisitionTimeoutMustBePositive = "Acquisition timeout must be positive." -> string!
 const Excalibur.Dispatch.ErrorConstants.ArgumentMustBePositive = "Argument must be positive." -> string!
@@ -3247,8 +3236,6 @@ override Excalibur.Dispatch.OutboxStatistics.ToString() -> string!
 override Excalibur.Dispatch.PublisherStatistics.ToString() -> string!
 override Excalibur.Dispatch.PublishingError.ToString() -> string!
 override Excalibur.Dispatch.PublishingResult.ToString() -> string!
-override Excalibur.Dispatch.Serialization.SerializableCausationId.ToString() -> string!
-override Excalibur.Dispatch.Serialization.SerializableCorrelationId.ToString() -> string!
 override Excalibur.Dispatch.Serialization.SerializableTenantId.ToString() -> string!
 override Excalibur.Dispatch.TenantId.Equals(object? obj) -> bool
 override Excalibur.Dispatch.TenantId.GetHashCode() -> int
@@ -3264,11 +3251,16 @@ override abstract Excalibur.Dispatch.ChangePosition.GetHashCode() -> int
 override sealed Excalibur.Dispatch.IsolatingOutboxStoreDecorator.GetService(System.Type! serviceType) -> object?
 static Excalibur.Dispatch.AuthorizationResult.Failed(string! message) -> Excalibur.Dispatch.AuthorizationResult!
 static Excalibur.Dispatch.AuthorizationResult.Success() -> Excalibur.Dispatch.AuthorizationResult!
+static Excalibur.Dispatch.CausationId.FromInboundHeader(string? candidate) -> Excalibur.Dispatch.CausationId?
+static Excalibur.Dispatch.CausationId.IsWellFormed(string? value) -> bool
 static Excalibur.Dispatch.ChangePosition.operator !=(Excalibur.Dispatch.ChangePosition? left, Excalibur.Dispatch.ChangePosition? right) -> bool
 static Excalibur.Dispatch.ChangePosition.operator ==(Excalibur.Dispatch.ChangePosition? left, Excalibur.Dispatch.ChangePosition? right) -> bool
 static Excalibur.Dispatch.Configuration.TransportValidationResult.Failure(System.Collections.Generic.IEnumerable<Excalibur.Dispatch.Configuration.TransportValidationError!>! errors) -> Excalibur.Dispatch.Configuration.TransportValidationResult!
 static Excalibur.Dispatch.Configuration.TransportValidationResult.Failure(string! transportName, string! property, string! message) -> Excalibur.Dispatch.Configuration.TransportValidationResult!
 static Excalibur.Dispatch.Configuration.TransportValidationResult.Success() -> Excalibur.Dispatch.Configuration.TransportValidationResult!
+static Excalibur.Dispatch.CorrelationId.FromInboundHeader(string? candidate) -> Excalibur.Dispatch.CorrelationId!
+static Excalibur.Dispatch.CorrelationId.IsWellFormed(string? value) -> bool
+static Excalibur.Dispatch.CorrelationId.NewValue() -> string!
 static Excalibur.Dispatch.DeduplicationStrategyExtensions.GenerateIdAsync(this Excalibur.Dispatch.IDeduplicationStrategy! strategy, string! messageBody, System.Collections.Generic.IDictionary<string!, object!>? messageAttributes, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string!>!
 static Excalibur.Dispatch.Delivery.CronRecurrenceProfile.CronosCompatible.get -> Excalibur.Dispatch.Delivery.CronRecurrenceProfile!
 static Excalibur.Dispatch.Delivery.DocumentProgress.Completed(long totalItems, string? finalPhase = null) -> Excalibur.Dispatch.Delivery.DocumentProgress
@@ -3578,8 +3570,6 @@ static Excalibur.Dispatch.SegmentedKey.TryCompose(System.Span<char> destination,
 static Excalibur.Dispatch.SegmentedKey.Unescape(string! value) -> string!
 static Excalibur.Dispatch.Serialization.SerializableAuthorizationResult.Authorized() -> Excalibur.Dispatch.Serialization.SerializableAuthorizationResult!
 static Excalibur.Dispatch.Serialization.SerializableAuthorizationResult.Unauthorized(string! reason) -> Excalibur.Dispatch.Serialization.SerializableAuthorizationResult!
-static Excalibur.Dispatch.Serialization.SerializableCausationId.Create(System.Guid? value = null) -> Excalibur.Dispatch.Serialization.SerializableCausationId!
-static Excalibur.Dispatch.Serialization.SerializableCorrelationId.Create(System.Guid? value = null) -> Excalibur.Dispatch.Serialization.SerializableCorrelationId!
 static Excalibur.Dispatch.Serialization.SerializableTenantId.Create(string? value = null) -> Excalibur.Dispatch.Serialization.SerializableTenantId!
 static Excalibur.Dispatch.Serialization.SerializableValidationResult.Failed(params object![]! errors) -> Excalibur.Dispatch.Serialization.SerializableValidationResult!
 static Excalibur.Dispatch.Serialization.SerializableValidationResult.Success() -> Excalibur.Dispatch.Serialization.SerializableValidationResult!

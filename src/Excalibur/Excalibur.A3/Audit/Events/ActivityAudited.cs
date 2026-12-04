@@ -56,8 +56,14 @@ public sealed record ActivityAudited : DomainEvent, IActivityAudited
 	/// <inheritdoc />
 	public string? ClientAddress { get; init; }
 
-	/// <inheritdoc />
-	public new Guid CorrelationId { get; init; }
+	/// <inheritdoc cref="IAuditContext.CorrelationId" />
+	/// <remarks>
+	/// Declared here because the domain-event base exposes the correlation id read-only and an audit row
+	/// is built with an object initializer. It is the SAME type as the base — <see langword="string"/> —
+	/// so unlike the <c>Guid</c>-typed shadow it replaces, the property no longer changes type depending
+	/// on which interface the caller is holding.
+	/// </remarks>
+	public new string? CorrelationId { get; init; }
 
 	/// <inheritdoc />
 	public string? Exception { get; init; }

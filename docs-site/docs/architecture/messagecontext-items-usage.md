@@ -118,47 +118,129 @@ Use the Items dictionary for data that:
 
 The following sections document legitimate Items dictionary usage by transport.
 
-### RabbitMQ Transport
+:::danger A transport never copies its inbound headers into Items, and neither should you
+An `Items` entry is put on the wire by every remote transport, written into message metadata, and
+persisted by at least one outbox provider. Copying an inbound header bag into `Items` under raw keys
+therefore forwards the caller's `Authorization` and `Cookie` to every downstream system and stores
+them. This framework did that once, in both the HTTP bridge and the header factory, and **the
+behaviour was removed.**
+
+Earlier revisions of this page showed that copy loop three times — for RabbitMQ, Google Pub/Sub and
+ASP.NET Core — each with a rationale defending it on the grounds that the keys are unpredictable. That
+is the reason it is *not* done: an unpredictable key is one nobody allowlisted. The sections below are
+what the transports actually write.
+:::
+
+### Inbound transport metadata
+
+The pump writes exactly three entries, whatever the transport, and the whole inbound header bag goes
+under **one** key rather than being flattened into `Items`:
 
 ```csharp
-// Set by RabbitMqChannelConsumer when receiving messages
-context.Items["rabbitmq.exchange"] = ea.Exchange;      // Exchange name
-context.Items["rabbitmq.routingKey"] = ea.RoutingKey;  // Message routing key
-context.Items["rabbitmq.deliveryTag"] = ea.DeliveryTag; // Delivery tag for ack/nack
-context.Items["rabbitmq.redelivered"] = ea.Redelivered; // Redelivery flag
+using Excalibur.Dispatch;
 
-// Custom headers from RabbitMQ messages (unpredictable keys)
-foreach (var header in basicProperties.Headers)
+// What the pump writes, for every transport. The keys are shown as literals because that is how a
+// consumer reads them: the constant the framework assigns from is internal to the transport assembly.
+public static class InboundTransportMetadata
 {
-    context.Items[header.Key] = header.Value;
+    public static void Write(
+        IMessageContext context,
+        object cloudEvent,
+        IReadOnlyDictionary<string, object> arrivalHeaders,
+        object protectionMarker)
+    {
+        context.Items["cloudevent"] = cloudEvent;                        // when the payload was a CloudEvent
+        context.Items["transport.properties"] = arrivalHeaders;          // the arrival headers, as one dictionary
+        context.Items["transport.payload-protected"] = protectionMarker; // when the payload was protected
+    }
 }
 ```
 
-**Rationale**: RabbitMQ headers are user-defined and unpredictable. The delivery tag and redelivered flag are transport-specific concepts not shared with other transports.
-
-### Google Pub/Sub Transport
+Read a single arrival header through that one key:
 
 ```csharp
-// Set by GooglePubSubChannelReceiver when receiving messages
-foreach (var attr in pubsubMessage.Attributes)
+using Excalibur.Dispatch;
+
+public static class ArrivalHeaders
 {
-    context.Items[attr.Key] = attr.Value;
+    public static bool TryRead(IMessageContext context, string name, out object? value)
+    {
+        if (context.Items.TryGetValue("transport.properties", out var raw)
+            && raw is IReadOnlyDictionary<string, object> properties
+            && properties.TryGetValue(name, out var header))
+        {
+            value = header;
+            return true;
+        }
+
+        value = null;
+        return false;
+    }
 }
 ```
 
-**Rationale**: Pub/Sub attributes are user-defined key-value pairs with unpredictable keys.
+RabbitMQ and Google Pub/Sub write **no** `Items` entries of their own. The RabbitMQ receiver collects
+headers into the `Properties` dictionary of the `TransportReceivedMessage` it returns, and the pump is
+what surfaces that as `transport.properties`.
+
+### AWS SQS Transport
+
+SQS is the one transport that adds entries, because its receipt handle is needed to acknowledge:
+
+```csharp
+using System.Globalization;
+
+using Excalibur.Dispatch;
+
+// What the SQS envelope writes. ReceiptHandle, MessageId and MD5OfBody arrive from the AWS SDK's own
+// message type, so they are shown here as the strings they already are.
+public static class SqsMessageMetadata
+{
+    public static void Write(
+        IMessageContext messageContext,
+        IReadOnlyDictionary<string, string> attributes,
+        string? receiptHandle,
+        string? messageId,
+        string? md5OfBody,
+        int pollerId)
+    {
+        foreach (var attr in attributes)
+        {
+            messageContext.Items[$"SQS.{attr.Key}"] = attr.Value;   // message attributes, SQS-prefixed
+        }
+
+        messageContext.Items["SQS.ReceiptHandle"] = receiptHandle ?? string.Empty;
+        messageContext.Items["SQS.MessageId"] = messageId ?? string.Empty;
+        messageContext.Items["SQS.MD5OfBody"] = md5OfBody ?? string.Empty;
+        messageContext.Items["SQS.PollerId"] = pollerId.ToString(CultureInfo.InvariantCulture);
+    }
+}
+```
+
+**Rationale**: the keys are namespaced with an `SQS.` prefix rather than taken raw, so an attribute
+cannot collide with a framework key or with another transport's.
 
 ### ASP.NET Core Integration
 
+`CreateDispatchMessageContext` captures request headers **by allowlist**, not wholesale:
+
 ```csharp
-// Set by HttpContextExtensions when bridging HTTP requests
-foreach (var header in httpContext.Request.Headers)
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Hosting.AspNetCore;
+
+using Microsoft.AspNetCore.Http;
+
+public static class RequestContextFactory
 {
-    context.Items[header.Key] = header.Value.ToString();
+    public static IMessageContext FromRequest(HttpContext httpContext) =>
+        httpContext.CreateDispatchMessageContext();
 }
 ```
 
-**Rationale**: HTTP headers are user-defined with unpredictable keys.
+**Default-deny**: no registration, or an empty allowlist, copies nothing — the two are deliberately the
+same answer, because an unconfigured capture surface has expressed no opt-in. A value over its
+configured cap is **dropped, never truncated**, since a truncated value reads downstream as though it
+were whole and nothing there can tell that it is not.
 
 ### CloudEvents Integration
 

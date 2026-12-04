@@ -24,10 +24,8 @@ public static class DispatcherWebExtensions
 		ArgumentNullException.ThrowIfNull(context);
 
 		var messageContext = DispatchContextInitializer.CreateDefaultContext();
-		var correlationGuid = context.RequestServices.GetRequiredService<ICorrelationId>().Value;
-
 		// Use direct properties only (no redundant Items[] writes)
-		messageContext.CorrelationId = correlationGuid.ToString();
+		messageContext.CorrelationId = context.RequestServices.GetRequiredService<ICorrelationId>().Value;
 		messageContext.GetOrCreateIdentityFeature().TenantId = context.RequestServices.GetRequiredService<ITenantContext>().TenantId;
 
 		return messageContext;

@@ -18,7 +18,7 @@ public sealed class ActivityAuditedShould
 		A.CallTo(() => source.ActivityName).Returns("TestActivity");
 		A.CallTo(() => source.ApplicationName).Returns("TestApp");
 		A.CallTo(() => source.ClientAddress).Returns("10.0.0.1");
-		A.CallTo(() => source.CorrelationId).Returns(Guid.NewGuid());
+		A.CallTo(() => source.CorrelationId).Returns("order-abc-123");
 		A.CallTo(() => source.Exception).Returns("Error occurred");
 		A.CallTo(() => source.Login).Returns("jdoe");
 		A.CallTo(() => source.Request).Returns("{\"id\":1}");

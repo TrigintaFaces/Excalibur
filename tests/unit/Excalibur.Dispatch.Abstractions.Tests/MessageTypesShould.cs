@@ -226,86 +226,10 @@ public sealed class MessageTypesShould : UnitTestBase
 
 	#endregion MessageEnvelope Tests
 
-	#region CausationId Tests
-
-	[Fact]
-	public void CausationId_DefaultConstructor_GeneratesNewGuid()
-	{
-		// Act
-		var causationId = new CausationId();
-
-		// Assert
-		causationId.Value.ShouldNotBe(Guid.Empty);
-	}
-
-	[Fact]
-	public void CausationId_GuidConstructor_StoresValue()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-
-		// Act
-		var causationId = new CausationId(guid);
-
-		// Assert
-		causationId.Value.ShouldBe(guid);
-	}
-
-	[Fact]
-	public void CausationId_StringConstructor_ParsesGuid()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-
-		// Act
-		var causationId = new CausationId(guid.ToString());
-
-		// Assert
-		causationId.Value.ShouldBe(guid);
-	}
-
-	[Fact]
-	public void CausationId_StringConstructor_WithNull_ThrowsArgumentException()
-	{
-		// Act & Assert
-		_ = Should.Throw<ArgumentException>(() => new CausationId(null));
-	}
-
-	[Fact]
-	public void CausationId_Equals_WithSameValue_ReturnsTrue()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-		var id1 = new CausationId(guid);
-		var id2 = new CausationId(guid);
-
-		// Assert
-		id1.Equals(id2).ShouldBeTrue();
-	}
-
-	[Fact]
-	public void CausationId_Equals_WithDifferentValue_ReturnsFalse()
-	{
-		// Arrange
-		var id1 = new CausationId();
-		var id2 = new CausationId();
-
-		// Assert
-		id1.Equals(id2).ShouldBeFalse();
-	}
-
-	[Fact]
-	public void CausationId_ToString_ReturnsGuidString()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-		var causationId = new CausationId(guid);
-
-		// Assert
-		causationId.ToString().ShouldBe(guid.ToString());
-	}
-
-	#endregion CausationId Tests
+	// The CausationId region that used to sit here asserted that type's constructors, equality and
+	// ToString from a file about message kinds and envelopes. It was the fourth copy of that spec in the
+	// repository and every arm of it is covered by ContextValues/CausationIdShould.cs, which is the one
+	// file that owns the contract.
 
 	#region Test Fixtures
 

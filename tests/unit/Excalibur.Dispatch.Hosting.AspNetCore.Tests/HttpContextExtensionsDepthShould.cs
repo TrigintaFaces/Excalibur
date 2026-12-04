@@ -83,34 +83,72 @@ public sealed class HttpContextExtensionsDepthShould : UnitTestBase
 		Guid.TryParse(messageContext.CorrelationId, out _).ShouldBeTrue();
 	}
 
-	[Fact]
-	public void CreateDispatchMessageContext_UseCorrelationIdFromHeader()
+	// These two arms carry a NON-GUID identifier deliberately, and that is the whole point of them.
+	// They used to send Guid.NewGuid().ToString(), which the fabricating implementation parsed and
+	// echoed back — so they passed whether or not the caller's value was preserved, and were blind to
+	// the defect they were named for. A value that cannot survive a Guid.TryParse is the only input
+	// that distinguishes preserving the caller's identifier from generating a replacement.
+	[Theory]
+	[InlineData("order-abc-123")]
+	[InlineData("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")]
+	public void CreateDispatchMessageContext_UseCorrelationIdFromHeader(string expected)
 	{
 		// Arrange
-		var expected = Guid.NewGuid();
 		var httpContext = CreateAuthenticatedContext();
-		httpContext.Request.Headers["X-Correlation-Id"] = expected.ToString();
+		httpContext.Request.Headers["X-Correlation-Id"] = expected;
 
 		// Act
 		var messageContext = httpContext.CreateDispatchMessageContext();
 
 		// Assert
-		messageContext.CorrelationId.ShouldBe(expected.ToString());
+		messageContext.CorrelationId.ShouldBe(expected);
 	}
 
 	[Fact]
 	public void CreateDispatchMessageContext_SetCausationId_WhenHeaderPresent()
 	{
 		// Arrange
-		var causation = Guid.NewGuid();
+		const string Causation = "checkout-session-77";
 		var httpContext = CreateAuthenticatedContext();
-		httpContext.Request.Headers["X-Causation-Id"] = causation.ToString();
+		httpContext.Request.Headers["X-Causation-Id"] = Causation;
 
 		// Act
 		var messageContext = httpContext.CreateDispatchMessageContext();
 
 		// Assert
-		messageContext.CausationId.ShouldBe(causation.ToString());
+		messageContext.CausationId.ShouldBe(Causation);
+	}
+
+	[Theory]
+	[InlineData("X-Request-Id")]
+	[InlineData("X-Trace-Id")]
+	public void CreateDispatchMessageContext_AcceptTheGatewayCorrelationHeaders(string headerName)
+	{
+		// Arrange
+		const string Supplied = "gateway-issued-42";
+		var httpContext = CreateAuthenticatedContext();
+		httpContext.Request.Headers[headerName] = Supplied;
+
+		// Act
+		var messageContext = httpContext.CreateDispatchMessageContext();
+
+		// Assert
+		messageContext.CorrelationId.ShouldBe(Supplied);
+	}
+
+	[Fact]
+	public void CreateDispatchMessageContext_PreferTheCorrelationHeaderOverAGatewayHeader()
+	{
+		// Arrange
+		var httpContext = CreateAuthenticatedContext();
+		httpContext.Request.Headers["X-Correlation-Id"] = "authoritative";
+		httpContext.Request.Headers["X-Request-Id"] = "secondary";
+
+		// Act
+		var messageContext = httpContext.CreateDispatchMessageContext();
+
+		// Assert
+		messageContext.CorrelationId.ShouldBe("authoritative");
 	}
 
 	[Fact]
@@ -341,7 +379,7 @@ public sealed class HttpContextExtensionsDepthShould : UnitTestBase
 		var id2 = httpContext2.CorrelationId();
 
 		// Assert — each call without a header should produce a unique ID
-		id1.Value.ShouldNotBe(id2.Value);
+		id1.ShouldNotBe(id2);
 	}
 
 	#endregion

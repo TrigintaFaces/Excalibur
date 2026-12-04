@@ -309,23 +309,44 @@ starts a root on a default host and nothing reports it, so pass the context down
 
 ### External Correlation
 
-Propagate correlation from HTTP headers by dispatching on a context that carries it:
+For an ASP.NET Core request, build the context from the request rather than assembling one by hand.
+`CreateDispatchMessageContext` reads the correlation, causation, tenant and user values from the
+request, applies the allowlisted header capture, and carries `RequestServices` so scoped dependencies
+resolve:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Hosting.AspNetCore;
+using Excalibur.Dispatch.Messaging;
+
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+
+var app = WebApplication.Create();
 
 app.MapPost("/orders", async (HttpContext http, CreateOrderAction action, IDispatcher dispatcher, CancellationToken ct) =>
 {
-    var correlationId = http.Request.Headers["X-Correlation-Id"].FirstOrDefault()
-        ?? Guid.NewGuid().ToString();
-
-    var context = new MessageContext { CorrelationId = correlationId };
+    var context = http.CreateDispatchMessageContext();
     var result = await dispatcher.DispatchAsync(action, context, ct);
 
-    http.Response.Headers["X-Correlation-Id"] = correlationId;
+    http.Response.Headers[WellKnownHeaderNames.CorrelationId] = context.CorrelationId;
     return result.Succeeded ? Results.Accepted() : Results.Problem(result.ErrorMessage);
 });
+
+// The action this endpoint accepts. A type declaration follows the top-level statements above.
+public sealed record CreateOrderAction(string CustomerId) : IDispatchAction<bool>;
 ```
+
+`WellKnownHeaderNames` is where the header spellings live — `CorrelationId`, `CausationId`, `TenantId`,
+`ETag`, `RaisedBy`. Use the constants rather than the literal, so a rename reaches every reader.
+
+:::note The construction below the surface
+`MessageContext` takes the message and an `IServiceProvider` on its constructor, so
+`new MessageContext { ... }` with no arguments does not compile. Prefer
+`CreateDispatchMessageContext()` for a request,
+`DispatchContextInitializer.CreateFromHeaders(headers)` for any other inbound envelope, or the
+`DispatchAsync(message, cancellationToken)` overload, which creates the context for you.
+:::
 
 ## Causation Chain
 
@@ -399,28 +420,137 @@ public class OutboxMiddleware : IDispatchMiddleware
 
 ### Incoming Messages
 
+**You do not restore context by hand.** Register the inbound pump and the framework does it, including
+several things a hand-written consumer cannot easily reproduce:
+
 ```csharp
-public class MessageConsumer
+using Microsoft.Extensions.DependencyInjection;
+
+public static class InboundPumpRegistration
 {
-    public async Task HandleMessageAsync(TransportMessage message)
+    public static void Configure(IServiceCollection services)
     {
-        // Restore context from incoming message
-        var context = new MessageContext
-        {
-            CorrelationId = message.CorrelationId,
-            CausationId = message.Id
-        };
+        services.AddDispatch(dispatch => dispatch.UseKafka("orders", k => k.BootstrapServers("localhost:9092")));
 
-        foreach (var item in message.Properties)
-        {
-            context.SetItem(item.Key, item.Value);
-        }
-
-        // Dispatch with restored context
-        await _dispatcher.DispatchAsync(action, context, cancellationToken);
+        // One registration per transport name. The pump receives, rebuilds the context, dispatches to your
+        // handler, and acknowledges or dead-letters on the outcome.
+        services.AddTransportInboundPump("orders");
     }
 }
 ```
+
+What the pump restores before your handler runs:
+
+| | |
+|---|---|
+| **A DI scope per message** | your scoped handler dependencies resolve per message, not from the root container |
+| **Correlation and causation** | from the CloudEvent's `correlationid` / `causationid`. Without this a correlation chain ends at every transport hop |
+| **`MessageId`** | and it logs when a message arrives unkeyed, rather than inventing one silently |
+| **Tenant identity** | from the CloudEvent `tenantid` attribute or the `tenant-id` property, then enforced against the endpoint's tenancy mode — a message naming a different tenant than the endpoint serves is **refused**, not accepted |
+| **Message direction** | `MessageDirection.Inbound`, which is what middleware that verifies or refuses inbound traffic reads. Omit it and that middleware does not fire |
+| **Transport headers** | the whole property bag under one key, `context.Items["transport.properties"]` |
+
+In your handler, read what you need through the context:
+
+```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+
+[MessageName("Contoso.Orders.OrderPlaced")]
+public sealed record OrderPlaced(Guid OrderId) : DomainEvent;
+
+public sealed class OrderPlacedHandler : IEventHandler<OrderPlaced>
+{
+    public async ValueTask HandleAsync(
+        OrderPlaced eventMessage,
+        IMessageContext context,
+        CancellationToken cancellationToken)
+    {
+        var correlation = context.CorrelationId;
+        var tenant = context.GetTenantId();
+
+        // The headers the message arrived with, if you need one the framework does not model.
+        if (context.Items.TryGetValue("transport.properties", out var raw)
+            && raw is IReadOnlyDictionary<string, object> properties)
+        {
+            // ...
+        }
+    }
+}
+```
+
+:::warning Do not copy the inbound property bag into context items
+A context item is put on the wire by every remote transport, written into message metadata, and
+persisted by at least one outbox provider. Copying every inbound header into `Items` therefore
+forwards the caller's `Authorization` and `Cookie` to every downstream system and stores them. This
+framework did exactly that once and the behaviour was removed; the headers now arrive under the single
+`transport.properties` key instead. To carry an additional value **beyond this process**, mark it for
+propagation explicitly rather than copying the bag.
+:::
+
+#### Choosing a receive path
+
+Three mechanisms sit near inbound messages and they do different jobs. Only the pump receives.
+
+| | receives from the broker | de-duplicates | drains stored entries | register with |
+|---|---|---|---|---|
+| Inbound pump | **yes** | no | — | `AddTransportInboundPump(name)` |
+| Inbox middleware | no | **yes** | — | `UseInbox()` on `IDispatchBuilder` |
+| Inbox store-and-drain | no — you hand it the message | — | **yes**, on a hosted service | `AddInboxHostedService()` |
+
+**For an at-least-once broker, use the pump together with `UseInbox()`.** The pump restores the context
+and dispatches; the middleware makes a redelivery idempotent. They compose — transport → pump →
+`InboxMiddleware` → handler — and neither replaces the other. `UseIdempotency()` is an alias for the
+same middleware.
+
+`UseInbox()` has two modes and picks automatically: **Full** when an `IInboxStore` is registered, which
+persists the receipt before your handler runs and therefore survives a restart; **Light** otherwise,
+which de-duplicates in memory. `UseInbox()` registers the in-memory deduplicator itself, so the Light
+path is always available and seating the middleware never leaves you with no de-duplication at all.
+Choose Full when a duplicate must still be refused after a process restart.
+
+The third row is a different shape: `IInbox.SaveMessageAsync(...)` accepts a message now, and
+`IInbox.RunInboxDispatchAsync(dispatcherId, ct)` — or `IInboxProcessor.Init(dispatcherId)` plus
+`DispatchPendingMessagesAsync(ct)`, the same pair the outbox exposes — processes it later. Reach for it
+when acceptance and processing must be separated, or when you drive the drain yourself on a serverless
+trigger rather than running a hosted service.
+
+:::caution The inbox registrations are split across two packages
+`AddExcaliburInbox(...)` lives in **`Excalibur.Inbox`** and gives you the store plus its startup
+prerequisite validation. It does **not** register the hosted service. `AddInboxHostedService()`,
+`MessageInbox` and `InboxProcessor` are in **`Excalibur.Outbox`**. So installing `Excalibur.Inbox`
+alone gives you the de-duplication store but nothing that drains it; add
+`AddInboxHostedService()` from the outbox package for the store-and-drain path.
+:::
+
+#### Hosting without the pump
+
+For a host that owns its own receive loop — an Azure Function, a custom worker — build the context from
+headers with the shipped factory rather than by hand. It reads only the correlation, causation, trace,
+user and tenant headers and **ignores the rest**, which is the same default-deny rule as above:
+
+```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Messaging;
+
+public static class CustomReceiveLoop
+{
+    public static ValueTask<IMessageResult> HandleAsync(
+        IDispatcher dispatcher,
+        IDispatchMessage message,
+        IDictionary<string, string?> headers,
+        CancellationToken cancellationToken)
+    {
+        var context = DispatchContextInitializer.CreateFromHeaders(headers);
+        return dispatcher.DispatchAsync(message, context, cancellationToken);
+    }
+}
+```
+
+`CreateFromMetadata` does the same from a metadata dictionary or a `MessageMetadata`, and
+`CreateDefaultContext(IServiceProvider)` seeds correlation from `Activity.Current` when there is no
+inbound envelope to read. For an ASP.NET Core request, `httpContext.CreateDispatchMessageContext()`
+does it from the request, with the same allowlisted header capture.
 
 ## Best Practices
 

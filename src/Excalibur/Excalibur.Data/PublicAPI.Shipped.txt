@@ -44,7 +44,7 @@ const Excalibur.Data.Exceptions.ResourceAlreadyExistsException.DefaultStatusCode
 static Excalibur.Data.ActivityContextExtensions.ApplicationName(this Excalibur.Domain.IActivityContext! context) -> string?
 static Excalibur.Data.ActivityContextExtensions.ClientAddress(this Excalibur.Domain.IActivityContext! context) -> string?
 static Excalibur.Data.ActivityContextExtensions.Configuration(this Excalibur.Domain.IActivityContext! context) -> Microsoft.Extensions.Configuration.IConfiguration!
-static Excalibur.Data.ActivityContextExtensions.CorrelationId(this Excalibur.Domain.IActivityContext! context) -> System.Guid?
+static Excalibur.Data.ActivityContextExtensions.CorrelationId(this Excalibur.Domain.IActivityContext! context) -> string?
 static Excalibur.Data.ActivityContextExtensions.DomainDb(this Excalibur.Domain.IActivityContext! context) -> Excalibur.Data.IDomainDb!
 static Excalibur.Data.ActivityContextExtensions.ETag(this Excalibur.Domain.IActivityContext! context) -> string?
 static Excalibur.Data.ActivityContextExtensions.ETag(this Excalibur.Domain.IActivityContext! context, string? newETag) -> void

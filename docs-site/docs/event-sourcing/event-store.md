@@ -427,7 +427,7 @@ version, where nothing can detect it.
 
 For that case, re-present **the same events**:
 
-```csharp
+```csharp ignore
 // The events were built and serialized once, before the first attempt. On an ambiguous failure,
 // present THE SAME events again at THE SAME expected version -- do NOT rebuild them from a reload.
 var events = _encoder.Encode(order.GetUncommittedEvents(), order.Id, nameof(Order));

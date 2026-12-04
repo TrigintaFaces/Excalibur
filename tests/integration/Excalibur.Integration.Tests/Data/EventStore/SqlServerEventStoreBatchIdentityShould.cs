@@ -130,8 +130,25 @@ public sealed class SqlServerEventStoreBatchIdentityShould(SqlServerEventStoreCo
 		loaded.Count.ShouldBe(count + 1);
 	}
 
+	/// <summary>
+	/// A padded event id is refused on the real store path, and an unpadded batch still commits.
+	/// </summary>
+	/// <remarks>
+	/// This arm read <c>PreserveOrdinalEventIdsWithTrailingSpaces</c> and asserted that <c>id</c> and
+	/// <c>id + " "</c> both persisted and stayed distinct, relying on ordinal comparison to keep SQL from
+	/// merging them. That scenario is now unreachable: a stream-key part carrying leading or trailing
+	/// whitespace is REFUSED rather than trimmed, precisely because SQL comparison pads the shorter
+	/// operand, so a padded id either addresses a different stream than the caller intended or merges two
+	/// of them. Refusing the input is the stronger guarantee, so the arm asserts the refusal instead of
+	/// the old preservation.
+	/// <para>
+	/// It is not a duplicate of the unit coverage. StreamIdentityRefusesPaddedIdentifiersShould constructs
+	/// <c>EventData</c> directly; this establishes that the guard is actually WIRED on the real
+	/// SqlServerEventStore write path, which no unit arm can show.
+	/// </para>
+	/// </remarks>
 	[Fact]
-	public async Task PreserveOrdinalEventIdsWithTrailingSpaces()
+	public async Task RefuseAPaddedEventIdOnTheRealStorePath_AndStillCommitAnUnpaddedBatch()
 	{
 		fixture.DockerAvailable.ShouldBeTrue("Ordinal identity requires real SQL Server; never skip.");
 		await fixture.EnsureInitializedAsync().ConfigureAwait(true);
@@ -139,17 +156,33 @@ public sealed class SqlServerEventStoreBatchIdentityShould(SqlServerEventStoreCo
 			NullLogger<SqlServerEventStore>.Instance, SingleTenantTestContext.Instance);
 		var stream = Guid.NewGuid().ToString("N");
 		var id = Guid.NewGuid().ToString("N");
-		TestDomainEvent[] batch =
+
+		// SAFETY: the padded id never reaches SQL at all.
+		TestDomainEvent[] padded =
 		[
 			new() { AggregateId = stream, EventId = id, Data = "A" },
 			new() { AggregateId = stream, EventId = id + " ", Data = "B" },
 		];
-		var first = await store.AppendAsync(stream, "OrdinalIdentity", batch, -1, CancellationToken.None).ConfigureAwait(true);
+		// Awaited inside the lambda rather than returned: AppendAsync gives a ValueTask, which must be
+		// consumed exactly once and directly (CA2012), and Should.ThrowAsync wants a Func<Task>.
+		var refused = await Should.ThrowAsync<ArgumentException>(
+			async () => _ = await store.AppendAsync(stream, "OrdinalIdentity", padded, -1, CancellationToken.None)
+				.ConfigureAwait(true));
+		refused.Message.ShouldContain("leading or trailing whitespace");
+
+		// LIVENESS, and it is the arm that matters: without it a store that refused EVERY append would
+		// satisfy the assertion above and this file would report a working guard over a dead write path.
+		TestDomainEvent[] clean =
+		[
+			new() { AggregateId = stream, EventId = id, Data = "A" },
+			new() { AggregateId = stream, EventId = Guid.NewGuid().ToString("N"), Data = "B" },
+		];
+		var first = await store.AppendAsync(stream, "OrdinalIdentity", clean, -1, CancellationToken.None).ConfigureAwait(true);
 		first.Outcome.ShouldBe(AppendOutcome.Committed);
-		var retry = await store.AppendAsync(stream, "OrdinalIdentity", batch, -1, CancellationToken.None).ConfigureAwait(true);
+		var retry = await store.AppendAsync(stream, "OrdinalIdentity", clean, -1, CancellationToken.None).ConfigureAwait(true);
 		retry.Outcome.ShouldBe(AppendOutcome.AlreadyCommitted);
 		var loaded = await store.LoadAsync(stream, "OrdinalIdentity", CancellationToken.None).ConfigureAwait(true);
-		loaded.Select(e => e.EventId).ShouldBe(batch.Select(e => e.EventId));
+		loaded.Select(e => e.EventId).ShouldBe(clean.Select(e => e.EventId));
 	}
 
 	[Fact]

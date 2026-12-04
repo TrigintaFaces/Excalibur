@@ -213,9 +213,14 @@ using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
 
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddDispatch();
+// On a web host the registration hangs off the BUILDER, not its service collection:
+// AddDispatch's receiver is WebApplicationBuilder, so builder.Services.AddDispatch() does not bind.
+builder.AddDispatch();
 
 var app = builder.Build();
 
@@ -433,7 +438,7 @@ handler fails, that handler's own exception is rethrown with its original stack 
 whether one handler is subscribed or ten. Only when **two or more** handlers fail for the same event do
 you get an `AggregateException`, and its `InnerExceptions` carries every fault.
 
-```csharp
+```csharp ignore
 try
 {
     await _dispatcher.DispatchAsync(new OrderCreatedEvent(...), context.CreateChildContext(), ct);

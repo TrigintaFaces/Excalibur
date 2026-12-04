@@ -71,10 +71,26 @@ services.AddScoped<MyMiddleware>();
 ### Timing and Metrics
 
 ```csharp
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+
+using Excalibur.Dispatch;
+
+using Microsoft.Extensions.Logging;
+
 public class TimingMiddleware : IDispatchMiddleware
 {
     private readonly ILogger<TimingMiddleware> _logger;
-    private readonly IMeterFactory _meterFactory;
+    private readonly Histogram<double> _duration;
+
+    public TimingMiddleware(ILogger<TimingMiddleware> logger, IMeterFactory meterFactory)
+    {
+        _logger = logger;
+
+        // Create the Meter once, from the injected factory, rather than per message.
+        _duration = meterFactory.Create("Contoso.Orders.Dispatch")
+            .CreateHistogram<double>("dispatch.message.duration", unit: "ms");
+    }
 
     public DispatchMiddlewareStage? Stage => DispatchMiddlewareStage.Logging;
 
@@ -102,10 +118,17 @@ public class TimingMiddleware : IDispatchMiddleware
         catch (Exception ex)
         {
             sw.Stop();
+            _logger.LogError(ex, "{MessageType} failed after {Duration}ms", messageType, sw.ElapsedMilliseconds);
             RecordMetric(messageType, sw.ElapsedMilliseconds, success: false);
             throw;
         }
     }
+
+    private void RecordMetric(string messageType, double milliseconds, bool success) =>
+        _duration.Record(
+            milliseconds,
+            new KeyValuePair<string, object?>("message.type", messageType),
+            new KeyValuePair<string, object?>("success", success));
 }
 ```
 
@@ -439,6 +462,22 @@ public async ValueTask<IMessageResult> InvokeAsync(...)
 ## Testing Middleware
 
 ```csharp
+using System.Diagnostics.Metrics;
+
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Testing;
+
+using FakeItEasy;
+
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
+
+using Shouldly;
+
+using Xunit;
+
+public sealed record TestAction : IDispatchAction;
+
 public class TimingMiddlewareTests
 {
     [Fact]
@@ -446,10 +485,18 @@ public class TimingMiddlewareTests
     {
         // Arrange
         var logger = new FakeLogger<TimingMiddleware>();
-        var middleware = new TimingMiddleware(logger);
+
+        // TimingMiddleware creates its histogram from the factory, so the fake must return a real Meter.
+        var meterFactory = A.Fake<IMeterFactory>();
+        using var meter = new Meter("Contoso.Orders.Dispatch.Tests");
+        A.CallTo(() => meterFactory.Create(A<MeterOptions>._)).Returns(meter);
+
+        var middleware = new TimingMiddleware(logger, meterFactory);
 
         var message = new TestAction();
-        var context = new MessageContext();
+        // MessageContext takes the message and an IServiceProvider, so build it with the testing
+        // builder from Excalibur.Dispatch.Testing rather than constructing it directly.
+        var context = new MessageContextBuilder().Build();
         var next = A.Fake<DispatchRequestDelegate>();
         A.CallTo(() => next(message, context, A<CancellationToken>._))
             .Returns(MessageResult.Success());
@@ -458,9 +505,9 @@ public class TimingMiddlewareTests
         await middleware.InvokeAsync(message, context, next, CancellationToken.None);
 
         // Assert
-        logger.Logs.Should().ContainSingle(log =>
-            log.Message.Contains("completed in") &&
-            log.Level == LogLevel.Information);
+        var record = logger.Collector.GetSnapshot().ShouldHaveSingleItem();
+        record.Level.ShouldBe(LogLevel.Information);
+        record.Message.ShouldContain("completed in");
     }
 }
 ```

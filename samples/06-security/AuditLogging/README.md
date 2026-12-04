@@ -151,6 +151,8 @@ member is declared sensitive at the type rather than matched by name at runtime 
 keeps it working under trimming and Native AOT.
 
 ```csharp
+using Excalibur.Compliance;
+
 public sealed record PaymentSubmitted(
     string OrderId,
     [property: Sensitive] string CardNumber,
@@ -164,6 +166,9 @@ Four presets ship — `MaskingRules.Default`, `.Strict`, `.PciDss` (card numbers
 `MaskCardNumber`, `MaskIpAddress`, `MaskDateOfBirth`.
 
 ```csharp
+using Excalibur.Compliance;
+using Excalibur.Compliance.Masking;
+
 var masker = new RegexDataMasker(MaskingRules.PciDss);
 ```
 

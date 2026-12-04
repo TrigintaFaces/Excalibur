@@ -79,21 +79,103 @@ public sealed class DocumentationApiRuleShould
         result.Context.ShouldContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
+    /// <summary>
+    /// A page that declares the same example type twice binds ONE of them rather than reporting a
+    /// duplicate definition.
+    /// </summary>
+    /// <remarks>
+    /// This replaces <c>ExposeConflictingContextDeclarations</c>, which planted two IDENTICAL
+    /// declarations of <c>Command</c> and asserted an error. Quoted so anyone who absorbed it
+    /// recognises the change: <c>result.Selected.Concat(result.Context).ShouldContain(diagnostic =&gt;
+    /// diagnostic.Severity == DiagnosticSeverity.Error)</c>. That asserted the context builder's
+    /// MECHANISM -- concatenate every same-file declaration, so duplicates collide -- and not a
+    /// property a reader has. Two identical declarations are not a conflict: nothing about
+    /// <c>new Command()</c> is ambiguous either way.
+    /// <para>
+    /// It was load-bearing in one direction, and that direction is kept by the arms below rather than
+    /// by this one: a page must not silently bind a declaration the author did not mean. Nearest-
+    /// preceding binding is self-policing there -- if the author meant a different one, the fence does
+    /// not compile against the nearest and the gate fires. What is given up is noticing identical
+    /// duplicates, which cannot mislead anyone.
+    /// </para>
+    /// <para>
+    /// Measured on <c>docs-site/docs/event-sourcing/versioning.md</c>, which declares its event seven
+    /// times because the page is about one event evolving. Under the old mechanism, referencing it once
+    /// pulled in all seven: CS0101 plus CS0229 against itself, on fences that were correct.
+    /// </para>
+    /// </remarks>
     [Fact]
-    public void ExposeConflictingContextDeclarations()
+    public void BindOneDeclarationWhenAPageRepeatsAnExampleType()
     {
-        var block = new DocumentationBlock("docs/test.md", 4, "resolve", "new Command();");
         var first = new DocumentationBlock("docs/test.md", 1, "resolve", "public class Command {}");
         var second = new DocumentationBlock("docs/test.md", 2, "resolve", "public class Command {}");
+        var block = new DocumentationBlock("docs/test.md", 4, "resolve", "new Command();");
+
         var result = DocumentationApiRule.Analyze(block, [first, second, block], References());
-        result.Selected.Concat(result.Context).ShouldContain(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        // `==` rather than an `is` pattern: ShouldNotContain takes an expression tree, and CS8122
+        // forbids pattern matching inside one.
+        result.Selected.Concat(result.Context).ShouldNotContain(
+            diagnostic => diagnostic.Id == "CS0101" || diagnostic.Id == "CS0229",
+            "a page may show the same example type more than once; that is not a duplicate definition");
+        result.Selected.ShouldBeEmpty();
+    }
+
+    /// <summary>The declaration bound is the nearest one ABOVE the fence, not merely any that fits.</summary>
+    /// <remarks>
+    /// Only the nearer declaration carries <c>Currency</c>. Binding in document order would take the
+    /// earlier one and report <c>Currency</c> missing, which is how a versioning page would fail while
+    /// being correct.
+    /// </remarks>
+    [Fact]
+    public void PreferTheNearestPrecedingDeclarationOverAnEarlierOne()
+    {
+        var earlier = new DocumentationBlock("docs/test.md", 1, "resolve", "public class Command { public int Version; }");
+        var nearer = new DocumentationBlock("docs/test.md", 10, "resolve", "public class Command { public int Version; public string Currency; }");
+        var block = new DocumentationBlock("docs/test.md", 20, "resolve", "var c = new Command(); var x = c.Currency;");
+
+        var result = DocumentationApiRule.Analyze(block, [earlier, nearer, block], References());
+
+        result.Selected.ShouldBeEmpty("the fence must bind the declaration shown immediately above it");
+        result.Context.ShouldNotContain(diagnostic => diagnostic.Id == "CS0101");
+    }
+
+    /// <summary>
+    /// When the NEAREST declaration lacks the member, the fence fails rather than scavenging a further
+    /// declaration that happens to have it.
+    /// </summary>
+    /// <remarks>
+    /// This is the arm that keeps the rule honest, and without it the two above are satisfied by a
+    /// context builder that simply searches every declaration until something compiles. Here the nearer
+    /// declaration has no <c>Currency</c> and an earlier one does; binding must still fail, because a
+    /// reader reading downwards sees the nearer shape. A green here would mean the gate reports a page
+    /// as valid on the strength of a declaration the reader never reaches.
+    /// </remarks>
+    [Fact]
+    public void FailWhenTheNearestDeclarationLacksTheMember_RatherThanSearchingFurtherUp()
+    {
+        var earlier = new DocumentationBlock("docs/test.md", 1, "resolve", "public class Command { public string Currency; }");
+        var nearer = new DocumentationBlock("docs/test.md", 10, "resolve", "public class Command { public int Version; }");
+        var block = new DocumentationBlock("docs/test.md", 20, "resolve", "var c = new Command(); var x = c.Currency;");
+
+        var result = DocumentationApiRule.Analyze(block, [earlier, nearer, block], References());
+
+        result.Selected.ShouldContain(
+            diagnostic => diagnostic.Severity == DiagnosticSeverity.Error,
+            "the nearest declaration has no Currency, so the fence must fail rather than bind a shape "
+            + "the reader never sees");
     }
 
     [Theory]
     [InlineData("valid", true)]
     [InlineData("broken-member", false)]
     [InlineData("unknown-application", false)]
-    [InlineData("context-conflict", false)]
+    // A SELF-CONTAINED FENCE IS VALID even though a context fence declares the same name: the fence
+    // declares its own Payload (with Value), the context fence declares an emptier one, and the fence's
+    // own declaration wins. This read `false` while context was CONCATENATED -- both declarations landed
+    // in one compilation and collided as CS0101, so "invalid" was the collision rather than anything
+    // wrong with the snippet. Precedence is the property; the collision was the mechanism.
+    [InlineData("context-declares-the-same-name", true)]
     public void BindRealGeneratedJsonMetadataWithoutMaskingInvalidCode(string variant, bool valid)
     {
         const string source = """

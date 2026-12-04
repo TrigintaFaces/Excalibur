@@ -200,21 +200,35 @@ public class ValidationMiddleware : IDispatchMiddleware
 ## Handler Example
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+
+public sealed record PlaceOrderCommand(string CustomerId) : IDispatchAction;
+
 public sealed class OrderHandler : IActionHandler<PlaceOrderCommand>
 {
-    public async ValueTask HandleAsync(
+    // What the handler read, so a test has something to assert. IActionHandler<TAction> returns a
+    // plain ValueTask -- there is no result object on this contract.
+    public string? LastCorrelationId { get; private set; }
+
+    public string? LastUserId { get; private set; }
+
+    public string? LastTenantId { get; private set; }
+
+    public ValueTask HandleAsync(
         PlaceOrderCommand command,
         IMessageContext context,
         CancellationToken ct)
     {
         // Core property
-        var correlationId = context.CorrelationId;
+        LastCorrelationId = context.CorrelationId;
 
         // Feature extensions
-        var userId = context.GetUserId();
-        var tenantId = context.GetTenantId();
+        LastUserId = context.GetUserId();
+        LastTenantId = context.GetTenantId();
 
         // ... handle command
+        return ValueTask.CompletedTask;
     }
 }
 ```
@@ -226,59 +240,79 @@ public sealed class OrderHandler : IActionHandler<PlaceOrderCommand>
 ### Using Feature Extensions in Tests
 
 ```csharp
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Testing;
 
-[Fact]
-public async Task Handler_ShouldUseUserIdFromContext()
+using Shouldly;
+
+using Xunit;
+
+public class ContextFeatureTests
 {
-    // Arrange - create context with features
-    IMessageContext context = new MessageContext
+    [Fact]
+    public async Task Handler_ShouldUseUserIdFromContext()
     {
-        MessageId = Guid.NewGuid().ToString(),
-        CorrelationId = Guid.NewGuid().ToString()
-    };
+        // Arrange. MessageContext takes the message and an IServiceProvider on its constructor, so an
+        // object initializer does not compile. Excalibur.Dispatch.Testing ships the builder for this.
+        IMessageContext context = new MessageContextBuilder()
+            .WithMessageId(Guid.NewGuid().ToString())
+            .WithCorrelationId(Guid.NewGuid().ToString())
+            .Build();
 
-    // Set identity via feature
-    var identity = context.GetOrCreateIdentityFeature();
-    identity.UserId = "user-123";
-    identity.TenantId = "tenant-456";
+        // Set identity via feature
+        var identity = context.GetOrCreateIdentityFeature();
+        identity.UserId = "user-123";
+        identity.TenantId = "tenant-456";
 
-    var handler = new OrderHandler();
-    var command = new CreateOrderCommand("cust-123");
+        var handler = new OrderHandler();
+        var command = new PlaceOrderCommand("cust-123");
 
-    // Act
-    var result = await handler.HandleAsync(command, context, CancellationToken.None);
+        // Act
+        await handler.HandleAsync(command, context, CancellationToken.None);
 
-    // Assert
-    result.Succeeded.ShouldBeTrue();
+        // Assert what the handler actually read from the context.
+        handler.LastUserId.ShouldBe("user-123");
+        handler.LastTenantId.ShouldBe("tenant-456");
+    }
 }
 ```
 
 ### Testing Child Context Propagation
 
 ```csharp
-[Fact]
-public void CreateChildContext_ShouldPropagateCrossCuttingConcerns()
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Features;
+using Excalibur.Dispatch.Testing;
+
+using Shouldly;
+
+using Xunit;
+
+public class ChildContextTests
 {
-    // Arrange
-    IMessageContext parent = new MessageContext
+    [Fact]
+    public void CreateChildContext_ShouldPropagateCrossCuttingConcerns()
     {
-        MessageId = "parent-123",
-        CorrelationId = "correlation-456"
-    };
-    var identity = parent.GetOrCreateIdentityFeature();
-    identity.TenantId = "tenant-789";
-    identity.UserId = "user-abc";
+        // Arrange
+        IMessageContext parent = new MessageContextBuilder()
+            .WithMessageId("parent-123")
+            .WithCorrelationId("correlation-456")
+            .Build();
+        var identity = parent.GetOrCreateIdentityFeature();
+        identity.TenantId = "tenant-789";
+        identity.UserId = "user-abc";
 
-    // Act
-    var child = parent.CreateChildContext();
+        // Act
+        var child = parent.CreateChildContext();
 
-    // Assert
-    child.CorrelationId.ShouldBe(parent.CorrelationId);
-    child.GetTenantId().ShouldBe("tenant-789");
-    child.GetUserId().ShouldBe("user-abc");
-    child.CausationId.ShouldBe(parent.MessageId); // Causality chain
-    child.MessageId.ShouldNotBe(parent.MessageId); // New ID
+        // Assert
+        child.CorrelationId.ShouldBe(parent.CorrelationId);
+        child.GetTenantId().ShouldBe("tenant-789");
+        child.GetUserId().ShouldBe("user-abc");
+        child.CausationId.ShouldBe(parent.MessageId); // Causality chain
+        child.MessageId.ShouldNotBe(parent.MessageId); // New ID
+    }
 }
 ```
 

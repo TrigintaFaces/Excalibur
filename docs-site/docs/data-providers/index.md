@@ -104,6 +104,9 @@ Document store operations for NoSQL providers. Every single-document operation t
 performance:
 
 ```csharp
+using Excalibur.Data.CloudNative;
+using Excalibur.Data.Persistence;
+
 public interface ICloudNativePersistenceProvider : IDocumentPersistenceProvider
 {
     Task<TDocument?> GetByIdAsync<TDocument>(
@@ -141,7 +144,7 @@ you have to catch.
 Querying and batching are separate interfaces, so a provider that cannot do them does not have to
 pretend it can:
 
-```csharp
+```csharp ignore
 // Queries carry their own request object, which is where a cross-partition query is expressed.
 Task<CloudQueryResult<TDocument>> QueryAsync<TDocument>(
     CloudQueryRequest query,

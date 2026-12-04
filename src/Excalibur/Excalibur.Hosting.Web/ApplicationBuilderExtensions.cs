@@ -3,6 +3,9 @@
 
 
 using Excalibur.Dispatch;
+// The single home of CorrelationId(this HttpContext) / TenantId(this HttpContext). This package used to
+// declare its own pair with the same names and different return types; they were removed.
+using Excalibur.Dispatch.Hosting.AspNetCore;
 
 using Excalibur.Domain;
 using Excalibur.Domain.Concurrency;

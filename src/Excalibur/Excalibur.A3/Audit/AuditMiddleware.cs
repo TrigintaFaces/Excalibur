@@ -216,8 +216,15 @@ internal sealed partial class AuditMiddleware(
 
 	private void LogFailure(ActivityAudited activityAudited, Exception exception)
 	{
-		var dictionary =
-			new Dictionary<string, object>(StringComparer.Ordinal) { { nameof(CorrelationId), activityAudited.CorrelationId } };
+		// The correlation id is omitted when the request carried none, rather than added as an empty
+		// placeholder. It follows the same rule as TenantId immediately below: a key that is absent says
+		// "no correlation id", which an empty value could not distinguish from a real one.
+		var dictionary = new Dictionary<string, object>(StringComparer.Ordinal);
+
+		if (activityAudited.CorrelationId is not null)
+		{
+			dictionary.Add(nameof(CorrelationId), activityAudited.CorrelationId);
+		}
 
 		if (activityAudited.TenantId is not null)
 		{

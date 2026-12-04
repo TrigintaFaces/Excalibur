@@ -27,8 +27,9 @@ public sealed class ActivityAuditShould
 		A.CallTo(() => clientAddress.Value).Returns("127.0.0.1");
 
 		var correlationId = A.Fake<ICorrelationId>();
-		var expectedCorrelationId = Guid.NewGuid();
-		A.CallTo(() => correlationId.Value).Returns(expectedCorrelationId);
+		// Non-GUID on purpose: an audit row must record the identifier the caller actually used.
+		const string ExpectedCorrelationId = "order-abc-123";
+		A.CallTo(() => correlationId.Value).Returns(ExpectedCorrelationId);
 
 		var config = A.Fake<IConfiguration>();
 		A.CallTo(() => config["ApplicationName"]).Returns("TestApp");

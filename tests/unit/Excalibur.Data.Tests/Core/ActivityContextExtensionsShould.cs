@@ -112,15 +112,17 @@ public sealed class ActivityContextExtensionsShould
 	{
 		// LIVENESS partner: without it, an accessor that returned null unconditionally would satisfy the
 		// arm above, and "absent reads as absent" would be indistinguishable from "nothing works".
-		var expected = Guid.NewGuid();
+		// A non-GUID identifier on purpose: the accessor must pass through whatever the context carries,
+		// and a GUID-shaped fixture here would pass even against an implementation that parsed it.
+		const string Expected = "order-abc-123";
 		var correlationId = A.Fake<ICorrelationId>();
-		_ = A.CallTo(() => correlationId.Value).Returns(expected);
+		_ = A.CallTo(() => correlationId.Value).Returns(Expected);
 
 		var context = A.Fake<IActivityContext>();
 		_ = A.CallTo(() => context.GetValue(nameof(ActivityContextExtensions.CorrelationId), default(ICorrelationId)))
 			.Returns(correlationId);
 
-		context.CorrelationId().ShouldBe(expected);
+		context.CorrelationId().ShouldBe(Expected);
 	}
 
 	[Fact]

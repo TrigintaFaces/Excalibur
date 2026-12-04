@@ -325,65 +325,10 @@ public sealed class ContextPropagationShould
 
 	#endregion
 
-	#region CorrelationId Type Round-Trip
-
-	[Fact]
-	public void CreateCorrelationId_FromGuid()
-	{
-		// Arrange
-		var guid = Guid.Parse("12345678-1234-1234-1234-123456789012");
-
-		// Act
-		var corrId = new CorrelationId(guid);
-
-		// Assert
-		corrId.Value.ShouldBe(guid);
-		corrId.ToString().ShouldBe("12345678-1234-1234-1234-123456789012");
-	}
-
-	[Fact]
-	public void CreateCorrelationId_FromString()
-	{
-		// Arrange
-		const string guidStr = "abcdef01-2345-6789-abcd-ef0123456789";
-
-		// Act
-		var corrId = new CorrelationId(guidStr);
-
-		// Assert
-		corrId.Value.ShouldBe(Guid.Parse(guidStr));
-	}
-
-	[Fact]
-	public void ThrowOnNullOrWhiteSpace_WhenCreatingCorrelationIdFromString()
-	{
-		Should.Throw<ArgumentException>(() => new CorrelationId((string?)null));
-		Should.Throw<ArgumentException>(() => new CorrelationId(string.Empty));
-		Should.Throw<ArgumentException>(() => new CorrelationId("   "));
-	}
-
-	[Fact]
-	public void ThrowOnInvalidGuidString_WhenCreatingCorrelationId()
-	{
-		Should.Throw<FormatException>(() => new CorrelationId("not-a-guid"));
-	}
-
-	[Fact]
-	public void SupportEquality_ForCorrelationId()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-		var corrId1 = new CorrelationId(guid);
-		var corrId2 = new CorrelationId(guid);
-		var corrId3 = new CorrelationId(Guid.NewGuid());
-
-		// Assert
-		corrId1.Equals(corrId2).ShouldBeTrue();
-		corrId1.Equals(corrId3).ShouldBeFalse();
-		corrId1.GetHashCode().ShouldBe(corrId2.GetHashCode());
-		corrId1.Equals((object)corrId2).ShouldBeTrue();
-		corrId1.Equals(null).ShouldBeFalse();
-	}
-
-	#endregion
+	// A "CorrelationId Type Round-Trip" region used to sit here, asserting that type's constructors and
+	// equality from a file about context PROPAGATION. It was the fifth copy of that spec in the
+	// repository, and one of its arms required a FormatException for the identifier "not-a-guid" — the
+	// defect, written down as the requirement. The contract is owned by
+	// Excalibur.Dispatch.Abstractions.Tests/ContextValues/CorrelationIdShould.cs; what belongs here is
+	// how a correlation identifier PROPAGATES, which the regions above assert.
 }

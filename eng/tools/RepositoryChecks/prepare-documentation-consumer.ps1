@@ -97,6 +97,23 @@ $consumer = Join-Path $output 'DocumentationConsumer.csproj'
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>$references</ItemGroup>
+  <!--
+    A documentation page that teaches TESTING shows a test, and a reader copies it into a test
+    project. Those pages reference a test framework, a fake library and an assertion library,
+    which are the reader's dependencies rather than any package this repository publishes, so
+    they resolve from the central pins here instead of from a published dependency. Without
+    them such a snippet cannot be compiled at all, and the only remaining options are to stop
+    validating it or to teach a weaker example.
+  -->
+  <ItemGroup>
+    <!-- extensibility.core, not xunit.v3: this consumer is a library, and the full package
+         refuses to build one ("test projects must be executable"). The attributes a snippet
+         actually shows live here, without pulling in a runner nothing will ever invoke. -->
+    <PackageReference Include="xunit.v3.extensibility.core" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="FakeItEasy" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
+  </ItemGroup>
 </Project>
 "@ | Set-Content -LiteralPath $consumer -Encoding utf8
 $null = Invoke-Recorded 'restore' (@('restore', $consumer, '--disable-parallel', '-m:1', '-warnaserror') + $globals)

@@ -51,107 +51,11 @@ public sealed class SerializableTypesShould : UnitTestBase
 		result.FailureMessage.ShouldBe("msg");
 	}
 
-	// SerializableCausationId
-
-	[Fact]
-	public void CausationId_Create_WithNoArgs_GeneratesNewGuid()
-	{
-		// Act
-		var id = SerializableCausationId.Create();
-
-		// Assert
-		id.Value.ShouldNotBe(Guid.Empty);
-	}
-
-	[Fact]
-	public void CausationId_Create_WithGuid_UsesProvidedGuid()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-
-		// Act
-		var id = SerializableCausationId.Create(guid);
-
-		// Assert
-		id.Value.ShouldBe(guid);
-	}
-
-	[Fact]
-	public void CausationId_ToString_ReturnsGuidString()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-		var id = SerializableCausationId.Create(guid);
-
-		// Act & Assert
-		id.ToString().ShouldBe(guid.ToString());
-	}
-
-	[Fact]
-	public void CausationId_ValueCanBeSet()
-	{
-		// Arrange
-		var id = new SerializableCausationId();
-		var guid = Guid.NewGuid();
-
-		// Act
-		id.Value = guid;
-
-		// Assert
-		id.Value.ShouldBe(guid);
-	}
-
-	// SerializableCorrelationId
-
-	[Fact]
-	public void CorrelationId_Create_WithNoArgs_GeneratesNewGuid()
-	{
-		// Act
-		var id = SerializableCorrelationId.Create();
-
-		// Assert
-		id.Value.ShouldNotBe(Guid.Empty);
-		id.CorrelationId.ShouldNotBeNullOrEmpty();
-	}
-
-	[Fact]
-	public void CorrelationId_Create_WithGuid_UsesProvidedGuid()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-
-		// Act
-		var id = SerializableCorrelationId.Create(guid);
-
-		// Assert
-		id.Value.ShouldBe(guid);
-		id.CorrelationId.ShouldBe(guid.ToString());
-	}
-
-	[Fact]
-	public void CorrelationId_ToString_ReturnsGuidString()
-	{
-		// Arrange
-		var guid = Guid.NewGuid();
-		var id = SerializableCorrelationId.Create(guid);
-
-		// Act & Assert
-		id.ToString().ShouldBe(guid.ToString());
-	}
-
-	[Fact]
-	public void CorrelationId_ValueCanBeSet()
-	{
-		// Arrange
-		var id = new SerializableCorrelationId();
-		var guid = Guid.NewGuid();
-
-		// Act
-		id.Value = guid;
-
-		// Assert
-		id.Value.ShouldBe(guid);
-	}
+	// SerializableCausationId and SerializableCorrelationId are gone, and their arms with them. Both
+	// existed "for AOT compatibility" and neither was ever in a JsonSerializerContext — DispatchJsonContext
+	// carries 25 JsonSerializable attributes and names neither — so they provided no AOT path. They had no
+	// production consumer; these arms were the only thing exercising them. CorrelationId and CausationId
+	// in Excalibur.Dispatch now carry string values and serialize directly.
 
 	// SerializableTenantId
 

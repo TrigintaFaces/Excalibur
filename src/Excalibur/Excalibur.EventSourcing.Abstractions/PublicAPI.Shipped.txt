@@ -611,6 +611,7 @@ Excalibur.EventSourcing.StoredEvent.Timestamp.get -> System.DateTimeOffset
 Excalibur.EventSourcing.StoredEvent.Timestamp.init -> void
 Excalibur.EventSourcing.StoredEvent.Version.get -> long
 Excalibur.EventSourcing.StoredEvent.Version.init -> void
+Excalibur.EventSourcing.StreamIdentity
 Excalibur.EventSourcing.TransactionalEventStoreMarker
 Excalibur.EventSourcing.TransactionalEventStoreMarker.TransactionalEventStoreMarker() -> void
 Excalibur.EventSourcing.ViewDeliverySemantics
@@ -656,3 +657,5 @@ static Excalibur.EventSourcing.ProjectionTenantBoundary.EstateWide.get -> Excali
 static Excalibur.EventSourcing.ProjectionTenantBoundary.Partition(string! tenantId) -> Excalibur.EventSourcing.ProjectionTenantBoundary!
 static Excalibur.EventSourcing.ProjectionVersionConvention.Qualify(string! destinationName, System.Type! projectionType, char separator) -> string!
 static Excalibur.EventSourcing.QueryOptions.Default.get -> Excalibur.EventSourcing.QueryOptions!
+static Excalibur.EventSourcing.StreamIdentity.HasSurroundingWhitespace(string? value) -> bool
+static Excalibur.EventSourcing.StreamIdentity.ThrowIfSurroundingWhitespace(string? value, string! paramName) -> void

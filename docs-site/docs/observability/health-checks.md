@@ -628,7 +628,7 @@ registered in code and the probe is configured on the platform — the two halve
 below, not a configuration block. A key the binder does not recognise is ignored without a warning,
 so a block setting `Path` or `FailureThreshold` would look configured and change nothing.
 
-```csharp
+```csharp ignore
 // The path lives here, not in appsettings.
 app.MapHealthChecks("/health");
 ```

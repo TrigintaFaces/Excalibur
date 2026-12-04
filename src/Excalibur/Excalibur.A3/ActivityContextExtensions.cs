@@ -87,7 +87,12 @@ internal static class ActivityContextExtensions
 	/// </summary>
 	/// <param name="context">The activity context.</param>
 	/// <returns>The correlation ID if present; otherwise, <see langword="null"/>.</returns>
-	public static Guid? CorrelationId(this IActivityContext context)
+	/// <remarks>
+	/// A <see cref="string"/>, matching <see cref="ICorrelationId"/>. It was <c>Guid?</c>, which could
+	/// not represent an identifier a caller chose, so an inbound value like <c>order-abc-123</c> never
+	/// arrived here intact.
+	/// </remarks>
+	public static string? CorrelationId(this IActivityContext context)
 	{
 		ArgumentNullException.ThrowIfNull(context);
 		var correlationId = context.GetValue<ICorrelationId?>("CorrelationId", defaultValue: null);

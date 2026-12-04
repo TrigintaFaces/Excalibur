@@ -82,24 +82,46 @@ sequenceDiagram
 ### Configuration
 
 ```csharp
-services.AddDispatch(dispatch =>
-{
-    dispatch.AddHandlersFromAssembly(typeof(Program).Assembly);
-});
+using Microsoft.Extensions.DependencyInjection;
 
-// Add SQL Server inbox store
-services.AddSqlServerInboxStore(options =>
+public static class InboxRegistration
 {
-    options.ConnectionString = connectionString;
-    // Optional: defaults to schema "dbo", table "inbox_messages"
-    options.SchemaName = "dbo";
-    options.TableName = "inbox_messages";
-});
+    public static void Configure(IServiceCollection services, string connectionString)
+    {
+        services.AddDispatch(dispatch =>
+        {
+            dispatch.AddHandlersFromAssembly(typeof(InboxRegistration).Assembly);
+
+            // Required. Registering a store does not place the middleware, so without this call nothing
+            // deduplicates -- see "Pipeline Mode" below for why, and for where to put it among the others.
+            dispatch.UseInbox();
+        });
+
+        // Add SQL Server inbox store
+        services.AddSqlServerInboxStore(options =>
+        {
+            options.ConnectionString = connectionString;
+            // Optional: defaults to schema "dbo", table "inbox_messages"
+            options.SchemaName = "dbo";
+            options.TableName = "inbox_messages";
+        });
+    }
+}
 ```
 
-### Automatic Deduplication
+:::note Deduplicating messages received from a transport
+The two calls above deduplicate whatever reaches the pipeline. They do not themselves receive anything:
+registering a transport registers its sender and receiver, and delivering received messages to your
+handlers is the inbound pump's job. Add `services.AddTransportInboundPump("orders")` for a long-running
+host, or `AddTransportInboundDispatcher("orders")` behind a serverless trigger, and each received message
+flows through this pipeline — inbox included. See
+[Receiving messages: the inbound pump](../transports/index.md#receiving-messages-the-inbound-pump).
+:::
 
-The inbox middleware automatically deduplicates messages:
+### Deduplication, once the middleware is placed
+
+With `UseInbox()` in the pipeline, a message that has already been handled is suppressed before it
+reaches your handler:
 
 ```csharp
 using Dapper; // ExecuteAsync is a Dapper extension on IDbConnection

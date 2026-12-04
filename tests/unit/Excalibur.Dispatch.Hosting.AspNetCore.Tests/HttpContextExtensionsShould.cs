@@ -4,6 +4,7 @@
 using System.Security.Claims;
 
 using Excalibur.Dispatch.Hosting.AspNetCore;
+using Excalibur.Dispatch.Messaging;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
@@ -27,8 +28,9 @@ public sealed class HttpContextExtensionsShould : UnitTestBase
 			((HttpContext)null!).CorrelationId());
 	}
 
+	// LIVENESS. Nothing was supplied, so there is nothing to preserve: generating here is correct.
 	[Fact]
-	public void CorrelationId_ReturnNewGuid_WhenNoHeader()
+	public void CorrelationId_GenerateOne_WhenNoHeader()
 	{
 		// Arrange
 		var httpContext = new DefaultHttpContext();
@@ -37,38 +39,112 @@ public sealed class HttpContextExtensionsShould : UnitTestBase
 		var correlationId = httpContext.CorrelationId();
 
 		// Assert
-		correlationId.ShouldNotBeNull();
-		correlationId.Value.ShouldNotBe(Guid.Empty);
+		correlationId.ShouldNotBeNullOrWhiteSpace();
 	}
 
 	[Fact]
 	public void CorrelationId_ReturnHeaderValue_WhenPresent()
 	{
 		// Arrange
-		var expected = Guid.NewGuid();
+		var expected = Guid.NewGuid().ToString();
 		var httpContext = new DefaultHttpContext();
-		httpContext.Request.Headers["X-Correlation-Id"] = expected.ToString();
+		httpContext.Request.Headers[WellKnownHeaderNames.CorrelationId] = expected;
 
 		// Act
 		var correlationId = httpContext.CorrelationId();
 
 		// Assert
-		correlationId.Value.ShouldBe(expected);
+		correlationId.ShouldBe(expected);
 	}
 
-	[Fact]
-	public void CorrelationId_ReturnNewGuid_WhenHeaderIsInvalidGuid()
+	/// <summary>
+	/// A correlation id the caller chose is preserved exactly, whatever its shape.
+	/// </summary>
+	/// <remarks>
+	/// This arm replaces <c>CorrelationId_ReturnNewGuid_WhenHeaderIsInvalidGuid</c>, which asserted the
+	/// opposite — that a non-GUID header is discarded and a fresh id returned. That was the defect
+	/// encoded as the requirement: a caller who sends <c>order-abc-123</c> and then searches their logs
+	/// for it finds nothing, and no error was raised to tell them why. Correlation is a string
+	/// everywhere else in this framework — the header, <c>MessageContext.CorrelationId</c>,
+	/// <c>DomainEvent.CorrelationId</c> and the <c>NVARCHAR(64)</c> column that stores it — so there is
+	/// nothing to parse and nothing to lose.
+	/// </remarks>
+	[Theory]
+	[InlineData("order-abc-123")]
+	[InlineData("trace/segment:7")]
+	[InlineData("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")] // a W3C traceparent
+	public void CorrelationId_PreserveANonGuidHeaderVerbatim(string supplied)
 	{
 		// Arrange
 		var httpContext = new DefaultHttpContext();
-		httpContext.Request.Headers["X-Correlation-Id"] = "not-a-guid";
+		httpContext.Request.Headers[WellKnownHeaderNames.CorrelationId] = supplied;
 
 		// Act
 		var correlationId = httpContext.CorrelationId();
 
 		// Assert
-		correlationId.ShouldNotBeNull();
-		correlationId.Value.ShouldNotBe(Guid.Empty);
+		correlationId.ShouldBe(supplied);
+	}
+
+	/// <summary>
+	/// An out-of-bounds header is ignored and an id generated; the request is not failed.
+	/// </summary>
+	/// <remarks>
+	/// The value is untrusted request input that flows into a 64-character column and into OpenTelemetry
+	/// baggage, which applies no bound of its own, so the bound has to be applied here. It is applied by
+	/// ignoring the value rather than by throwing: correlation is not a security decision, and throwing
+	/// would let any caller fail the endpoint with a header. It is not truncated either — a truncated id
+	/// reads downstream as though it were whole.
+	/// </remarks>
+	[Theory]
+	[InlineData(65)]
+	[InlineData(5000)]
+	public void CorrelationId_IgnoreAnOverLongHeaderAndGenerateInstead(int length)
+	{
+		// Arrange
+		var supplied = new string('a', length);
+		var httpContext = new DefaultHttpContext();
+		httpContext.Request.Headers[WellKnownHeaderNames.CorrelationId] = supplied;
+
+		// Act
+		var correlationId = httpContext.CorrelationId();
+
+		// Assert
+		correlationId.ShouldNotBe(supplied);
+		correlationId.ShouldNotBeNullOrWhiteSpace();
+		correlationId.Length.ShouldBeLessThanOrEqualTo(64);
+	}
+
+	[Fact]
+	public void CorrelationId_IgnoreAHeaderCarryingControlCharacters()
+	{
+		// Arrange
+		var httpContext = new DefaultHttpContext();
+		httpContext.Request.Headers[WellKnownHeaderNames.CorrelationId] = "order\u0000abc";
+
+		// Act
+		var correlationId = httpContext.CorrelationId();
+
+		// Assert
+		correlationId.ShouldNotBe("order\u0000abc");
+		correlationId.ShouldNotBeNullOrWhiteSpace();
+	}
+
+	// A boundary-exact value is ADMITTED: the cap is 64, not 63. Without this the bound arms above are
+	// satisfied by an implementation that rejects everything.
+	[Fact]
+	public void CorrelationId_AdmitAHeaderOfExactlyTheMaximumLength()
+	{
+		// Arrange
+		var supplied = new string('a', 64);
+		var httpContext = new DefaultHttpContext();
+		httpContext.Request.Headers[WellKnownHeaderNames.CorrelationId] = supplied;
+
+		// Act
+		var correlationId = httpContext.CorrelationId();
+
+		// Assert
+		correlationId.ShouldBe(supplied);
 	}
 
 	#endregion
@@ -100,24 +176,56 @@ public sealed class HttpContextExtensionsShould : UnitTestBase
 	public void CausationId_ReturnValue_WhenHeaderPresent()
 	{
 		// Arrange
-		var expected = Guid.NewGuid();
+		var expected = Guid.NewGuid().ToString();
 		var httpContext = new DefaultHttpContext();
-		httpContext.Request.Headers["X-Causation-Id"] = expected.ToString();
+		httpContext.Request.Headers[WellKnownHeaderNames.CausationId] = expected;
 
 		// Act
 		var causationId = httpContext.CausationId();
 
 		// Assert
-		causationId.ShouldNotBeNull();
-		causationId.Value.ShouldBe(expected);
+		causationId.ShouldBe(expected);
 	}
 
-	[Fact]
-	public void CausationId_ReturnNull_WhenHeaderIsInvalidGuid()
+	/// <summary>
+	/// A causation id the caller chose is preserved exactly, whatever its shape.
+	/// </summary>
+	/// <remarks>
+	/// This arm replaces <c>CausationId_ReturnNull_WhenHeaderIsInvalidGuid</c>, which asserted that a
+	/// non-GUID causation id is reported as ABSENT. That is the more damaging half of the same defect the
+	/// correlation arms above cover: a caller who states what caused an operation was told nothing caused
+	/// it, so the causal chain broke silently at the first hop that did not use GUIDs.
+	/// <para>
+	/// Returning <see langword="null"/> remains correct when the caller supplied NO header — see
+	/// <c>CausationId_ReturnNull_WhenNoHeader</c> — and that distinction is the whole point: absent means
+	/// nothing caused this, and must not be inferred from a shape we failed to parse.
+	/// </para>
+	/// </remarks>
+	[Theory]
+	[InlineData("checkout-session-77")]
+	[InlineData("not-a-guid")]
+	[InlineData("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")]
+	public void CausationId_PreserveANonGuidHeaderVerbatim(string supplied)
 	{
 		// Arrange
 		var httpContext = new DefaultHttpContext();
-		httpContext.Request.Headers["X-Causation-Id"] = "not-a-guid";
+		httpContext.Request.Headers[WellKnownHeaderNames.CausationId] = supplied;
+
+		// Act
+		var causationId = httpContext.CausationId();
+
+		// Assert
+		causationId.ShouldBe(supplied);
+	}
+
+	// An out-of-bounds causation id is reported as ABSENT rather than generated, because generating one
+	// would assert a cause that does not exist. The correlation sibling generates; this one must not.
+	[Fact]
+	public void CausationId_ReturnNull_WhenTheHeaderIsOutOfBounds()
+	{
+		// Arrange
+		var httpContext = new DefaultHttpContext();
+		httpContext.Request.Headers[WellKnownHeaderNames.CausationId] = new string('a', 65);
 
 		// Act
 		var causationId = httpContext.CausationId();

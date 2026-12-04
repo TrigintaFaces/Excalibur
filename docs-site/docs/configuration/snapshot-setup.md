@@ -160,7 +160,7 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 
 Your aggregate must override the snapshot methods from `AggregateRoot`. The `ISnapshot` interface uses `ReadOnlyMemory<byte> Data` for serialized state (ensuring immutability) — you define a domain state type and serialize it:
 
-```csharp
+```csharp ignore
 [MessageName("Order")]
 public class Order : AggregateRoot<OrderId>
 {
@@ -257,6 +257,8 @@ builder.AddSnapshotStrategy<BusinessHoursSnapshotStrategy>();
 Control when snapshots are created:
 
 ```csharp
+using Excalibur.Domain.Model;
+
 public interface ISnapshotManager
 {
     Task<ISnapshot> CreateSnapshotAsync<TAggregate>(
@@ -291,9 +293,9 @@ await manager.SaveSnapshotAsync(streamId, snapshot, ct);
 For existing aggregates without snapshots, snapshot each one through `ISnapshotManager` — the same two
 calls as above, in a loop:
 
-```csharp
+```csharp ignore
 public sealed class SnapshotMigrationJob(
-    IEventSourcedRepository<Order> repository,
+    IEventSourcedRepository<Order, OrderId> repository,
     ISnapshotManager snapshots)
 {
     public async Task MigrateAsync(IReadOnlyList<string> aggregateIds, CancellationToken ct)
@@ -318,7 +320,7 @@ public sealed class SnapshotMigrationJob(
 `IGlobalStreamQuery` for that — it pages the global stream, and each `PositionedEvent` carries the
 `StoredEvent.AggregateId` you need:
 
-```csharp
+```csharp ignore
 var seen = new HashSet<string>(StringComparer.Ordinal);
 var position = GlobalStreamPosition.Start;
 

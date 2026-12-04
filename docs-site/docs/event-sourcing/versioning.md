@@ -55,6 +55,8 @@ versions. See [Which version am I changing?](index.md#which-version-am-i-changin
 Use flexible serialization that ignores unknown properties:
 
 ```csharp
+using Excalibur.Dispatch;
+
 // V1 - Original event
 [MessageName("Contoso.Orders.OrderCreated")]
 public record OrderCreated(Guid OrderId, string CustomerId, decimal TotalAmount) : DomainEvent;
@@ -66,19 +68,29 @@ definitions, not two types to register together. Verify that your serializer sup
 default when reading historical payloads without `Currency`.
 
 ```csharp
+using System.Text.Json.Serialization;
+
+using Excalibur.Dispatch;
+
+using Microsoft.Extensions.DependencyInjection;
+
 // Added field; the same stored identity.
 [MessageName("Contoso.Orders.OrderCreated")]
 public record OrderCreated(Guid OrderId, string CustomerId, decimal TotalAmount, string Currency = "USD") : DomainEvent;
 
 // Configure serializer to handle schema evolution
-services.AddJsonSerialization(options =>
+public static class OrderSerializationRegistration
 {
-    options.ConfigureSerializer = json =>
-    {
-        // Ignore unknown properties when deserializing
-        json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip;
-    };
-});
+    public static IServiceCollection Configure(IServiceCollection services) =>
+        services.AddJsonSerialization(options =>
+        {
+            options.ConfigureSerializer = json =>
+            {
+                // Ignore unknown properties when deserializing
+                json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip;
+            };
+        });
+}
 ```
 
 ### Strong Schema (Message Upcasters)
@@ -86,6 +98,9 @@ services.AddJsonSerialization(options =>
 Transform old events to new schema during loading using the upcasting pipeline:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model.ValueObjects;
+
 // V1 event (stored in database)
 [MessageName("Contoso.Orders.OrderCreatedV1")]
 public record OrderCreatedV1 : DomainEvent, IVersionedMessage
@@ -166,6 +181,8 @@ data was written under. Nothing is derived from the CLR type, so the upcaster kn
 read from the name alone:
 
 ```csharp
+using Excalibur.Dispatch;
+
 [MessageName("Contoso.Orders.OrderCreatedV1")]
 public record OrderCreatedV1 : DomainEvent, IVersionedMessage
 {
@@ -194,7 +211,7 @@ the message is called, you want an alias rather than a new type — see
 
 All versioned events must implement this interface:
 
-```csharp
+```csharp ignore
 public interface IVersionedMessage
 {
     /// <summary>
@@ -214,7 +231,7 @@ public interface IVersionedMessage
 
 Transform old events to new schema:
 
-```csharp
+```csharp ignore
 public interface IMessageUpcaster<in TOld, out TNew>
     where TOld : IDispatchMessage, IVersionedMessage
     where TNew : IDispatchMessage, IVersionedMessage
@@ -230,6 +247,8 @@ public interface IMessageUpcaster<in TOld, out TNew>
 ### Adding Fields
 
 ```csharp
+using Excalibur.Dispatch;
+
 // Safe - add optional fields with defaults
 [MessageName("Contoso.Orders.OrderCreated")]
 public record OrderCreated(
@@ -244,6 +263,10 @@ public record OrderCreated(
 ### Renaming Fields
 
 ```csharp
+using System.Text.Json.Serialization;
+
+using Excalibur.Dispatch;
+
 // Use JSON property name for backward compatibility
 [MessageName("Contoso.Orders.OrderCreated")]
 public record OrderCreated(
@@ -257,6 +280,9 @@ public record OrderCreated(
 ### Changing Types
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model.ValueObjects;
+
 // V1: decimal
 [MessageName("Contoso.Orders.OrderCreatedV1")]
 public record OrderCreatedV1 : DomainEvent, IVersionedMessage
@@ -399,13 +425,32 @@ services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
 Update aggregate to handle all versions:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+using Excalibur.Domain.Model.ValueObjects;
+
 [MessageName("Order")]
-public class Order : AggregateRoot<Guid>
+public class Order : AggregateRoot<Order, Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
     public Money Total { get; private set; } = default!;
 
-    private Order() { }
+    // Public and parameterless: AggregateRoot<TAggregate, TKey> constrains TAggregate to new(), because
+    // replay rehydrates the aggregate before any event has been applied.
+    public Order() { }
+
+    public static Order Create(Guid orderId, string customerId)
+    {
+        var order = new Order();
+        order.RaiseEvent(new OrderCreated
+        {
+            OrderId = orderId,
+            CustomerId = customerId,
+            Total = Money.USD(0m),
+        });
+
+        return order;
+    }
 
     protected override bool ApplyEventInternal(IDomainEvent @event)
     {
@@ -435,6 +480,11 @@ public class Order : AggregateRoot<Guid>
 ## Testing Event Versioning
 
 ```csharp
+using Excalibur.EventSourcing;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+using Xunit;
+
 public class EventVersioningTests
 {
     [Fact]
@@ -467,7 +517,7 @@ public class EventVersioningTests
         var services = new ServiceCollection();
         services.AddExcalibur(excalibur => excalibur.AddEventSourcing(builder =>
         {
-            builder.UseEventStore<InMemoryEventStore>();
+            builder.UseInMemory();
             builder.AddRepository<Order, Guid>();
             builder.AddUpcastingPipeline(upcasting =>
             {

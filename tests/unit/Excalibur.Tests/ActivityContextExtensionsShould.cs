@@ -173,10 +173,11 @@ public sealed class ActivityContextExtensionsShould
 	[Fact]
 	public void CorrelationIdShouldReturnValueWhenCorrelationIdExists()
 	{
-		// Arrange
-		var expectedGuid = Guid.NewGuid();
+		// Arrange — a non-GUID identifier, because the accessor must pass through whatever the context
+		// carries. A GUID-shaped fixture would also pass against an implementation that parsed it.
+		const string Expected = "order-abc-123";
 		var correlationId = A.Fake<ICorrelationId>();
-		_ = A.CallTo(() => correlationId.Value).Returns(expectedGuid);
+		_ = A.CallTo(() => correlationId.Value).Returns(Expected);
 		_ = A.CallTo(() => _activityContext.GetValue(nameof(ActivityContextExtensions.CorrelationId), default(ICorrelationId)))
 			.Returns(correlationId);
 
@@ -184,7 +185,7 @@ public sealed class ActivityContextExtensionsShould
 		var result = _activityContext.CorrelationId();
 
 		// Assert
-		result.ShouldBe(expectedGuid);
+		result.ShouldBe(Expected);
 	}
 
 	[Fact]

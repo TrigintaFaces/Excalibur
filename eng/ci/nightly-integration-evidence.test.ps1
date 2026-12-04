@@ -119,10 +119,25 @@ public sealed class Cases : IClassFixture<Cleanup>
     }
 }
 '@ | Set-Content (Join-Path $directory 'Cases.cs')
+    # The log tail is in the message on purpose. Both throws used to name only $directory, which is a
+    # temp path the runner deletes, so a fixture restore that failed on CI left NOTHING to diagnose from:
+    # measured on the nightly run of 2026-12-04, where "Fixture restore failed: <temp>" was the whole
+    # story, the step that follows was skipped, and the three evidence REFUSEs downstream all described
+    # the absence rather than the cause. A restore failure here is usually environmental -- a feed or a
+    # cold package cache -- which is exactly the case where the next reader needs the actual error and
+    # cannot re-run the moment that produced it.
     & $dotnet restore $project --configfile $fixtureNuGetConfig --packages $PackageCache -p:NuGetAudit=false *> (Join-Path $directory 'restore.log')
-    if ($LASTEXITCODE -ne 0) { throw "Fixture restore failed: $directory" }
+    if ($LASTEXITCODE -ne 0) {
+        $log = Join-Path $directory 'restore.log'
+        $tail = if (Test-Path $log) { (Get-Content $log -Tail 25) -join "`n" } else { '(no restore.log was written)' }
+        throw "Fixture restore failed: $directory`n--- restore.log (last 25 lines) ---`n$tail"
+    }
     & $dotnet build $project -c Release --no-restore -warnaserror *> (Join-Path $directory 'build.log')
-    if ($LASTEXITCODE -ne 0) { throw "Fixture build failed: $directory" }
+    if ($LASTEXITCODE -ne 0) {
+        $log = Join-Path $directory 'build.log'
+        $tail = if (Test-Path $log) { (Get-Content $log -Tail 25) -join "`n" } else { '(no build.log was written)' }
+        throw "Fixture build failed: $directory`n--- build.log (last 25 lines) ---`n$tail"
+    }
 }
 $source = Join-Path $root 'fixture.slnf'
 @{solution=@{path='fixture.sln';projects=$projects}} | ConvertTo-Json -Depth 4 | Set-Content $source

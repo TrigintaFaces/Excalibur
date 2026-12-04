@@ -1156,11 +1156,26 @@ It is provider-agnostic and works with any `ILeaderElection` implementation (SQL
 Ensure only one instance publishes outbox messages:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.LeaderElection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
 public class OutboxPublisher : BackgroundService
 {
     private readonly ILeaderElection _leaderElection;
     private readonly IOutboxProcessor _outbox;
     private readonly ILogger<OutboxPublisher> _logger;
+
+    public OutboxPublisher(
+        ILeaderElection leaderElection,
+        IOutboxProcessor outbox,
+        ILogger<OutboxPublisher> logger)
+    {
+        _leaderElection = leaderElection;
+        _outbox = outbox;
+        _logger = logger;
+    }
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {

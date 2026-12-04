@@ -86,9 +86,15 @@ public sealed class RedisAppendRetryWitnessShould(RedisEventStoreContainerFixtur
         await using var connection = await ConnectionMultiplexer.ConnectAsync(fixture.ConnectionString);
         var store = Store(connection);
         var stream = Guid.NewGuid().ToString("N");
-        IDomainEvent[] events = [E(stream, "A|B"), E(stream, "C\"\n")];
+        // The newline and quote sit INSIDE each id rather than at its end. A stream-key part may not carry
+        // leading or trailing whitespace -- it is refused, not trimmed -- and a newline is whitespace, so
+        // the old "C\"\n" would now be rejected before the receipt is ever composed and this arm would
+        // stop testing escaping at all. Interior whitespace is explicitly legitimate
+        // (StreamIdentity: "order 1" round-trips), so the separator and escape ambiguity this arm exists
+        // for is unchanged while the ids became legal.
+        IDomainEvent[] events = [E(stream, "A|B"), E(stream, "C\"\nD")];
         (await store.AppendAsync(stream, "Retry", events, -1, CancellationToken.None)).Outcome.ShouldBe(AppendOutcome.Committed);
-        (await store.AppendAsync(stream, "Retry", [E(stream, "A"), E(stream, "B|C\"\n")], -1, CancellationToken.None)).Outcome.ShouldBe(AppendOutcome.ConcurrencyConflict);
+        (await store.AppendAsync(stream, "Retry", [E(stream, "A"), E(stream, "B|C\"\nD")], -1, CancellationToken.None)).Outcome.ShouldBe(AppendOutcome.ConcurrencyConflict);
         (await store.AppendAsync(stream, "Retry", events, -1, CancellationToken.None)).Outcome.ShouldBe(AppendOutcome.AlreadyCommitted);
     }
 

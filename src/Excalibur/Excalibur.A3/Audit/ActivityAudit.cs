@@ -68,7 +68,10 @@ public class ActivityAudit<TRequest, TResponse> : IActivityAudited
 		ActivityName = MessageNameHelper.GetDeclaredName(request.GetType()) ?? request.GetType().Name;
 		ApplicationName = context.ApplicationName() ?? "Unknown";
 		ClientAddress = context.ClientAddress();
-		CorrelationId = context.CorrelationId() ?? Guid.Empty;
+		// Null when the request carried no correlation id, which the audit column stores as NULL. It used
+		// to coalesce to Guid.Empty, so "this request had no correlation id" and "its correlation id was
+		// the empty GUID" were one value to an auditor reading the row.
+		CorrelationId = context.CorrelationId();
 		Exception = null;
 		Login = OrSystem(accessToken?.Login);
 		Request = request;
@@ -135,7 +138,7 @@ public class ActivityAudit<TRequest, TResponse> : IActivityAudited
 	/// Gets the correlation ID associated with the activity.
 	/// </summary>
 	/// <value> The correlation ID associated with the activity. </value>
-	public Guid CorrelationId { get; init; }
+	public string? CorrelationId { get; init; }
 
 	/// <summary>
 	/// Gets or sets the exception encountered during the activity, if any.

@@ -21,7 +21,7 @@ Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.ApplicationName.init -> vo
 Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.Body.get -> object!
 Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.ClientAddress.get -> string?
 Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.ClientAddress.init -> void
-Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.CorrelationId.get -> System.Guid
+Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.CorrelationId.get -> string?
 Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.CorrelationId.init -> void
 Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.DecorateAsync(System.Func<System.Threading.Tasks.Task<TResponse>!>! activity) -> System.Threading.Tasks.Task<TResponse?>!
 Excalibur.A3.Audit.ActivityAudit<TRequest, TResponse>.EventId.get -> string!
@@ -69,7 +69,7 @@ Excalibur.A3.Audit.Events.ActivityAudited.ApplicationName.get -> string!
 Excalibur.A3.Audit.Events.ActivityAudited.ApplicationName.init -> void
 Excalibur.A3.Audit.Events.ActivityAudited.ClientAddress.get -> string?
 Excalibur.A3.Audit.Events.ActivityAudited.ClientAddress.init -> void
-Excalibur.A3.Audit.Events.ActivityAudited.CorrelationId.get -> System.Guid
+Excalibur.A3.Audit.Events.ActivityAudited.CorrelationId.get -> string?
 Excalibur.A3.Audit.Events.ActivityAudited.CorrelationId.init -> void
 Excalibur.A3.Audit.Events.ActivityAudited.Exception.get -> string?
 Excalibur.A3.Audit.Events.ActivityAudited.Exception.init -> void
@@ -88,12 +88,12 @@ Excalibur.A3.Audit.Events.ActivityAudited.UserId.init -> void
 Excalibur.A3.Audit.Events.ActivityAudited.UserName.get -> string!
 Excalibur.A3.Audit.Events.ActivityAudited.UserName.init -> void
 Excalibur.A3.Audit.Events.IActivityAudited
-Excalibur.A3.Audit.Events.IActivityAudited.CorrelationId.get -> System.Guid
+Excalibur.A3.Audit.Events.IActivityAudited.CorrelationId.get -> string?
 Excalibur.A3.Audit.Events.IActivityAudited.CorrelationId.init -> void
 Excalibur.A3.Audit.Events.IAuditContext
 Excalibur.A3.Audit.Events.IAuditContext.ClientAddress.get -> string?
 Excalibur.A3.Audit.Events.IAuditContext.ClientAddress.init -> void
-Excalibur.A3.Audit.Events.IAuditContext.CorrelationId.get -> System.Guid
+Excalibur.A3.Audit.Events.IAuditContext.CorrelationId.get -> string?
 Excalibur.A3.Audit.Events.IAuditContext.CorrelationId.init -> void
 Excalibur.A3.Audit.Events.IAuditContext.Login.get -> string?
 Excalibur.A3.Audit.Events.IAuditContext.Login.init -> void

@@ -33,10 +33,15 @@
       <_Parameter1>Excalibur.Dispatch.AgentTools.Tests</_Parameter1>
     </AssemblyAttribute>
   </ItemGroup>
-  <ItemGroup>
-    <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
-    <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
-  </ItemGroup>
+  <!--
+    AnalyzerReleases.Shipped.md and AnalyzerReleases.Unshipped.md are NOT listed as AdditionalFiles
+    here on purpose. Both files exist and are picked up by default; adding them explicitly included
+    them twice, which the Roslyn workspace reports as "Duplicate source file ... in project", and an
+    incomplete workspace makes RepositoryChecks REFUSE (exit 2, "Incomplete workspace cannot certify
+    repository policies") rather than report what it found. The sibling
+    Excalibur.Dispatch.SourceGenerators carries no such include and produces no warning, which is the
+    pattern to copy.
+  -->
   <ItemGroup>
     <PackageReference Remove="Microsoft.SourceLink.GitHub" />
     <PackageReference Remove="Microsoft.CodeAnalysis.Analyzers" />

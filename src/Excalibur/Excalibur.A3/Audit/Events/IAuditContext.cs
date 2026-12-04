@@ -19,7 +19,7 @@ public interface IAuditContext
 	/// Gets the correlation ID used to trace the activity across distributed systems or services.
 	/// </summary>
 	/// <value>The correlation ID used to trace the activity across distributed systems or services.</value>
-	Guid CorrelationId { get; init; }
+	string? CorrelationId { get; init; }
 
 	/// <summary>
 	/// Gets the login identifier (e.g., email) of the user performing the activity.
