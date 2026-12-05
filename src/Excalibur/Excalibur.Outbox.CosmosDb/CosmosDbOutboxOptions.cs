@@ -57,8 +57,16 @@ public sealed class CosmosDbOutboxOptions
 	public int MaxRetryAttempts { get; set; } = 9;
 
 	/// <summary>
-	/// Gets or sets the maximum wait time for retry in seconds.
+	/// Gets or sets the maximum cumulative wait, in seconds, spent retrying <b>rate-limited</b> requests.
 	/// </summary>
+	/// <remarks>
+	/// Scoped exactly as <see cref="MaxRetryAttempts"/> is, and the sibling property states that scope
+	/// where this one did not: it is not an overall budget for an operation, and it does not bound a
+	/// retry of any fault other than a rate-limit rejection. A connection failure or a timeout is
+	/// governed by the client's own endpoint retry behaviour, which no setting here reaches — bound such
+	/// an operation with a deadline on the <see cref="System.Threading.CancellationToken"/> you pass to
+	/// the call.
+	/// </remarks>
 	/// <value>Defaults to 30 seconds.</value>
 	[Range(1, int.MaxValue)]
 	public int MaxRetryWaitTimeInSeconds { get; set; } = 30;

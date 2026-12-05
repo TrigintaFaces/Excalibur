@@ -31,6 +31,38 @@ namespace Excalibur.Dispatch;
 /// handler yields at-most-once effects even across a process crash.
 /// </para>
 /// <para>
+/// <b>Bounded by the caller's deadline.</b> Fail-loud is bounded in time <em>by the
+/// <see cref="System.Threading.CancellationToken"/> you pass</em>, and every member here takes one: a
+/// persistence failure is surfaced within the caller's deadline, not merely eventually. An operation that
+/// <em>outlasts a cancelled token</em> violates this guarantee even though it records nothing — the caller
+/// cannot distinguish it from slowness, so nothing downstream ever learns.
+/// </para>
+/// <para>
+/// So the obligation is observance: an implementation MUST observe the token — including across any
+/// internal retry — so that an operation against an unreachable or misbehaving backing store terminates at
+/// the caller's deadline rather than outlasting it. <b>An implementation that ignores the token does not
+/// satisfy this paragraph.</b> Conversely, a caller that passes
+/// <see cref="System.Threading.CancellationToken.None"/> has asked to wait as long as it takes — a
+/// legitimate choice for a reconciliation pass or a startup replay — and an operation that then runs
+/// indefinitely is conforming, not faulty. There is nothing for an implementation to rescue there, and an
+/// implementation that substituted a bound of its own would be overriding a decision this interface gives
+/// the caller.
+/// </para>
+/// <para>
+/// <b>Do not expect a provider's resilience settings to supply the bound instead.</b> They routinely
+/// bound something narrower than the operation while reading as though they bound all of it — one
+/// network request rather than the retry sequence around it, or one class of server response rather than
+/// a transport failure. That is not a defect in those settings; it is what per-request and
+/// per-status-code knobs mean. The token is the only bound that spans the whole call.
+/// </para>
+/// <para>
+/// This states a <em>requirement on an implementation</em>, not a claim that every shipped provider has
+/// been demonstrated to meet it. Conformance is asserted by the inbox conformance suite's durability
+/// arm, which bounds the faulted write and reports a store that outlasts its deadline; where a provider
+/// has not been exercised against real infrastructure, the inbox subsystem's architecture document
+/// records that rather than this paragraph asserting it away.
+/// </para>
+/// <para>
 /// <b>Ownership.</b> Every member here resolves <c>(messageId, handlerType)</c> <em>within the caller's
 /// current tenant scope</em>. That scope is ambient rather than a parameter — no method on this interface
 /// takes a tenant argument — so the logical dedup identity is <c>(tenant scope, messageId, handlerType)</c>.

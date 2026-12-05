@@ -3,6 +3,8 @@
 
 using Excalibur.Dispatch;
 
+using Tests.Shared.Infrastructure;
+
 namespace Tests.Shared.Conformance.Inbox;
 
 /// <summary>
@@ -1022,12 +1024,29 @@ public abstract class InboxStoreConformanceTestBase : IAsyncLifetime
 	/// client, which would return whatever it was told rather than reproduce a server's rejection.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// The base default throws rather than skip: a provider that has not wired real fault injection fails
 	/// <see cref="ThrowNotNoOpOnPersistenceFailure"/> loudly (RED-by-construction) instead of silently
 	/// passing an arm it never actually ran. Override this together with
 	/// <see cref="RemovePersistenceFaultAsync"/> to wire the arm for a real provider; override
 	/// <see cref="ThrowNotNoOpOnPersistenceFailure"/> itself only for a store with no external persistence
 	/// layer to fault (the in-memory store).
+	/// </para>
+	/// <para>
+	/// THE FAULT MUST PRODUCE A <b>TERMINAL</b> FAILURE, NOT A RETRIABLE ONE, and this is the obligation
+	/// that was missing while the other three were stated. A fault the provider's client classifies as
+	/// transient and retries without a time bound is not a fault — it is a delay, and the arm reports it
+	/// as <c>HUNG</c> rather than as a passing or failing durability check. Where the client retries by
+	/// default, either configure the fault client so it cannot (the Firestore deriver caps its expiration
+	/// and disables retry) or produce a rejection the client treats as terminal.
+	/// </para>
+	/// <para>
+	/// A severed route is the case that catches people, because it looks like the most decisive fault
+	/// available and is the least bounded: each attempt is refused in roughly no time, so a per-attempt
+	/// response timeout cannot bound a loop whose attempts are free, and a rate-limit retry setting is
+	/// never consulted because a refused connection is not a rate-limit rejection. Verify the fault
+	/// terminates rather than assuming it does.
+	/// </para>
 	/// </remarks>
 	protected virtual Task InjectPersistenceFaultAsync() =>
 		throw new NotSupportedException(
@@ -1048,6 +1067,49 @@ public abstract class InboxStoreConformanceTestBase : IAsyncLifetime
 			$"{nameof(InjectPersistenceFaultAsync)}.");
 
 	/// <summary>
+	/// Gets the deadline this suite puts on the <see cref="CancellationToken"/> it hands the faulted
+	/// write in <see cref="ThrowNotNoOpOnPersistenceFailure"/>.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The bound lives on the TOKEN rather than on a provider setting, because that is where
+	/// <see cref="IInboxStore"/> puts it and where the BCL puts it: no first-party async API promises an
+	/// intrinsic wall-clock bound, and a provider's own resilience knobs commonly bound something
+	/// narrower than the operation (one request, or one class of status code) while reading as though
+	/// they bound the whole call.
+	/// </para>
+	/// <para>
+	/// Defaults to <see cref="TestTimeouts.Integration"/>, so it scales with
+	/// <c>TEST_TIMEOUT_MULTIPLIER</c> on a slow agent. Override it only for a provider that genuinely
+	/// needs longer under fault, and say why — shortening it is how a conforming store gets a false
+	/// <c>HUNG</c> verdict.
+	/// </para>
+	/// </remarks>
+	protected virtual TimeSpan DurabilityFaultDeadline => TestTimeouts.Integration;
+
+	/// <summary>
+	/// Gets how much longer than <see cref="DurabilityFaultDeadline"/> this suite waits before declaring
+	/// the call <c>HUNG</c>.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// THIS IS NOT PADDING, and sizing it too small is a false-failure generator. A client is entitled to
+	/// observe a cancellation only at its next safe point rather than instantly — the one provider
+	/// measured hanging here documents exactly that, in its own words: <em>"the operation might not
+	/// cancel exactly when the time defined in the cancellation is up. Instead, after the time is up, it
+	/// cancels when it's safe to do so."</em> So the grace must comfortably exceed the longest single
+	/// request a deriver's own configuration allows, or a CONFORMING store that is mid-request when the
+	/// deadline fires is reported as hung.
+	/// </para>
+	/// <para>
+	/// The largest per-request timeout configured by any deriver in this tree is 20 seconds, so the
+	/// default is deliberately a whole <see cref="TestTimeouts.Integration"/> on top rather than a few
+	/// seconds. Raise it in a deriver that configures a longer per-request timeout than that.
+	/// </para>
+	/// </remarks>
+	protected virtual TimeSpan DurabilityFaultHangGrace => TestTimeouts.Integration;
+
+	/// <summary>
 	/// SAFETY + LIVENESS: <see cref="IInboxStore"/>'s durability fault model
 	/// (<see cref="IInboxStore"/> XML docs, "Durability fault model") requires that a persistence failure
 	/// on <see cref="IInboxStore.CreateEntryAsync"/> surface as a thrown exception and leave nothing
@@ -1064,13 +1126,92 @@ public abstract class InboxStoreConformanceTestBase : IAsyncLifetime
 		await InjectPersistenceFaultAsync().ConfigureAwait(false);
 		try
 		{
-			// SAFETY: the write must throw, not return successfully having recorded nothing.
-			_ = await Should.ThrowAsync<Exception>(
-				() => Store.CreateEntryAsync(
-						messageId, handlerType, "FaultMessageType", [1],
-						new Dictionary<string, object>(StringComparer.Ordinal), CancellationToken.None)
-					.AsTask())
-				.ConfigureAwait(false);
+			// SAFETY + the LIVENESS half of the guarantee, in one call.
+			//
+			// The deadline is on the TOKEN, which is where IInboxStore puts the bound. That is a claim
+			// about the CONTRACT, not about defaults: several first-party clients do carry a finite
+			// default (an HTTP client's overall timeout, a database command timeout), and what none of
+			// them promises is that the bound spans a whole operation including its retries. A
+			// provider's own resilience settings routinely bound something narrower -- one request, or
+			// one class of server response -- while reading as though they bound the call.
+			//
+			// Superseded, quoted so a reader who absorbed it recognises it: this call passed
+			// `CancellationToken.None` and was wrapped in `Should.ThrowAsync<Exception>`. BOTH halves had
+			// to go, and the FIRST one is the whole story: with no deadline on the token there was no
+			// bound for any store to observe, so a store whose client retries a transport failure spun
+			// forever and `--blame-hang-timeout` aborted the ENTIRE run -- one unterminating call
+			// silencing every other arm rather than failing its own. **That was a defect in this arm,
+			// not a finding about any provider.** An unbounded token means an unbounded wait on every
+			// substrate, so the old measurement could not have detected whether a store honours a
+			// deadline; it never set one. And `Should.ThrowAsync<Exception>` would CATCH the hung verdict
+			// below and report it as a pass, because the verdict is itself an exception.
+			// deadline-ok: this deadline is DELIBERATELY shorter than the WaitAsync below, and the
+			// ordering is the design rather than an oversight. The token's deadline is the bound the
+			// contract specifies and the one a conforming store terminates on; the longer wait is only a
+			// backstop for a store that ignores it. Inverting them would make the backstop fire first and
+			// the arm could never observe a conforming cancellation at all.
+			using var deadline = new CancellationTokenSource(DurabilityFaultDeadline);
+			var faulted = Store.CreateEntryAsync(
+					messageId, handlerType, "FaultMessageType", [1],
+					new Dictionary<string, object>(StringComparer.Ordinal), deadline.Token)
+				.AsTask();
+
+			var returnedSuccessfully = false;
+			try
+			{
+				_ = await faulted.WaitAsync(DurabilityFaultDeadline + DurabilityFaultHangGrace)
+					.ConfigureAwait(false);
+				returnedSuccessfully = true;
+			}
+			catch (TimeoutException ex) when (!faulted.IsCompleted)
+			{
+				// THE GUARD IS LOAD-BEARING, not defensive. A store may throw a TimeoutException OF ITS
+				// OWN (a command timeout, a server-selection timeout) and that is a loud failure, which
+				// is the conforming outcome. Only a TimeoutException raised while the call is still
+				// RUNNING is this suite's own budget expiring.
+				//
+				// Cancelling again cannot help: the branch's own hypothesis is that the call ignored the
+				// deadline already on its token. So abandon it -- but OBSERVE its eventual fault, so an
+				// unobserved task exception cannot later take down the test host and convert this named
+				// failure back into the whole-run abort this bound exists to prevent.
+				//
+				// DECLARED LEAK: the abandoned operation runs for the remaining life of the test host,
+				// and this does not dispose of it. That is accepted rather than unnoticed -- the arm has
+				// already failed, the store is by hypothesis not listening to anything, and the
+				// alternative is blocking the suite on a call that has proven it will not return.
+				_ = faulted.ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+
+				throw new InvalidOperationException(
+					$"{GetType().Name} HUNG: CreateEntryAsync under an injected persistence fault neither "
+					+ $"returned nor threw within {DurabilityFaultDeadline + DurabilityFaultHangGrace}, and "
+					+ $"did not observe the {DurabilityFaultDeadline} deadline on the CancellationToken it "
+					+ "was given. That violates IInboxStore's durability fault model, which requires a "
+					+ "persistence failure to surface within a finite time: a caller cannot distinguish an "
+					+ "unterminating write from a slow one, so nothing downstream ever learns. Either the "
+					+ $"store ignores its token, or {nameof(InjectPersistenceFaultAsync)} produced a "
+					+ "RETRIABLE fault rather than a terminal one -- see its remarks for the obligation.",
+					ex);
+			}
+			catch (Exception ex) when (ex is not ArgumentException)
+			{
+				// The conforming outcome: the write was LOUD. An OperationCanceledException from the
+				// deadline counts, and deliberately so -- the guarantee is that a failure surfaces within
+				// the caller's bound, not that the store fails fast of its own accord. The read-back below
+				// is what keeps that non-vacuous: a store that terminates loudly having written a partial
+				// row still fails this arm.
+				//
+				// ArgumentException IS EXCLUDED, and the exclusion is load-bearing rather than tidy. The
+				// interface documents it for a malformed messageId, handlerType or payload -- so on this
+				// path it means THE FIXTURE IS WRONG, not that a store surfaced a persistence failure.
+				// Swallowing it let a harness bug satisfy every assertion in this arm: the write "threw",
+				// nothing was persisted because nothing was attempted, and the post-repair write then
+				// succeeded normally. A green arm that never reached the store at all. ArgumentNullException
+				// and ArgumentOutOfRangeException derive from it, so this one clause covers all three.
+			}
+
+			returnedSuccessfully.ShouldBeFalse(
+				"CreateEntryAsync must throw under a persistence fault, never return successfully having "
+				+ "recorded nothing -- a silent no-op converts at-least-once delivery into message loss");
 		}
 		finally
 		{

@@ -55,14 +55,35 @@ if (-not $PackageCache) {
 # fine seconds earlier. The cache stays first so a populated one still serves the restore offline;
 # nuget.org makes a wrong or empty cache cost latency instead of a false RED. Every other step in this
 # job already restores from nuget.org, so this adds no dependency the job did not already have.
+#
+# THE CACHE SOURCE IS OMITTED WHEN ITS DIRECTORY DOES NOT EXIST, and that is the one case the paragraph
+# above does NOT cover. It reasoned about a cache that is WRONG or EMPTY, both of which fall through to
+# nuget.org. An ABSENT one does not fall through: NuGet rejects a local source that is not a directory
+# with NU1301 before it looks up any package, so listing one is fatal however many working sources sit
+# beside it. Measured 2026-12-05, both arms, same project and same non-existent --packages destination:
+#   absent local source listed beside nuget.org  -> exit 1, NU1301
+#   same restore with that source omitted        -> exit 0, destination created by NuGet
+# The second arm is why only the SOURCE is conditional and `--packages $PackageCache` below is not: a
+# non-existent restore DESTINATION is created rather than refused, so the fixture still lands in the
+# cache this script resolved. Omitting a directory that does not exist cannot lose a package -- it can
+# serve none -- which is what makes this eliminate the failure class rather than move it.
+#
+# This was the whole nightly dispatch job on 2026-12-05: the fixture restore failed NU1301 on
+# /home/runner/.nuget/packages, so this control threw, the step that runs the integration tests never
+# started, and the three evidence REFUSEs after it each correctly reported an absence they did not cause.
+# Four restore failures have now been fixed here in sequence (NU1101, NU1101, NU1100, NU1301). If a
+# fifth arrives, it is the substrate: stop patching the source list and rule on whether this control
+# needs a real NuGet restore at all.
 $fixtureNuGetConfig = Join-Path $root 'NuGet.Config'
+$cacheSource = if (Test-Path -LiteralPath $PackageCache -PathType Container) {
+    "    <add key=`"fixture-cache`" value=`"$PackageCache`" />`n"
+} else { '' }
 @"
 <?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>
     <clear />
-    <add key="fixture-cache" value="$PackageCache" />
-    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+$cacheSource    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
   </packageSources>
 </configuration>
 "@ | Set-Content -LiteralPath $fixtureNuGetConfig

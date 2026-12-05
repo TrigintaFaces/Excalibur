@@ -161,8 +161,39 @@ public sealed class CosmosDbInboxStoreConformanceShould : InboxStoreConformanceT
 			HttpClientFactory = () => new HttpClient(_route, disposeHandler: false),
 			Resilience = new CosmosDbClientResilienceOptions
 			{
-				// Bound how long a severed route can be retried, so the durability arm fails fast
-				// instead of spending the default budget on a port that will keep refusing.
+				// THESE DO NOT BOUND A SEVERED ROUTE, and believing they did is what let this arm hang.
+				// Superseded wording, kept so a reader who absorbed it recognises it: "Bound how long a
+				// severed route can be retried, so the durability arm fails fast instead of spending the
+				// default budget on a port that will keep refusing."
+				//
+				// Both map to the client's RATE-LIMIT retry knobs only (HTTP 429) -- see
+				// CosmosDbInboxStore.CreateClientOptions. A refused connection is not a 429, so neither
+				// value is consulted on the faulted path. RequestTimeoutInSeconds is honest and still
+				// irrelevant here: it bounds waiting for a RESPONSE, and a refused connection never
+				// waits -- each attempt fails in roughly no time, so a per-attempt timeout cannot bound a
+				// retry loop whose attempts are free. They are kept because they are correct for the
+				// UNFAULTED arms this class also runs, not because they bound the fault.
+				//
+				// WHAT DOES BOUND IT is the deadline the conformance base puts on the CancellationToken it
+				// hands the faulted write, and that is not a workaround -- it is the bound this client's own
+				// vendor documentation specifies. That documentation states the token is used across the
+				// entire operation including every retry, states that the per-request timeout is
+				// per-request and NOT end-to-end, and names no setting at all that caps a connectivity
+				// retry sequence. So no provider-side knob is being neglected here.
+				//
+				// AND BE CAREFUL WHAT YOU CONCLUDE FROM THE HANG THIS ARM USED TO PRODUCE. It was caused
+				// by the arm passing CancellationToken.None, which is no bound at all -- and this store
+				// DOES propagate the token it is given (CreateEntryAsync receives it; CreateItemAsync is
+				// handed it). So nothing was ever cancelled on the faulted path, and that measurement
+				// could not have shown whether this client honours a deadline, because it never set one.
+				// Whether it does is a documented expectation here and an UNVERIFIED one: the first
+				// bounded run against the real emulator settles it, and the verdict it prints says which.
+				//
+				// One consequence for anyone editing this deriver: the base allows a grace period after the
+				// deadline, because this client is documented as cancelling "when it is safe to do so"
+				// rather than instantly. RequestTimeoutInSeconds below is 20s and the base's default grace
+				// is longer than that, so no override is needed -- but raising this timeout past the grace
+				// would make a CONFORMING store look hung.
 				MaxRetryAttempts = 0,
 				MaxRetryWaitTimeInSeconds = 1,
 				RequestTimeoutInSeconds = 20,
