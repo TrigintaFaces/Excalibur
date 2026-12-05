@@ -261,7 +261,19 @@ jobs:
             "--exporters", "json", "html", "csv",
             "--artifacts", "./BenchmarkDotNet.Artifacts",
             "--iterationCount", "3",
-            "--warmupCount", "1"
+            "--warmupCount", "1",
+            # BenchmarkDotNet's default build timeout is 2 minutes, and that is not enough here for any
+            # benchmark whose job is OUT-OF-PROCESS: BDN generates a boilerplate project that restores
+            # and compiles the whole referenced graph (~28 projects) before it can measure anything.
+            # MessageContextBenchmarks is such a benchmark -- [SimpleJob(RuntimeMoniker.HostProcess)] --
+            # and it is pulled into this leg by *HotPath* matching its METHOD name, not its class.
+            # Measured on 2026-12-03: it hit "The configured timeout 00:02:00 was reached!" on
+            # windows-latest and macos-latest, while ubuntu finished inside it. BDN then reports the
+            # benchmark as NA with Statistics: null and STILL EXITS 0, so the leg went green and only
+            # perf-report.ps1 caught it, as "Statistics.N must be a JSON number" -- a message about the
+            # symptom. Raising the bound keeps the measurement honest; it does not paper over a hang,
+            # because a build that genuinely wedges now fails at 10 minutes instead of 2.
+            "--buildTimeout", "600"
           )
 
           if ("${{ matrix.os }}" -eq "windows-latest") {

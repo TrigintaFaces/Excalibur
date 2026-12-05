@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -25,11 +26,17 @@ public sealed class MultiTenantSampleShould(SqlServerEventStoreContainerFixture 
         await using var us = await SqlServerIdentityTestDatabase.CreateAsync(fixture.ConnectionString);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         var sample = SampleDirectory();
-#if DEBUG
-        const string configuration = "Debug";
-#else
-        const string configuration = "Release";
-#endif
+
+        // The sample builds under the same configuration as this test assembly, so the directory
+        // name is a property of this build. Read it from the assembly rather than branching on a
+        // compile-time symbol: a conditional here compiles the file to two different syntaxes, and
+        // only one of them is ever evaluated, so neither can be certified. Asserted rather than
+        // defaulted -- guessing a configuration would look for the sample in a directory that does
+        // not exist and report it as a missing build.
+        var configuration = typeof(MultiTenantSampleShould).Assembly
+            .GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration
+            ?? throw new InvalidOperationException(
+                "The test assembly must carry AssemblyConfigurationAttribute to locate the sample build.");
         var assembly = Path.Combine(sample, "bin", configuration, "net10.0", "MultiTenantEventSourcing.dll");
         File.Exists(assembly).ShouldBeTrue("The project reference must build the actual sample.");
         var start = new ProcessStartInfo("dotnet")

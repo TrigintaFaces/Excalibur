@@ -108,13 +108,22 @@ internal static partial class Probe
 				await InboxStrictAsync().ConfigureAwait(false);
 			}
 
-#if !PROBE_WITHOUT_OUTBOX_REGISTRATION
 			if (mode is "all" or "outbox")
 			{
-				await OutboxAsync().ConfigureAwait(false);
+				if (_ownedClientOutbox is { } ownedClientOutbox)
+				{
+					await ownedClientOutbox().ConfigureAwait(false);
+				}
+				else if (mode is "outbox")
+				{
+					// The executable published without the outbox registration excludes this family on
+					// purpose. Say so instead of falling through to a pass over zero checks, which is
+					// the shape of a check that cannot fail.
+					Console.WriteLine("FAIL: this executable excludes the owned-client outbox family; mode outbox cannot run here");
+					return 1;
+				}
 			}
 
-#endif
 			if (mode is "all" or "outboxshared")
 			{
 				await OutboxSharedAsync().ConfigureAwait(false);

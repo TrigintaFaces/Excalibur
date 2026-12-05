@@ -593,6 +593,43 @@ def self_test():
         arms += 1
         fails += rc != 0
 
+        # --prune-stale, BOTH halves in one arm. The liveness half (it removes the dead verdict) is
+        # the obvious one; the SAFETY half (it keeps the live verdict) is the load-bearing one,
+        # because a prune that simply emptied the file would also return the gate to green and no
+        # arm asserting only "stale is gone" could tell those two outcomes apart.
+        _write(baseline_path, {"suppressions": [row]})
+        _write(classification_path, {"classifications": [
+            entry,
+            {"file": "src/Gone.cs", "warningId": "IL2026", "justification": "suppression deleted",
+             "verdict": "PROVABLY-SAFE", "demonstratedBy": "test"}]})
+        rc_prune = prune_stale(baseline_path, classification_path)
+        pruned, _ = _load(classification_path)
+        survivors = [(e.get("file"), e.get("warningId")) for e in pruned.get("classifications", [])]
+        rc_after = check(baseline_path, classification_path, quiet=True,
+                         unproven_baseline_path=unproven_path)
+        ok = rc_prune == 0 and survivors == [("src/A.cs", "IL2026")] and rc_after == 0
+        print("  PASS  --prune-stale drops the dead verdict, keeps the live one, and clears check"
+              if ok else "  FAIL  prune={} survivors={} check={}, expected 0 / [A.cs IL2026] / 0"
+                   .format(rc_prune, survivors, rc_after))
+        arms += 1
+        fails += not ok
+
+        # An EMPTY baseline makes every verdict look stale. Pruning against one would delete the
+        # whole file and exit 0 -- the cheapest route to a green gate, destroying exactly what the
+        # gate protects. It must REFUSE and leave the file untouched. Both asserted: the exit code
+        # AND that the entry is still on disk, because a REFUSE that had already written is no
+        # refusal.
+        _write(baseline_path, {"suppressions": []})
+        _write(classification_path, {"classifications": [entry]})
+        rc_refuse = prune_stale(baseline_path, classification_path)
+        survived, _ = _load(classification_path)
+        intact = len(survived.get("classifications", [])) == 1
+        ok = rc_refuse == 2 and intact
+        print("  PASS  --prune-stale REFUSES an empty baseline and leaves the file intact" if ok
+              else "  FAIL  returned {}, intact={}, expected 2 / True".format(rc_refuse, intact))
+        arms += 1
+        fails += not ok
+
     if fails:
         print("self-test: {} of {} arm(s) FAILED".format(fails, arms))
         return 1
@@ -600,6 +637,49 @@ def self_test():
     # arm left it reporting nine -- a self-test whose own summary cannot count the arms it ran is
     # the unearned green this gate exists to make impossible, printed by the gate about itself.
     print("self-test: {}/{} arms pass".format(arms, arms))
+    return 0
+
+
+def prune_stale(baseline_path=BASELINE, classification_path=CLASSIFICATION):
+    """Deletes classification entries whose (file, warningId, justification) is gone from the baseline.
+
+    A stale entry is a verdict about a suppression that NO LONGER EXISTS at that key: the
+    suppression was deleted, its file was deleted, or its justification text was rewritten.
+    Staleness is not the undecided population and cannot be ratcheted -- it does not shrink over
+    time, it is simply wrong -- so `check` fails on it outright. The floor had
+    --write-unproven-baseline to clear its dead rows and stale verdicts had NO command at all, so
+    the only route back to green was hand-editing a several-hundred-entry JSON file. That
+    asymmetry is what this closes.
+
+    IT DELETES VERDICTS, so what it deliberately does NOT do matters as much: it never re-keys a
+    verdict onto a row whose justification was reworded. Carrying a judgment across changed text
+    would assert that a decision made about one justification holds for another -- the unearned
+    verdict this gate exists to refuse. Such a row returns to the not-proven population and is
+    re-decided by a person.
+    """
+    baseline, err = _load(baseline_path)
+    if err:
+        print("REFUSE: baseline {} ({}).".format(_display_path(baseline_path), err), file=sys.stderr)
+        return 2
+    classification, err = _load(classification_path)
+    if err:
+        print("REFUSE: classification {} ({}).".format(_display_path(classification_path), err),
+              file=sys.stderr)
+        return 2
+    rows = baseline.get("suppressions", [])
+    # An empty baseline makes EVERY entry read as stale, so pruning against one would delete the
+    # whole classification file and report success. That is the cheapest possible route to a green
+    # gate and it destroys the judgments the gate exists to protect, so it REFUSES instead.
+    if not rows:
+        print("REFUSE: baseline has no rows; every verdict would read as stale.", file=sys.stderr)
+        return 2
+    live = {_key(row) for row in rows}
+    entries = classification.get("classifications", [])
+    kept = [entry for entry in entries if _key(entry) in live]
+    classification["classifications"] = kept
+    _write(classification_path, classification)
+    print("pruned {}: {} stale entr(ies) removed, {} retained"
+          .format(_display_path(classification_path), len(entries) - len(kept), len(kept)))
     return 0
 
 
@@ -650,8 +730,10 @@ if __name__ == "__main__":
         sys.exit(self_test())
     if arg == "--write-unproven-baseline":
         sys.exit(write_unproven_baseline())
+    if arg == "--prune-stale":
+        sys.exit(prune_stale())
     if arg in ("", "--check"):
         sys.exit(check())
-    print("usage: {} [--self-test|--check|--write-unproven-baseline]"
+    print("usage: {} [--self-test|--check|--prune-stale|--write-unproven-baseline]"
           .format(os.path.basename(sys.argv[0])), file=sys.stderr)
     sys.exit(2)

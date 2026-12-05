@@ -1,4 +1,11 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+<!-- Plain SDK plus an explicit FrameworkReference, which is exactly how Excalibur.Dispatch.Hosting.AspNetCore
+     declares itself. A referenced project's FrameworkReference does not flow here for compilation, so this
+     project names it too. What the Web SDK added beyond that was the Razor source generator, and this probe
+     has no Razor, view or static web asset content for it to act on. That generator is built against a newer
+     Roslyn than the repository policy tool hosts, so loading it failed with ReferencesNewerCompiler and
+     refused the entire policy census on behalf of a generator with nothing to generate here. This was the
+     only harness project using the Web SDK. -->
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><IsTestProject>false</IsTestProject><IsPackable>false</IsPackable>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><PublishAot>true</PublishAot><IsAotCompatible>true</IsAotCompatible>
@@ -9,6 +16,21 @@
     <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The implicit usings the Web SDK supplied, copied from its own targets rather than recalled, so this
+         project compiles the same source it did before. System.Net.Http.Json is the one entry omitted:
+         Program.cs imports it explicitly already. Declared here rather than as directives in Program.cs so
+         the entire cost of not using that SDK is visible in one place. -->
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.Hosting.AspNetCore/Excalibur.Dispatch.Hosting.AspNetCore.csproj" />
   </ItemGroup>
 </Project>

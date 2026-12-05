@@ -117,7 +117,8 @@ services.AddExcalibur(excalibur =>
 
 When you need custom Dispatch configuration (transports, middleware), configure Dispatch separately:
 
-```csharp
+<!-- ignore: a numbered fragment -- `services` is the host's collection; the full composable form is in Configuration: Advanced -->
+```csharp ignore
 // 1. Configure Dispatch with transports and middleware
 services.AddDispatch(dispatch =>
 {
@@ -133,9 +134,16 @@ services.AddExcalibur(excalibur =>
         .AddEventSourcing(es => es.UseEventStore<SqlServerEventStore>())
         .AddOutbox(outbox => outbox.UseSqlServer(sql => sql.ConnectionString(connectionString)));
 });
+
+// 3. Receive. The transport registration above publishes; it does not deliver received messages to
+// handlers. Add the pump in whichever service consumes, or an inbound dispatcher under a
+// serverless trigger.
+services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 8);
 ```
 
 Both orderings are safe because all Dispatch registrations use `TryAdd` internally.
+Receiving is covered in full under
+[Receiving messages: the inbound pump](../transports/index.md#receiving-messages-the-inbound-pump).
 
 ## Configuration Sources
 

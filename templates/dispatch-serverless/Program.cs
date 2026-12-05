@@ -46,6 +46,17 @@ var host = new HostBuilder()
 
         services.AddAzureFunctionsServerless();
 
+        // This template is triggered by HTTP and dispatches outward, so it registers no receive path:
+        // the transport above publishes. To consume from a QUEUE trigger instead, register an inbound
+        // dispatcher for the endpoint and hand it the trigger's batch -- it applies the same pipeline
+        // and settlement rules as the long-running pump and tells the trigger what to do with each
+        // message:
+        //
+        //     services.AddTransportInboundDispatcher("orders", consumer => consumer.MaxDeliveryAttempts = 5);
+        //
+        // then resolve ITransportInboundDispatcher by that key in the trigger and call DispatchAsync.
+        // There is no hosted pump on a serverless host: the platform does the receiving.
+
         // OpenTelemetry: one call registers all Dispatch meters + activity sources
         services.AddOpenTelemetry()
             .AddDispatchInstrumentation();

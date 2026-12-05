@@ -433,6 +433,24 @@ live in an assembly the generator does not compile (a third-party or dynamically
 
 Your handlers don't change — only the registration code changes. See [Choosing a Transport](../transports/choosing-a-transport.md) to pick the right broker and [Message Routing](../patterns/routing.md) for the full routing API.
 
+:::caution The code above only *sends*
+
+Routing `CreateOrderAction` to `"rabbitmq"` stops handling it in-process and publishes it to the broker
+instead. Something still has to receive it, and registering the transport does not: it registers a sender
+and a receiver, not a delivery loop. Whichever service handles the message — this one or another — adds the
+inbound pump:
+
+<!-- ignore: a one-call fragment -- `services` is the host's collection, declared by Step 3 above -->
+```csharp ignore
+services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 8);
+```
+
+The pump receives, runs each message through the normal pipeline, and settles it. It refuses to start over
+a transport with no dead-letter destination configured, so set up a dead-letter exchange with it. Full
+behaviour, including the serverless equivalent, is in
+[Receiving messages: the inbound pump](../transports/index.md#receiving-messages-the-inbound-pump).
+:::
+
 ## Recommended Learning Path
 
 | Step | Page | What You'll Learn |

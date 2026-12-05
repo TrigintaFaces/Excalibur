@@ -113,6 +113,16 @@ accept that configuration and report success for operations that do nothing, `Ad
 validation at startup. Publish-only hosts are unaffected.
 :::
 
+:::warning The inbound pump does not run over MQTT
+
+Every other transport can be given a hosted inbound pump — `AddTransportInboundPump` — that delivers
+received messages to your handlers through the normal pipeline. The pump refuses to start over a transport
+that reports no dead-letter destination, and **MQTT never reports one**, so on MQTT the sender and receiver
+below are the whole receive path: retry, dead-lettering and inbox deduplication are yours to arrange. See
+[Receiving messages: the inbound pump](index.md#receiving-messages-the-inbound-pump) for the transports
+that support it.
+:::
+
 ## Using the sender and receiver
 
 The sender and receiver are registered as **keyed** singletons under the transport name. Resolve them with `GetRequiredKeyedService`:

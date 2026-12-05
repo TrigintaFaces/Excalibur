@@ -6,18 +6,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
     <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
-    <WorkflowProvider Condition="'$(WorkflowProvider)' == ''">InMemory</WorkflowProvider>
-    <DefineConstants Condition="'$(WorkflowProvider)' == 'SqlServer'">$(DefineConstants);WORKFLOW_SQLSERVER</DefineConstants>
-    <DefineConstants Condition="'$(WorkflowProvider)' == 'Sqlite'">$(DefineConstants);WORKFLOW_SQLITE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.Sqlite/Excalibur.EventSourcing.Sqlite.csproj" Condition="'$(WorkflowProvider)' == 'Sqlite'" />
-    <None Include="../../../src/Excalibur/Excalibur.EventSourcing.Sqlite/Scripts/001_CreateEventStoreSchema.sql" Link="sqlite-schema.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(WorkflowProvider)' == 'Sqlite'" />
-    <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.SqlServer/Excalibur.EventSourcing.SqlServer.csproj" Condition="'$(WorkflowProvider)' == 'SqlServer'" />
     <ProjectReference Include="../../../src/Excalibur/Excalibur.Workflows/Excalibur.Workflows.csproj" />
     <ProjectReference Include="../../../src/Excalibur/Excalibur.EventSourcing.InMemory/Excalibur.EventSourcing.InMemory.csproj" />
   </ItemGroup>
-  <Target Name="ValidateWorkflowProvider" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(WorkflowProvider)' != 'InMemory' and '$(WorkflowProvider)' != 'SqlServer' and '$(WorkflowProvider)' != 'Sqlite'" Text="WorkflowProvider must be InMemory, SqlServer or Sqlite." />
-  </Target>
 </Project>

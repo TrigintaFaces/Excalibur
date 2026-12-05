@@ -1,8 +1,13 @@
 namespace Company.DispatchWorker.Workers;
 
 /// <summary>
-/// Background worker that processes order-related messages.
+/// Scaffolding for work this service runs on a timer, such as a reconciliation sweep or a cache refresh.
 /// </summary>
+/// <remarks>
+/// This is <b>not</b> how received messages reach your handlers. Broker messages are delivered by the
+/// inbound pump registered in <c>Program.cs</c>, which runs them through the dispatch pipeline; a handler
+/// needs nothing from this class. Delete it if the service has no periodic work of its own.
+/// </remarks>
 public sealed class OrderProcessingWorker : BackgroundService
 {
     private readonly ILogger<OrderProcessingWorker> _logger;

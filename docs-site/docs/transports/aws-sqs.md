@@ -86,6 +86,26 @@ services.AddAwsMessageBus(options =>
 });
 ```
 
+:::note Receiving messages takes one more call
+
+Registering the transport registers its sender and receiver; it does not deliver received messages to your
+handlers. Add the inbound pump for that, or — in a Lambda, where the platform does the receiving — an
+inbound dispatcher:
+
+<!-- ignore: a two-call fragment -- `services` is the host's collection, declared by the Quick Start above -->
+```csharp ignore
+// Long-running host
+services.AddTransportInboundPump("aws-sqs", consumer => consumer.MaxConcurrentMessages = 8);
+
+// AWS Lambda, SQS trigger
+services.AddTransportInboundDispatcher("aws-sqs");
+```
+
+The pump refuses to start over a transport that reports no dead-letter destination, so configure a
+dead-letter queue first. See
+[Receiving messages: the inbound pump](index.md#receiving-messages-the-inbound-pump).
+:::
+
 ## Configuration
 
 ### Fluent Builder Configuration

@@ -133,6 +133,23 @@ semantics; a queue mapping does not make their publication exclusive to that que
 Mapping configuration is captured at registration. Configure mappings before completing the
 registration callback; later mutations of a retained builder do not alter the publisher's routes.
 
+:::note Receiving messages takes one more call
+
+Registering the transport registers its sender and receiver; it does not deliver received messages to your
+handlers. Add the inbound pump for that:
+
+<!-- ignore: a one-call fragment -- `services` is the host's collection, declared by the Quick Start above -->
+```csharp ignore
+services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 8);
+```
+
+The pump refuses to start over a transport that reports no dead-letter destination, so configure a
+dead-letter exchange first. The alternative is to drive `ITransportSubscriber` yourself — see
+[Acknowledgment Behavior](#acknowledgment-behavior) below — which leaves retry, dead-lettering and inbox
+deduplication to you. See
+[Receiving messages: the inbound pump](index.md#receiving-messages-the-inbound-pump).
+:::
+
 ## Transport Security
 
 The transport refuses to build a connection that would carry your credentials and message payloads in

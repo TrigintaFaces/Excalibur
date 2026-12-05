@@ -88,6 +88,12 @@ services.AddDispatch(dispatch =>
 			// posture explicitly. Against a real broker, delete this line and use an 'amqps://'
 			// connection string or UseSsl().
 			.RequireTls(false));
+
+	// Stages dispatched messages into the outbox registered above instead of publishing them inline,
+	// which is what makes the store a reliability boundary rather than an unused table. AddOutbox
+	// registers the store only -- an event-sourcing repository writes to it directly, but a host that
+	// dispatches through the pipeline needs this middleware for anything to be staged.
+	_ = dispatch.UseOutbox();
 });
 
 // Register event types so the serializer resolves them without an assembly scan.
@@ -101,6 +107,11 @@ services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 {
 	outbox.UseSqlServer(sql =>
 		sql.ConnectionString("Server=localhost;Database=EventStore;Trusted_Connection=true;TrustServerCertificate=true"));
+
+	// Background processing defaults to OFF, and the store alone publishes nothing. Without this call
+	// the "reliable publishing" this sample advertises does not happen: messages accumulate in the
+	// outbox table and no drain ever sends them to RabbitMQ.
+	outbox.EnableBackgroundProcessing();
 }));
 
 // ---- CDC (Change Data Capture) handler registration ----

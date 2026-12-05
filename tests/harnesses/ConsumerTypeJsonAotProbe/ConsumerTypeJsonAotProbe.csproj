@@ -6,8 +6,15 @@
          publish log and fails on any trim or AOT diagnostic attributed to a framework assembly. -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings><TrimmerSingleWarn>false</TrimmerSingleWarn>
-    <DefineConstants Condition="'$(ProbeWithoutOutboxRegistration)' == 'true'">$(DefineConstants);PROBE_WITHOUT_OUTBOX_REGISTRATION</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(ProbeWithoutOutboxRegistration)' == 'true'">
+    <!-- The discriminating executable. Excluding the whole file, rather than conditioning part of one,
+         keeps every file this project compiles fully compiled in whichever configuration includes it:
+         the default build compiles all of them, so no source is left unexamined by anything, and this
+         build simply holds fewer files. What it must not hold is any reference to the package's own
+         outbox registration, and removing the file that makes that call is what guarantees it. -->
+    <Compile Remove="StoreFamilies.OutboxOwnedClient.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Excalibur/Excalibur.Outbox.SqlServer/Excalibur.Outbox.SqlServer.csproj" />
     <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.ElasticSearch/Excalibur.Data.ElasticSearch.csproj" />

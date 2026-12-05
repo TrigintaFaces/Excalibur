@@ -63,6 +63,11 @@ builder.Services.AddDispatch(dispatch =>
 	// Route OrderPlacedEvent to Azure Service Bus transport
 	_ = dispatch.UseRouting(routing =>
 		routing.Transport.Route<OrderPlacedEvent>().To("azureservicebus"));
+
+	// Registering an inbox store below deduplicates nothing on its own. This places the middleware
+	// that suppresses a message this host has already handled, which is what makes the store and its
+	// drain do anything. Delivery is at least once, so the handler must be idempotent either way.
+	_ = dispatch.UseInbox();
 });
 
 // ============================================================
@@ -115,6 +120,16 @@ builder.Services.AddAzureServiceBusTransport("azureservicebus", sb =>
 				: 50;
 		});
 });
+
+// ============================================================
+// Receive: deliver queued messages to the handlers
+// ============================================================
+// The processor options above tune HOW messages are fetched; they do not start fetching. The pump
+// does: it receives, runs each message through the normal pipeline (inbox, validation, authorization,
+// tenancy), then settles it -- complete on success, dead-letter a message that can never succeed,
+// abandon the rest for redelivery. Service Bus always has a dead-letter sub-queue, so unlike the other
+// brokers this needs no extra dead-letter configuration to satisfy the pump.
+builder.Services.AddTransportInboundPump("azureservicebus", consumer => consumer.MaxConcurrentMessages = 10);
 
 // ============================================================
 // Build and start the host

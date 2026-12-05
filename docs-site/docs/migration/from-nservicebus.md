@@ -194,6 +194,12 @@ public sealed class OrderPlacedEventHandler : IEventHandler<OrderPlacedEvent>
 - Dispatch: Rich `IDomainEvent` interface with metadata and a declared [stable message name](../event-sourcing/domain-events.md#stable-message-names)
 - NServiceBus: `IMessageHandlerContext` for sending/publishing
 - Dispatch: Direct dependency injection
+- NServiceBus: starting the endpoint starts consuming its input queue
+- Dispatch: **receiving is a separate registration.** Registering a transport registers a sender and a
+  receiver, not a delivery loop, so add `AddTransportInboundPump(transportName, …)` in a long-running host
+  — or `AddTransportInboundDispatcher` where a serverless trigger receives. Without it the handlers above
+  are registered and never invoked from the broker. See
+  [Receiving messages: the inbound pump](../transports/index.md#receiving-messages-the-inbound-pump).
 
 ### Sagas
 

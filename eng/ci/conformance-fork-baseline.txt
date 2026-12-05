@@ -89,3 +89,34 @@ Tests.Shared:Tests.Shared.Conformance.Grants.GrantQueryStoreConformanceTestBase
 # ConformanceSuite_ShouldWireEveryArm, and swap Shouldly for TestFixtureAssertionException -- which
 # adds shipped public API and so is a product decision. Tracked.
 Excalibur.Integration.Tests:Excalibur.Integration.Tests.Data.MaterializedViews.ViewPositionCheckpointConformance
+#
+# ADDED 2026-12-05. Six entries, all Category B, and the argument is the same dependency-and-product
+# one the entries above make: no kit ships for any of these families, so closing them means
+# publishing public API from Excalibur.Testing.Conformance rather than repointing a deriver.
+#
+# VERIFIED, not assumed, and with a control: listing the published kit surface shows zero shipped
+# types for ChangeFeedCheckpoint, SagaTimeoutDurableStore, SagaTimerConsumption, AuditActorBlindIndex
+# and AuditExportOutbox, while the same query over the outbox family -- which this file's header
+# names as the shape to reach -- returns seven. So these are coverage gaps, NOT shadows: there is no
+# published contract for our own providers to be forking away from.
+#
+# WHY THEY SURFACED NOW. This census could not run between 2026-11-22 and 2026-12-05. The
+# Architecture Tests job refused earlier in its own run, on conditional compilation in an AOT probe,
+# so the conformance census -- and three others after it -- were unreachable. These six are what had
+# accumulated behind that refusal, and nothing was looking.
+#
+# CONSUMER CONSEQUENCE, stated plainly because it is the part that matters and it is worse than the
+# timing ledger's: a consumer implementing their own change-feed checkpoint store, saga timeout or
+# timer store, or audit actor/export path has NO conformance suite to derive, while our own
+# implementations are held to these arms. That is an unadvertised capability gap on the exact axis
+# this framework competes on. Recording it here keeps it enumerated and shrink-only; it does not
+# make it acceptable, and publishing the five kits is the fix.
+#
+# The first two rows are one type reached from two test assemblies: the ledger key is
+# assembly:type, so a single unpublished kit referenced from two suites occupies two rows.
+Excalibur.Data.CosmosDb.Tests:Excalibur.Data.CosmosDb.Tests.ChangeFeed.ChangeFeedCheckpointStoreConformanceTestKit
+Excalibur.Integration.Tests:Excalibur.Data.CosmosDb.Tests.ChangeFeed.ChangeFeedCheckpointStoreConformanceTestKit
+Excalibur.Dispatch.Integration.Tests:Excalibur.Dispatch.Integration.Tests.Compliance.AuditActorBlindIndexConformance
+Excalibur.Dispatch.Integration.Tests:Excalibur.Dispatch.Integration.Tests.Compliance.AuditExportOutboxConformance
+Tests.Shared:Tests.Shared.Conformance.Saga.SagaTimeoutDurableStoreConformanceTestBase
+Tests.Shared:Tests.Shared.Conformance.Saga.SagaTimerConsumptionConformanceTestBase

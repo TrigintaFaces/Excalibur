@@ -219,22 +219,15 @@ internal static partial class Probe
 		}
 	}
 
-#if !PROBE_WITHOUT_OUTBOX_REGISTRATION
-	// The store and its client are built by the package's own registration.
-	private static async Task OutboxAsync()
-	{
-		var (_, http, prefix) = Elastic();
-		using var httpScope = http;
-		var index = prefix + "-outbox";
-		var services = new ServiceCollection();
-		_ = services.AddSingleton(typeof(ILogger<>), typeof(ConsoleLog<>));
-		_ = services.AddExcalibur(builder => builder.AddOutbox(outbox => outbox.UseElasticSearch(elastic =>
-			elastic.NodeUri(http.BaseAddress!).IndexName(index))));
-		await using var provider = services.BuildServiceProvider();
-		await OutboxFamilyAsync("owned client", provider.GetRequiredService<ElasticsearchOutboxStore>(), http, index).ConfigureAwait(false);
-	}
+	// The owned-client outbox family lives in StoreFamilies.OutboxOwnedClient.cs and registers itself
+	// here. The configuration that must not reference the package's own outbox registration excludes
+	// that whole file from the compilation, so this stays null there and nothing in this file names the
+	// registration -- the executable carries no reference for the trimmer to follow, which is the same
+	// exclusion the conditional gave, one step earlier in the build.
+#pragma warning disable CS0649 // Assigned only by the configuration that compiles the initializer file.
+	private static Func<Task>? _ownedClientOutbox;
+#pragma warning restore CS0649
 
-#endif
 
 	// The store is handed a client the consumer built, which knows nothing about the outbox document. This shape
 	// discriminates only in an executable that never references the package's registration (published with

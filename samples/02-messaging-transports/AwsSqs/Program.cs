@@ -63,6 +63,11 @@ builder.Services.AddDispatch(dispatch =>
 		routing.Endpoints.Route<OrderPlacedEvent>().To("sqs");
 	});
 	_ = dispatch.UseMiddleware<RoutingMiddleware>();
+
+	// Registering an inbox store below deduplicates nothing on its own. This places the middleware
+	// that suppresses a message this host has already handled, which is what makes the store and its
+	// drain do anything. Delivery is at least once, so the handler must be idempotent either way.
+	_ = dispatch.UseInbox();
 });
 
 // ============================================================
@@ -119,14 +124,39 @@ if (useLocalStack)
 
 // Production uses the transport's default credential chain and separate send/receive clients.
 
+// The ARN of the queue that poison messages are redriven to. The inbound pump below refuses to start
+// unless the transport reports a dead-letter destination, and for SQS that comes from this setting.
+var deadLetterQueueArn = builder.Configuration["AwsSqs:DeadLetterQueueArn"]
+						 ?? $"arn:aws:sqs:{region}:000000000000:dispatch-orders-dlq";
+
 // Add AWS SQS message bus (Single Entry Point)
 builder.Services.AddAwsSqsTransport("sqs", sqs =>
 {
 	_ = sqs.UseRegion(region)
 		.UseMaxRetryAttempts(2)
 		.UseRequestTimeout(TimeSpan.FromSeconds(10))
-		.MapQueue<OrderPlacedEvent>(queueUrl);
+		.MapQueue<OrderPlacedEvent>(queueUrl)
+		// ConfigureQueue is required for the dead-letter setting to take effect: without this call the
+		// transport has no queue options at all and reports no dead-letter destination.
+		.ConfigureQueue(queue => queue.DeadLetterQueue(deadLetter =>
+		{
+			_ = deadLetter.QueueArn(deadLetterQueueArn).MaxReceiveCount(5);
+		}));
 });
+
+// ============================================================
+// Receive: deliver queued messages to the handlers
+// ============================================================
+// Registering the transport gives this host a sender and a receiver. Neither delivers anything to a
+// handler on its own -- the pump does. It receives, runs each message through the normal pipeline
+// (inbox, validation, authorization, tenancy), then settles it: delete on success, leave a failed
+// message for SQS to redrive, and stop retrying at MaxReceiveCount.
+//
+// Declaring the ARN above satisfies the pump; it does not CREATE the queue or attach the redrive
+// policy. Transport provisioning is off by default because infrastructure-as-code usually owns these
+// resources, so create the dead-letter queue alongside the main one (see the awslocal command logged
+// below) or opt in with ConfigureProvisioning.
+builder.Services.AddTransportInboundPump("sqs", consumer => consumer.MaxConcurrentMessages = 4);
 
 // ============================================================
 // Build and start the host
@@ -142,6 +172,9 @@ if (useLocalStack)
 {
 	logger.LogInformation("Ensure LocalStack is running: docker-compose up -d");
 	logger.LogInformation("Create queue if needed: awslocal sqs create-queue --queue-name dispatch-orders");
+	logger.LogInformation(
+		"Create its dead-letter queue too, or the pump has nothing to redrive to: "
+		+ "awslocal sqs create-queue --queue-name dispatch-orders-dlq");
 }
 
 await host.StartAsync().ConfigureAwait(false);

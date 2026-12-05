@@ -67,6 +67,11 @@ builder.Services.AddDispatch(dispatch =>
 	// Route SensorReadingEvent to Kafka transport
 	_ = dispatch.UseRouting(routing =>
 		routing.Transport.Route<SensorReadingEvent>().To("kafka"));
+
+	// Registering an inbox store below deduplicates nothing on its own. This places the middleware
+	// that suppresses a message this host has already handled, which is what makes the store and its
+	// drain do anything. Delivery is at least once, so the handler must be idempotent either way.
+	_ = dispatch.UseInbox();
 });
 
 // ============================================================

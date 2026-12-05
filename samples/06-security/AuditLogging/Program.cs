@@ -62,6 +62,12 @@ builder.Services.AddDispatch(dispatch =>
 
 	// Register the sample's custom audit logging middleware in the pipeline
 	_ = dispatch.UseMiddleware<AuditLoggingMiddleware>();
+
+	// The inbox store and hosted drain registered below do nothing without this call: UseInbox is what
+	// places the middleware that suppresses an already-handled message. This sample dispatches
+	// in-process, so there is no redelivery to suppress -- the call is here so the three registrations
+	// form a working whole rather than an inert one a reader might copy.
+	_ = dispatch.UseInbox();
 });
 
 // ============================================================
@@ -89,9 +95,10 @@ builder.Services.AddInboxHostedService();
 // AddOutboxHostedService() is deliberately NOT called here.
 //
 // The outbox background service drains staged messages through an IOutboxPublisher, and a
-// publisher needs a transport (Kafka, RabbitMQ, Azure Service Bus, ...). This sample stages
-// messages to the in-memory outbox store to show the WRITE half of the pattern and registers
-// no transport, so starting the drain loop would abort host startup with:
+// publisher needs a transport (Kafka, RabbitMQ, Azure Service Bus, ...). This sample registers the
+// in-memory outbox store to show the composition shape, but nothing is staged into it: staging takes
+// dispatch.UseOutbox() on the pipeline or an event-sourced repository that writes the store, and this
+// sample wires neither. It registers no transport either, so starting the drain would abort startup:
 //   Unable to resolve service for type 'Excalibur.Dispatch.IOutboxPublisher'
 // Register the transport and AddOutboxHostedService() together -- see
 // samples/04-reliability/OutboxPattern for the full stage-and-drain path.

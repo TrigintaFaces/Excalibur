@@ -74,6 +74,8 @@ These standalone methods remain available for consumers who prefer direct regist
 | `AddAwsSqsTransport()` | AWS SQS transport | `Excalibur.Dispatch.Transport.AwsSqs` |
 | `AddAzureServiceBusTransport()` | Azure Service Bus | `Excalibur.Dispatch.Transport.AzureServiceBus` |
 | `AddGooglePubSubTransport()` | Google Pub/Sub | `Excalibur.Dispatch.Transport.GooglePubSub` |
+| `AddTransportInboundPump()` | Deliver received messages to handlers (long-running host) | `Excalibur.Dispatch.Transport.Abstractions` |
+| `AddTransportInboundDispatcher()` | Same rules for a serverless trigger's batch | `Excalibur.Dispatch.Transport.Abstractions` |
 | `AddDispatchObservability()` | Observability | `Excalibur.Dispatch.Observability` |
 | `AddDispatchResilience()` | Resilience (Polly) | `Excalibur.Dispatch.Resilience.Polly` |
 | `UseCaching()` | Caching (on `IDispatchBuilder`) | `Excalibur.Dispatch.Caching` |
@@ -156,6 +158,14 @@ public static class FullDispatchSetup
                     .Route<OrderCreatedEvent>().To("kafka")
                     .Default("rabbitmq");
             });
+        });
+
+        // Receiving. Registering a transport registers its sender and receiver; it does not deliver
+        // received messages to handlers. The pump does, through the normal pipeline, and settles each
+        // one. It refuses to start over a transport with no dead-letter destination configured.
+        builder.Services.AddTransportInboundPump("kafka", consumer =>
+        {
+            consumer.MaxConcurrentMessages = 8;
         });
 
         // Serialization

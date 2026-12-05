@@ -196,6 +196,27 @@ dispatch.UseRouting(routing =>
 });
 ```
 
+:::note Two different "defaults", and only this one is a routing decision
+
+`routing.Transport.Default(name)` above is the **routing** default: where a message goes when no rule
+matches. It is the one you want here.
+
+There is a second, unrelated notion — the transport **registry's** default, reported by
+`ITransportRegistry.DefaultTransportName`. Nothing sets it for you: no `Use*`/`Add*Transport` call
+assigns one, so a host that registers two transports has no registry default. That matters only if you
+opt into `services.AddTransportValidation()`, whose `RequireDefaultTransportWhenMultiple` setting
+defaults to `true` and refuses startup when more than one transport is registered without one. If you
+want the validation but not that particular check:
+
+<!-- ignore: a one-call fragment -- `services` is the host's collection, declared by the Quick Start above -->
+```csharp ignore
+services.AddTransportValidation(options => options.RequireDefaultTransportWhenMultiple = false);
+```
+
+Routing is unaffected either way — `.Default(...)` keeps working. Transport validation is opt-in and is
+not registered by `AddDispatch`.
+:::
+
 ## Route Evaluation Order
 
 Routes are evaluated in this order:

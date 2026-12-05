@@ -60,6 +60,11 @@ builder.Services.AddDispatch(dispatch =>
 	// Route OrderPlacedEvent to RabbitMQ transport
 	_ = dispatch.UseRouting(routing =>
 		routing.Transport.Route<OrderPlacedEvent>().To("rabbitmq"));
+
+	// Registering an inbox store below deduplicates nothing on its own. This places the middleware
+	// that suppresses a message this host has already handled, which is what makes the store and its
+	// drain do anything. Delivery is at least once, so the handler must be idempotent either way.
+	_ = dispatch.UseInbox();
 });
 
 // ============================================================
@@ -103,8 +108,27 @@ builder.Services.AddRabbitMQTransport("rabbitmq", rmq =>
 		.ConfigureCloudEvents(ce =>
 		{
 			ce.Exchange.Persistence = RabbitMqPersistence.Persistent;
+		})
+		// Declares the dead-letter exchange AND reports it to the receiver, which is what lets the
+		// inbound pump below start: the pump refuses to run over a transport that cannot dead-letter,
+		// because a message that fails for good would otherwise be dropped.
+		.ConfigureDeadLetter(deadLetter =>
+		{
+			_ = deadLetter.Exchange("dispatch.dlx")
+				.Queue("dispatch-dead-letters")
+				.RoutingKey("#");
 		});
 });
+
+// ============================================================
+// Receive: deliver queued messages to the handlers
+// ============================================================
+// Registering the transport gives this host a sender and a receiver. Neither delivers anything to a
+// handler on its own -- the pump does. It receives, runs each message through the normal pipeline
+// (inbox, validation, authorization, tenancy), then settles it: acknowledge on success, dead-letter a
+// message that can never succeed, retry the rest. Without this call the sample publishes to the
+// broker and OrderPlacedHandler is never invoked.
+builder.Services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 4);
 
 // ============================================================
 // Build and start the host

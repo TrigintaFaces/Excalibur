@@ -72,6 +72,11 @@ builder.Services.AddDispatch(dispatch =>
 		routing.Transport.Route<RabbitPingEvent>().To("rabbitmq");
 		routing.Transport.Route<KafkaPingEvent>().To("kafka");
 	});
+
+	// Registering an inbox store below deduplicates nothing on its own. This places the middleware
+	// that suppresses a message this host has already handled, which is what makes the store and its
+	// drain do anything. Delivery is at least once, so the handler must be idempotent either way.
+	_ = dispatch.UseInbox();
 });
 
 // ============================================================
@@ -112,6 +117,14 @@ builder.Services.AddRabbitMQTransport("rabbitmq", rmq =>
 		.ConfigureCloudEvents(ce =>
 		{
 			ce.Exchange.Persistence = RabbitMqPersistence.Persistent;
+		})
+		// Declares the dead-letter exchange and reports it to the receiver, without which the
+		// RabbitMQ pump registered below refuses to start.
+		.ConfigureDeadLetter(deadLetter =>
+		{
+			_ = deadLetter.Exchange("dispatch.multibus.dlx")
+				.Queue("dispatch-multibus-dead-letters")
+				.RoutingKey("#");
 		});
 });
 
@@ -144,6 +157,18 @@ builder.Services.AddKafkaTransport("kafka", kafka =>
 
 // Add CloudEvents support for Kafka
 builder.Services.AddCloudEventsForKafka();
+
+// ============================================================
+// Receive: one pump per transport
+// ============================================================
+// Registering a transport gives this host a sender and a receiver for it; neither delivers anything
+// to a handler on its own. A pump is per transport, so a host consuming from two brokers registers
+// two -- each receives, runs its messages through the normal pipeline, and settles them. The pump
+// refuses to start over a transport that reports no dead-letter destination, which is why each
+// registration above or below declares one.
+builder.Services.AddKafkaDeadLetterQueue("kafka");
+builder.Services.AddTransportInboundPump("kafka", consumer => consumer.MaxConcurrentMessages = 4);
+builder.Services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 4);
 
 // ============================================================
 // Build and start the host

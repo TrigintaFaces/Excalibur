@@ -56,6 +56,21 @@ Google Pub/Sub registers a keyed `IMessageBus` named `GooglePubSub` or
 var bus = serviceProvider.GetRequiredKeyedService<IMessageBus>("GooglePubSub:dispatch-events");
 ```
 
+:::note Receiving messages takes one more call
+
+Registering the transport registers its sender and receiver; it does not deliver received messages to your
+handlers. Add the inbound pump for that:
+
+<!-- ignore: a one-call fragment -- `services` is the host's collection, declared by the Quick Start above -->
+```csharp ignore
+services.AddTransportInboundPump("GooglePubSub", consumer => consumer.MaxConcurrentMessages = 8);
+```
+
+The pump refuses to start over a transport that reports no dead-letter destination, so configure a
+[dead-letter topic](#dead-letter-topics) first. See
+[Receiving messages: the inbound pump](index.md#receiving-messages-the-inbound-pump).
+:::
+
 ## Configuration
 
 ### Pub/Sub Options

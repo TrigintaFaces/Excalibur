@@ -538,6 +538,25 @@ builder.Services.AddDispatch(dispatch =>
 });
 ```
 
+:::note The nameless overload is not "no name" — it is the default name
+
+`UseRabbitMQ(...)` registers the transport as `"rabbitmq"` and `UseKafka(...)` as `"kafka"`. The named
+overloads — `UseKafka("analytics", kafka => ...)` — replace that default, which is what you need when one
+host talks to two clusters of the same kind.
+
+**Nothing picks between them implicitly.** Each transport publishes its `IMessageBus` keyed by that name,
+and there is no unkeyed registration, so you address one explicitly even when only one is registered:
+
+<!-- ignore: a one-line fragment -- `serviceProvider` is the built container; the same line appears on each transport page -->
+```csharp ignore
+var bus = serviceProvider.GetRequiredKeyedService<IMessageBus>("kafka");
+```
+
+`IMessageBusProvider.GetMessageBus(name)` is the same lookup through an injectable service. To decide the
+transport per message type instead of per call site, use the routing builder's
+`RouteAll(transportName, messageTypes)`.
+:::
+
 See [Configuration](configuration.md) for full builder pattern reference.
 
 ## Excalibur Subsystem Registration

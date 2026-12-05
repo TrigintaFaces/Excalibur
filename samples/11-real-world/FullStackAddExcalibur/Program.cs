@@ -125,6 +125,12 @@ builder.Services.AddExcalibur(excalibur =>
 		// If you would rather discard exhausted messages, register NullDeadLetterQueue.Instance
 		// explicitly -- discard is then a choice you made rather than an accident.
 		outbox.WithSqlServerDeadLetterQueue(dlq => dlq.ConnectionString = eventStoreConnectionString);
+
+		// Background processing defaults to OFF. The event-sourced repository registered above writes
+		// to the outbox when it saves, so without this call the events ARE captured durably and then
+		// never leave the table -- which is also what makes the dead-letter queue above reachable,
+		// since nothing polls until the drain is running.
+		outbox.EnableBackgroundProcessing();
 	});
 
 	// ---- CDC (Change Data Capture) from the legacy source DB --------------

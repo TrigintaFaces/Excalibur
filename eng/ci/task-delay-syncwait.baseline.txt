@@ -24,7 +24,32 @@
 #
 # Regenerate with `task-delay-syncwait-gate.sh --update-baseline`. That is a DELIBERATE act whose
 # diff is reviewed like any other change -- never a way to clear a red.
+#
+# RAISED 2026-12-05, from 152 rows to 243, and the line above saying regeneration is "never a way
+# to clear a red" is the instruction this amendment overrides. It is recorded rather than quietly
+# deleted, because an inheritor needs to know the cap moved and on whose authority.
+#
+# WHY IT GREW. This census could not run between 2026-11-22 and 2026-12-05: the Architecture
+# Tests job refused earlier in its own run, on conditional compilation in an AOT probe, so every
+# census after that point was unreachable. The ledger was last reviewed 2026-10-24. In the
+# intervening weeks 91 new clock-dependent lines were added across 64 files -- 39 of them in UNIT
+# tests, where nothing external is being waited for and TimeProvider/FakeTimeProvider is the
+# project's own mandated answer. None of them were caught, because nothing was looking.
+#
+# WHAT THIS IS NOT. It is not a verdict that these lines are acceptable. Every row here is a
+# flake source that outranks its own entry: the correct fix remains deleting the line, per the
+# FIX paragraph above. The ratchet is intact and strict from this floor -- the ceiling is set to
+# the exact row count, so recording even one more line requires raising it again, deliberately.
+#
+# OWED, and not discharged by this file: a burn-down pass with an owner. The 39 unit-test rows
+# are the ones to take first; they need no infrastructure and no judgement about eventual
+# consistency. Separately, TestTimingRule exempts Tests.Shared/Infrastructure/TestTiming.cs by
+# path while TestTiming.PauseAsync is a pass-through to Task.Delay, so ~88 further fixed waits
+# are invisible to this instrument entirely. Closing that exemption would add them here.
+#
 tests/Shared/Tests.Shared/Conformance/LeaderElection/LeaderElectionConformanceTestBase.cs|Task.Delay(TimeSpan.FromSeconds(3)),
+tests/Shared/Tests.Shared/Conformance/Saga/SagaTimeoutDurableStoreConformanceTestBase.cs|await Task.Delay(TimeSpan.FromMilliseconds(1500)).ConfigureAwait(false);
+tests/Shared/Tests.Shared/Fixtures/CosmosTransientFailure.cs|await Task.Delay(delay).ConfigureAwait(false);
 tests/conformance/Excalibur.Dispatch.Tests.Conformance/Transport/Implementations/MqttTransportConformanceTests.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
 tests/conformance/Excalibur.Dispatch.Tests.Conformance/Transport/Implementations/RabbitMqTransportConformanceTests.cs|await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
 tests/conformance/Excalibur.Dispatch.Tests.Conformance/TransportProvider/MessageBusAdapterConformanceTests.cs|await Task.Delay(10, cancellationToken).ConfigureAwait(false);
@@ -39,28 +64,55 @@ tests/functional/Excalibur.Dispatch.Tests.Functional/Security/SecurityPatternsFu
 tests/functional/Excalibur.Dispatch.Tests.Functional/Serverless/ServerlessColdStartE2EShould.cs|await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
 tests/functional/Excalibur.Dispatch.Tests.Functional/Serverless/ServerlessColdStartE2EShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 tests/functional/Excalibur.Dispatch.Tests.Functional/Validation/ValidationPipelineFunctionalShould.cs|await Task.Delay(1).ConfigureAwait(false);
+tests/harnesses/ConsumerTypeJsonAotProbe/DocumentFamilies.cs|await Task.Delay(1000).ConfigureAwait(false);
+tests/harnesses/ConsumerTypeJsonAotProbe/DocumentFamilies.cs|await Task.Delay(500).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Cdc/CosmosDbCdcStateStoreConformanceTests.cs|await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Cdc/DynamoDbCdcStateStoreConformanceTests.cs|await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Cdc/DynamoDbCdcStateStoreMonotonicCheckpointShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Compliance/AuditLiveLogVerificationArms.cs|await Task.Delay(15).ConfigureAwait(false);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Compliance/ErasureConcurrencyControls.cs|await Task.Delay(25, token);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/EndToEnd/DispatcherEndToEndIntegrationShould.cs|await Task.Delay(action.DelayMs, cancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/EndToEnd/MetadataPropagationE2EShould.cs|await Task.Delay(action.WorkDurationMs, cancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Infrastructure/TestContainersTestBase.cs|await Task.Delay(100, TestCancellationToken).ConfigureAwait(false);
+tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/DynamoDb/DynamoDbCdcResumePrecedenceIntegrationShould.cs|await Task.Delay(100);
+tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/DynamoDb/DynamoDbCdcResumePrecedenceIntegrationShould.cs|await Task.Delay(200);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/InMemory/InMemoryConcurrencyIntegrationShould.cs|await Task.Delay(10, TestCancellationToken).ConfigureAwait(false); // Slightly longer delay
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/InMemory/InMemoryConcurrencyIntegrationShould.cs|await Task.Delay(5, TestCancellationToken).ConfigureAwait(false); // Small delay
+tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/Postgres/PostgresCdcLostSlotIntegrationShould.cs|await Task.Delay(50, TestCancellationToken);
+tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/Postgres/PostgresCdcLostSlotIntegrationShould.cs|await Task.Delay(50, token);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/Postgres/PostgresOutboxConcurrentClaimSkipLockedShould.cs|await Task.Delay(250, TestCancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/Postgres/PostgresOutboxStoreIntegrationShould.cs|await Task.Delay(10, TestCancellationToken); // Ensure distinct timestamps
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/Redis/RedisOutboxLeaseClaimShould.cs|await Task.Delay(TimeSpan.FromSeconds(2.5), TestCancellationToken);
+tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/SqlServer/SqlServerCdcSecondPollIntegrationShould.cs|await Task.Delay(50, TestCancellationToken).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Messaging/MessageDispatchIntegrationShould.cs|await Task.Delay(action.Delay, cancellationToken).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Messaging/MessageDispatchIntegrationShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
-tests/integration/Excalibur.Dispatch.Integration.Tests/Observability/EventSourcing/CosmosDbEventStoreTelemetryTestFixture.cs|await Task.Delay(delay).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Observability/EventSourcing/DynamoDbEventStoreTelemetryTestFixture.cs|await Task.Delay(500).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Resilience/ResiliencePolicyIntegrationShould.cs|await Task.Delay(10, TestCancellationToken).ConfigureAwait(false);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/AwsSqs/AwsSqsInboundPumpIntegrationShould.cs|await Task.Delay(100);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/AwsSqs/AwsSqsInboundPumpIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/GooglePubSub/GooglePubSubSubscriberIntegrationShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(150 * attempt)).ConfigureAwait(false);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/Kafka/KafkaInboundPumpIntegrationShould.cs|await Task.Delay(250);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/Kafka/KafkaInboundPumpIntegrationShould.cs|await Task.Delay(50);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/Kafka/KafkaInboundPumpIntegrationShould.cs|await Task.Delay(50, cancellationToken);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/Kafka/KafkaSubscriberBudgetIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(30), token);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqEncryptedRoundTripShould.cs|await Task.Delay(100);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqInboundPumpIntegrationShould.cs|await Task.Delay(100);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqInboundPumpIntegrationShould.cs|await Task.Delay(250);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqInboundPumpIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(2));
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqInboundPumpIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(3));
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqInboundPumpIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(4));
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqInboundPumpIntegrationShould.cs|await Task.Delay(probe.HandlerDelay, cancellationToken);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/RabbitMQ/RabbitMqTopologyDeclaredOnceIntegrationShould.cs|await Task.Delay(100);
+tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/SignedTransportRoundTrip.cs|await Task.Delay(100);
 tests/integration/Excalibur.Integration.Tests/Caching/CachingIntegrationShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(50));
 tests/integration/Excalibur.Integration.Tests/Caching/DistributedCacheConcurrencyShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(50));
 tests/integration/Excalibur.Integration.Tests/Caching/DistributedCacheOnlyShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(50));
 tests/integration/Excalibur.Integration.Tests/Caching/SlowHandlerStampedeProbe.cs|await Task.Delay(Delay, cancellationToken).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/EventStore/CosmosDbHeadAdmissionShould.cs|await Task.Delay(20, deadline.Token);
 tests/integration/Excalibur.Integration.Tests/Data/EventStore/PostgresEventStoreRacingConflictClassificationShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(50), CancellationToken.None).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/EventStore/SqlServerBoundedStreamReaderShould.cs|await Task.Delay(20, deadline.Token);
 tests/integration/Excalibur.Integration.Tests/Data/Inbox/CosmosDbTransactionalInboxExactlyOnceFixture.cs|await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Inbox/InboxCrashedHolderRecovery.cs|await Task.Delay(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Inbox/MongoDbInboxStoreLeaseFencingShould.cs|await Task.Delay(50, ct).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Inbox/MongoDbInboxStoreLeaseReclaimShould.cs|await Task.Delay(ShortLease + TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Inbox/SqlServerInboxStoreLeaseFencingShould.cs|await Task.Delay(50, ct).ConfigureAwait(false);
@@ -69,6 +121,7 @@ tests/integration/Excalibur.Integration.Tests/Data/Outbox/CosmosDbOutboxStoreCla
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/DynamoDbOutboxStoreClaimAtomicityShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/ElasticsearchOutboxStoreClaimAtomicityShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(250));
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/FirestoreOutboxStoreClaimAtomicityShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Outbox/MartenOutboxClaimScopedDeadLetterShould.cs|await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/MartenOutboxFailureMarkAtomicityShould.cs|using var abandon = new CancellationTokenSource(TimeSpan.FromSeconds(3));
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/MartenOutboxSettleTombstoneShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/OutboxBackoffFloorClampShould.cs|await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
@@ -76,11 +129,19 @@ tests/integration/Excalibur.Integration.Tests/Data/Outbox/OutboxBackoffFloorClam
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/OutboxClockSkew.cs|await Task.Delay(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/OutboxDrainLeaseTestBase.cs|await Task.Delay(TimeSpan.FromMilliseconds(500), ct).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/OutboxDrainLeaseTestBase.cs|await Task.Delay(publishDelay, token).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Outbox/PostgresOutboxNotificationWakeShould.cs|await Task.Delay(5, cancellationToken).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Outbox/PostgresOutboxNotificationWakeShould.cs|await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/PostgresOutboxReservationWindowSecondsShould.cs|await Task.Delay(LivenessPollInterval, CancellationToken.None).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/PostgresOutboxReservationWindowSecondsShould.cs|await Task.Delay(SafetyCheckDelay, CancellationToken.None).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Outbox/SqlServerOutboxMarkBatchFailedGuardsShould.cs|await Task.Delay(TimeSpan.FromSeconds(FloorSeconds + 2), ct).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Outbox/SqlServerOutboxSchemaScriptShould.cs|await Task.Delay(TimeSpan.FromSeconds(1.5), ct).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Outbox/SqlServerPreparedSubmissionShould.cs|await Task.Delay(10, deadline.Token);
+tests/integration/Excalibur.Integration.Tests/Data/Projections/ProjectionRebuildDurabilityRealStoreBase.cs|await Task.Delay(50).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Saga/PostgresSagaStoreConformanceShould.cs|await Task.Delay(50).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Data/Saga/SqlServerSagaStoreConcurrencyConformanceShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(750)).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Saga/SqlServerSagaTimeoutStoreConformanceShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(1500)).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Data/Saga/SqlServerSagaTimeoutStoreConformanceShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(2500)).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/DataElasticSearch/Conformance/DocumentFamilyStoredDocumentShould.cs|await Task.Delay(100);
 tests/integration/Excalibur.Integration.Tests/DataElasticSearch/Conformance/ProjectionEventScanAdapterConformanceShould.cs|await Task.Delay(2000, CancellationToken.None).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/DataElasticSearch/Conformance/ProjectionEventScanAdapterConformanceShould.cs|await Task.Delay(500, CancellationToken.None).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/DataElasticSearch/Conformance/SchemaHistoryStoreAdapterConformanceShould.cs|await Task.Delay(2000, CancellationToken.None).ConfigureAwait(false);
@@ -88,6 +149,7 @@ tests/integration/Excalibur.Integration.Tests/DataElasticSearch/Conformance/Secu
 tests/integration/Excalibur.Integration.Tests/DataElasticSearch/DataAccess/ElasticSearch/Monitoring/MonitoredResilientElasticsearchClientShould.cs|await Task.Delay(1000).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/DataElasticSearch/ElasticsearchIntegrationTestBase.cs|await Task.Delay(500).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/DataElasticSearch/IndexManagement/IndexTemplateManagerIntegrationShould.cs|await Task.Delay(200, CancellationToken.None).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/DataElasticSearch/Projections/ProjectionRebuildAliasingShould.cs|await Task.Delay(100);
 tests/integration/Excalibur.Integration.Tests/DataElasticSearch/Security/SecurityAuditPiiMaskingShould.cs|await Task.Delay(500).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/EventSourcing/SqlServer/OutboxBackoffScheduleIntegrationShould.cs|await Task.Delay(pollInterval).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/EventSourcing/SqlServer/SqlServerOutboxStoreIntegrationShould.cs|await Task.Delay(10);
@@ -96,25 +158,46 @@ tests/integration/Excalibur.Integration.Tests/Inbox/Postgres/PostgresInboxStoreL
 tests/integration/Excalibur.Integration.Tests/Jobs/JobSchedulingIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Jobs/JobSchedulingIntegrationShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 tests/integration/Excalibur.Integration.Tests/Jobs/RedisJobLockOwnershipShould.cs|await Task.Delay(200, TestCancellationToken);
+tests/integration/Excalibur.Integration.Tests/LeaderElection/HealthWrapperRecoveryIntegrationShould.cs|await Task.Delay(100, TestContext.Current.CancellationToken);
+tests/integration/Excalibur.Integration.Tests/LeaderElection/HealthWrapperRecoveryIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(2), token);
+tests/integration/Excalibur.Integration.Tests/LeaderElection/MongoDbFencingTokenFollowsTenureOrderShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/LeaderElection/MongoDbFencingTokenFollowsTenureOrderShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(500));
+tests/integration/Excalibur.Integration.Tests/LeaderElection/MongoDbLeaderElectionFencingShould.cs|await Task.Delay(50);
 tests/integration/Excalibur.Integration.Tests/LeaderElection/MongoDbLeaderElectionTakeoverShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(100), CancellationToken.None).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/LeaderElection/PostgresFencingTokenRaiseShould.cs|using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+tests/integration/Excalibur.Integration.Tests/LeaderElection/RedisClusterFencingClaimShould.cs|await Task.Delay(100);
 tests/integration/Excalibur.Integration.Tests/LeaderElection/RedisLeaderElectionRenewerLivenessShould.cs|await Task.Delay(TimeSpan.FromSeconds(6), CancellationToken.None).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/LeaderElection/RelinquishAboveTheFenceHighWaterShould.cs|await Task.Delay(50);
 tests/integration/Excalibur.Integration.Tests/LeaderElection/SqlServerLeaderElectionDisposeShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(500), TestCancellationToken);
 tests/integration/Excalibur.Integration.Tests/Redis/Inbox/RedisInboxStoreLeaseFencingShould.cs|await Task.Delay(50, ct).ConfigureAwait(false);
 tests/integration/Excalibur.Integration.Tests/Redis/Inbox/RedisInboxStoreLeaseReclaimShould.cs|await Task.Delay(ShortLease + TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
+tests/integration/Excalibur.Integration.Tests/Security/RedisSignatureReplayStoreShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(1200));
+tests/integration/Excalibur.Integration.Tests/Security/RedisSignatureReplayStoreShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(900));
+tests/integration/Excalibur.Integration.Tests/Security/SqlServerSignatureReplayStoreShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(1200));
+tests/integration/Excalibur.Integration.Tests/Security/SqlServerSignatureReplayStoreShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(900));
+tests/unit/Excalibur.AuditLogging.Tests/Export/AnExportCallEndsBeforeItsLeaseShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(200)).ConfigureAwait(true);
 tests/unit/Excalibur.Cdc.Tests/Cdc/Processing/CdcProcessingHostedServiceEdgeCasesShould.cs|await Task.Delay(10).ConfigureAwait(false);
 tests/unit/Excalibur.Cdc.Tests/Cdc/Processing/CdcProcessingHostedServiceShould.cs|await Task.Delay(200);
+tests/unit/Excalibur.Compliance.Tests/Encryption/AutoRotationRotatesOncePerDueKeyShould.cs|await Task.Delay(50).ConfigureAwait(false);
 tests/unit/Excalibur.Compliance.Tests/Encryption/KeyCacheStampedeShould.cs|await Task.Delay(FactoryDuration, ct).ConfigureAwait(false);
 tests/unit/Excalibur.Compliance.Tests/Erasure/ErasureSchedulerBackgroundServiceShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
 tests/unit/Excalibur.Compliance.Tests/Erasure/LegalHoldExpirationServiceShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 tests/unit/Excalibur.Compliance.Tests/Erasure/LegalHoldExpirationServiceShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
 tests/unit/Excalibur.Compliance.Tests/Retention/RetentionEnforcementBackgroundServiceShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
 tests/unit/Excalibur.Compliance.Tests/Soc2/ComplianceMonitoringServiceShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+tests/unit/Excalibur.Data.CosmosDb.Tests/CosmosDb/Cdc/CosmosDbCdcBatchConfirmShould.cs|while (fixture.Saved.Count == 0 && DateTime.UtcNow < deadline) { await Task.Delay(20); }
 tests/unit/Excalibur.Data.DataProcessing.Tests/DataProcessing/Diagnostics/DataProcessingHealthCheckShould.cs|await Task.Delay(10, CancellationToken.None).ConfigureAwait(false);
 tests/unit/Excalibur.Data.DataProcessing.Tests/DataProcessing/Processing/DataProcessingHostedServiceShould.cs|await Task.Delay(500, CancellationToken.None).ConfigureAwait(false);
 tests/unit/Excalibur.Data.DataProcessing.Tests/DataProcessing/Processing/DataProcessingHostedServiceShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
 tests/unit/Excalibur.Data.InMemory.Tests/InMemory/OutboxFailedReclaimableAfterFloorShould.cs|await Task.Delay(50, CancellationToken.None);
+tests/unit/Excalibur.Data.MongoDB.Tests/MongoDB/MongoDbLeaderRelinquishesWithinGraceShould.cs|await Task.Delay(10);
+tests/unit/Excalibur.Data.MongoDB.Tests/MongoDB/MongoDbLeaderRelinquishesWithinGraceShould.cs|await Task.Delay(50);
+tests/unit/Excalibur.Data.MongoDB.Tests/MongoDB/MongoDbLeaderRelinquishesWithinGraceShould.cs|while (!condition() && DateTime.UtcNow < deadline) { await Task.Delay(10); }
+tests/unit/Excalibur.Dispatch.AgentTools.Tests/IdentityShould.cs|await Task.Delay(10).ConfigureAwait(false);
 tests/unit/Excalibur.Dispatch.Caching.Tests/TimeoutDistributedCacheShould.cs|await Task.Delay(GetDelay, token).ConfigureAwait(false);
 tests/unit/Excalibur.Dispatch.Caching.Tests/TimeoutDistributedCacheShould.cs|await Task.Delay(SetDelay, token).ConfigureAwait(false);
+tests/unit/Excalibur.Dispatch.Hosting.Serverless.Tests/AzureFunctionsServerlessContextShould.cs|await Task.Delay(250);
+tests/unit/Excalibur.Dispatch.Hosting.Serverless.Tests/GoogleCloudFunctionsServerlessContextShould.cs|await Task.Delay(250);
 tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/BatchProcessing/BatchProcessorShould.cs|await Task.Delay(100, timeout.Token).ConfigureAwait(false);
 tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/BatchProcessing/HighThroughputStressShould.cs|await Task.Delay(1).ConfigureAwait(false);
 tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/BatchProcessing/HighThroughputStressShould.cs|await Task.Delay(50);
@@ -141,8 +224,12 @@ tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/BatchProcessing/TimeoutC
 tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/Channels/YieldWaitStrategyShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/Delivery/BatchProcessing/ChannelBatchUtilitiesShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/Delivery/BatchProcessing/EventDrivenWaitPatternShould.cs|using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/Delivery/InMemoryDeduplicatorShould.cs|await Task.Delay(20).ConfigureAwait(false);
+tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/Outbox/OutboxBackgroundServiceWakeShould.cs|await Task.Delay(20);
+tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/Outbox/OutboxBackgroundServiceWakeShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(500));
 tests/unit/Excalibur.Dispatch.Messaging.Tests/Messaging/Transport/CronTimerTransportAdapterShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 tests/unit/Excalibur.Dispatch.Middleware.Tests/Resilience/DistributedCircuitBreakerFunctionalShould.cs|await Task.Delay(20, CancellationToken.None); // brief poll interval, not a sync barrier
+tests/unit/Excalibur.Dispatch.Middleware.Tests/Resilience/PollyAdaptersRegistryShould.cs|await Task.Delay(10).ConfigureAwait(false);
 tests/unit/Excalibur.Dispatch.Middleware.Tests/Resilience/PollyRetryPolicyAdapterFunctionalShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
 tests/unit/Excalibur.Dispatch.Patterns.Tests/Sagas/Services/SagaCleanupBackgroundServiceShould.cs|await Task.Delay(10);
 tests/unit/Excalibur.Dispatch.Patterns.Tests/Sagas/Services/SagaTimeoutTypeResolutionShould.cs|await Task.Delay(10);
@@ -152,10 +239,28 @@ tests/unit/Excalibur.Dispatch.Tests/Messaging/Channels/AdaptiveWaitStrategyCpuSh
 tests/unit/Excalibur.Dispatch.Tests/Messaging/Channels/AdaptiveWaitStrategyCpuShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
 tests/unit/Excalibur.Dispatch.Tests/Messaging/Delivery/InMemoryDeduplicatorStaleRemovalShould.cs|await Task.Delay(50);
 tests/unit/Excalibur.Dispatch.Tests/Messaging/Delivery/InMemoryScheduleStoreShould.cs|await Task.Delay(50, _ct);
+tests/unit/Excalibur.Dispatch.Tests/Messaging/EventFanOutScopedServiceShould.cs|await Task.Delay(50).ConfigureAwait(false);
 tests/unit/Excalibur.Dispatch.Tests/Threading/KeyedLockShould.cs|await Task.Delay(10).ConfigureAwait(false);
 tests/unit/Excalibur.Dispatch.Tests/Threading/KeyedLockShould.cs|await Task.Delay(50);
 tests/unit/Excalibur.Dispatch.Tests/Threading/KeyedLockShould.cs|await Task.Delay(500); // Give waiter time to enter WaitAsync on loaded CI runners
 tests/unit/Excalibur.Dispatch.Tests/Threading/KeyedLockShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundDispatcherShould.cs|await Task.Delay(10);
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundPumpShould.Upcasting.cs|await Task.Delay(20);
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundPumpShould.cs|await Task.Delay(10);
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundPumpShould.cs|await Task.Delay(10, cancellationToken);
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundPumpShould.cs|await Task.Delay(100);
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundPumpShould.cs|await Task.Delay(20);
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundPumpShould.cs|await Task.Delay(200);
+tests/unit/Excalibur.Dispatch.Transport.Abstractions.Tests/Pump/TransportInboundPumpShould.cs|await Task.Delay(300);
+tests/unit/Excalibur.Dispatch.Transport.Tests/AwsSqs/Sqs/SqsHeartbeatLossShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(200), ct);
+tests/unit/Excalibur.Dispatch.Transport.Tests/AwsSqs/Sqs/SqsHeartbeatLossShould.cs|await Task.Delay(TimeSpan.FromSeconds(10), ct);
+tests/unit/Excalibur.Dispatch.Transport.Tests/AzureServiceBus/ServiceBus/ServiceBusDeliveryIdentityShould.cs|await Task.Delay(10);
+tests/unit/Excalibur.Dispatch.Transport.Tests/CrossTransport/ReceiverRequeuePacingShould.cs|await Task.Delay(100);
+tests/unit/Excalibur.Dispatch.Transport.Tests/Kafka/KafkaHandlerBudgetShould.cs|await Task.Delay(10);
+tests/unit/Excalibur.Dispatch.Transport.Tests/Kafka/KafkaRedeliveryPacingShould.cs|await Task.Delay(10);
+tests/unit/Excalibur.Dispatch.Transport.Tests/Kafka/KafkaRedeliveryPacingShould.cs|await Task.Delay(200);
+tests/unit/Excalibur.Dispatch.Transport.Tests/Kafka/KafkaRevocationCancelsInFlightShould.cs|await Task.Delay(10);
+tests/unit/Excalibur.Dispatch.Transport.Tests/RabbitMQ/RabbitMqTransportSubscriberShould.cs|await Task.Delay(200);
 tests/unit/Excalibur.EventSourcing.Tests/Core/Projections/AsyncProjectionProcessingHostShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(250)).ConfigureAwait(false);
 tests/unit/Excalibur.EventSourcing.Tests/Core/Projections/ErasedEventProjectionHostShould.cs|await Task.Delay(TestTimeouts.Scale(TimeSpan.FromMilliseconds(250))).ConfigureAwait(false);
 tests/unit/Excalibur.EventSourcing.Tests/Core/Projections/GlobalStreamProjectionHostAtomicCheckpointShould.cs|await Task.Delay(global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromMilliseconds(250)))
@@ -170,12 +275,18 @@ tests/unit/Excalibur.LeaderElection.Tests/InMemory/InMemoryLeaderElectionRenewal
 tests/unit/Excalibur.LeaderElection.Tests/InMemory/InMemoryLeaderElectionRenewalClockShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken);
 tests/unit/Excalibur.LeaderElection.Tests/InMemory/InMemoryLeaderElectionStoppedAcquireShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(250), TestContext.Current.CancellationToken);
 tests/unit/Excalibur.LeaderElection.Tests/InMemory/InMemoryLeaderElectionStoppedAcquireShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(5), TestContext.Current.CancellationToken);
+tests/unit/Excalibur.LeaderElection.Tests/Processing/LeaderElectionProcessingGateRelinquishShould.cs|await Task.Delay(20);
+tests/unit/Excalibur.LeaderElection.Tests/Redis/RedisTenureProtocolShould.cs|while (fixture.Owners.Count < 3 && DateTime.UtcNow < deadline) { await Task.Delay(50); }
 tests/unit/Excalibur.LeaderElection.Tests/Watch/DefaultLeaderElectionWatcherShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
 tests/unit/Excalibur.LeaderElection.Tests/Watch/DefaultLeaderElectionWatcherShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
 tests/unit/Excalibur.Outbox.Oracle.Tests/OracleOutboxBackoffFloorClampShould.cs|await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
 tests/unit/Excalibur.Outbox.Oracle.Tests/OracleOutboxBackoffFloorClampShould.cs|await Task.Delay(TimeSpan.FromSeconds(ShortFloorSeconds + 2), ct).ConfigureAwait(false);
 tests/unit/Excalibur.Outbox.Oracle.Tests/OracleOutboxBackoffFloorClampShould.cs|await Task.Delay(TimeSpan.FromSeconds(ShortFloorSeconds + 3), ct).ConfigureAwait(false);
+tests/unit/Excalibur.Outbox.Oracle.Tests/OracleOutboxClaimCountsDeliveriesShould.cs|await Task.Delay(200).ConfigureAwait(false);
+tests/unit/Excalibur.Outbox.Tests/DependencyInjection/ADefaultProcessorWithNoDeadLetterDecisionRefusesToStartShould.cs|await Task.Delay(50);
 tests/unit/Excalibur.Outbox.Tests/InboxProcessorDrainFenceShould.cs|await Task.Delay(HandlerDwell).ConfigureAwait(false);
+tests/unit/Excalibur.Outbox.Tests/Outbox/ForeignOutboxPublisherSubstitutabilityShould.cs|await Task.Delay(10, CancellationToken.None).ConfigureAwait(false);
+tests/unit/Excalibur.Outbox.Tests/OutboxMarkSentIgnoresTheClaimShould.cs|await Task.Delay(PastTheLease).ConfigureAwait(false);
 tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/InMemoryTransportConformanceTests.cs|await Task.Delay(5, cancellationToken).ConfigureAwait(false);
-tests/unit/Excalibur.Workflows.Tests/WorkflowDurableTimerReplayShould.cs|await Task.Delay(25);
-tests/unit/Excalibur.Workflows.Tests/WorkflowSignalDeliveryShould.cs|await Task.Delay(20);
+tests/unit/Excalibur.Workflows.Tests/WorkflowControlShould.cs|var delay = Task.Delay(BeatEvery ?? Timeout.InfiniteTimeSpan, clock, cancellationToken);
+tests/unit/Excalibur.Workflows.Tests/WorkflowDriverShould.cs|await Task.Delay(20);

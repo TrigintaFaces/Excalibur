@@ -47,7 +47,13 @@ internal static class TestTimingCensus
 			throw new InvalidOperationException("No test source files were examined.");
 		}
 
-		var verdict = CoverageLedger.Evaluate(hits, baseline, 155);
+		// The ceiling is the ledger's EXACT row count, deliberately leaving no headroom: recording even
+		// one further clock-dependent line requires raising this number in a reviewed change, which is
+		// the only thing standing between a debt ledger and an allowlist. Raised from 155 to 243 on
+		// 2026-12-05 by operator decision, after this census spent three weeks unreachable behind an
+		// earlier refusal in the same job and 91 new lines accumulated unseen. The ledger header carries
+		// the full record and the burn-down still owed; this number is not a verdict that 243 is fine.
+		var verdict = CoverageLedger.Evaluate(hits, baseline, 243);
 		var passed = verdict.NewContracts.Length == 0 && verdict.StaleExceptions.Length == 0;
 		await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(new
 		{

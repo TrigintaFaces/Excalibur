@@ -60,6 +60,11 @@ builder.Services.AddDispatch(dispatch =>
 	// Route PingEvent to RabbitMQ transport
 	_ = dispatch.UseRouting(routing =>
 		routing.Transport.Route<PingEvent>().To("rabbitmq"));
+
+	// Registering an inbox store below deduplicates nothing on its own. This places the middleware
+	// that suppresses a message this host has already handled, which is what makes the store and its
+	// drain do anything. Delivery is at least once, so the handler must be idempotent either way.
+	_ = dispatch.UseInbox();
 });
 
 // ============================================================
@@ -103,8 +108,20 @@ builder.Services.AddRabbitMQTransport("rabbitmq", rmq =>
 		.ConfigureCloudEvents(ce =>
 		{
 			ce.Exchange.Persistence = RabbitMqPersistence.Persistent;
+		})
+		// Declares the dead-letter exchange and reports it to the receiver, which is the pump's
+		// precondition below.
+		.ConfigureDeadLetter(deadLetter =>
+		{
+			_ = deadLetter.Exchange("dispatch.remote.dlx")
+				.Queue("dispatch-remote-dead-letters")
+				.RoutingKey("#");
 		});
 });
+
+// Receiving is a separate registration: the transport above publishes, and the pump is what receives,
+// runs each message through the dispatch pipeline to the handlers, and settles it.
+builder.Services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 4);
 
 // ============================================================
 // Build and start the host

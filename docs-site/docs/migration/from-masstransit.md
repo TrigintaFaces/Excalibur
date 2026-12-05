@@ -121,7 +121,8 @@ public class OrderService
 ```
 
 **Excalibur.Dispatch:**
-```csharp
+<!-- ignore: a side-by-side fragment -- no usings, and it names types declared in sibling fences on this page -->
+```csharp ignore
 // Domain event
 [MessageName("Contoso.Orders.OrderCreated")]
 public record OrderCreatedEvent(
@@ -186,7 +187,8 @@ cfg.ReceiveEndpoint("order-created", e =>
 ```
 
 **Excalibur.Dispatch:**
-```csharp
+<!-- ignore: a side-by-side fragment -- no usings, `builder` is the host builder, and a type declaration sits beside top-level statements -->
+```csharp ignore
 // Event handler
 public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 {
@@ -208,13 +210,22 @@ public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 
 // Registration (automatic assembly scanning)
 builder.Services.AddDispatch(typeof(Program).Assembly);
+
+// MassTransit's ReceiveEndpoint is what starts delivery, and this is its counterpart. Handler
+// discovery finds the handler; it does not deliver broker messages to it. The pump receives
+// through the transport, runs each message through the pipeline, and settles it.
+builder.Services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 8);
 ```
 
 **Key Differences:**
 - MassTransit: `IConsumer<T>` with `ConsumeContext<T>`
 - Dispatch: `IEventHandler<T>` with direct event access
-- MassTransit: Queue configuration required
-- Dispatch: Automatic handler discovery
+- MassTransit: `ReceiveEndpoint` both declares the queue and starts consuming
+- Dispatch: handler *discovery* is automatic, but **receiving is a separate registration** —
+  `AddTransportInboundPump(transportName, …)` for a long-running host, or
+  `AddTransportInboundDispatcher` when a serverless trigger does the receiving. Registering a transport
+  alone publishes but never consumes. See
+  [Receiving messages: the inbound pump](../transports/index.md#receiving-messages-the-inbound-pump).
 
 ### Sagas / Process Managers
 
@@ -541,7 +552,8 @@ public class OrderService
 ```
 
 **After:**
-```csharp
+<!-- ignore: a side-by-side fragment -- no usings, and it names types declared in sibling fences on this page -->
+```csharp ignore
 public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 {
     private readonly IEventSourcedRepository<Order> _repository;

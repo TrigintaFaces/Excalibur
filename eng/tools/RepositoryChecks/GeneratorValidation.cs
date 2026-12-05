@@ -77,7 +77,21 @@ internal static class GeneratorValidation
             }
 
             var failures = new List<string>();
-            void OnLoadFailed(object? sender, AnalyzerLoadFailureEventArgs args) => failures.Add(args.Message);
+
+            // Describe the failure from every field the event carries, because Message alone is
+            // routinely empty for some error codes -- and a refusal whose message is empty names
+            // neither the analyzer nor the reason, so it cannot be acted on. Observed as a bare
+            // "REFUSE:" with nothing after it.
+            void OnLoadFailed(object? sender, AnalyzerLoadFailureEventArgs args) => failures.Add(
+                string.Join(" :: ", new[]
+                {
+                    "analyzer load failed: " + reference.FullPath,
+                    "error code " + args.ErrorCode.ToString(),
+                    args.TypeName,
+                    args.Message,
+                    args.Exception?.GetType().Name,
+                    args.Exception?.Message,
+                }.Where(part => !string.IsNullOrWhiteSpace(part))));
             var freshReference = reference is AnalyzerFileReference original
                 ? new AnalyzerFileReference(original.FullPath, new ExistingAnalyzerAssemblyLoader(original))
                 : reference;

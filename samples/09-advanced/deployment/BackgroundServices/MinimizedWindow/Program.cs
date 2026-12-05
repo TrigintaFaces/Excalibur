@@ -22,6 +22,11 @@ builder.Services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox =>
 		sql.ConnectionString(outboxConnectionString)
 		   .SchemaName("dbo")
 		   .TableName("OutboxMessages"));
+
+	// The delivery guarantee below is a property of the DRAIN, so without background processing it
+	// governs nothing: AddOutbox registers a store, and background processing defaults to off. A host
+	// that sets the guarantee and omits this call never publishes a staged message at all.
+	outbox.EnableBackgroundProcessing();
 }));
 
 builder.Services.Configure<OutboxDeliveryOptions>(options =>

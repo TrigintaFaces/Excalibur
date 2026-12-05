@@ -96,6 +96,23 @@ services.AddPulsarTransport("local-dev", pulsar =>
 
 Options are validated at startup (`ValidateOnStart`), so a missing service URL or topic fails fast with `OptionsValidationException`.
 
+:::note Receiving messages takes one more call
+
+Registering the transport registers its sender and receiver; it does not deliver received messages to your
+handlers. Add the inbound pump for that, and it runs each message through the normal pipeline — inbox,
+validation, authorization, tenancy — then settles it:
+
+<!-- ignore: a one-call fragment -- `services` is the host's collection, declared by the Registration section above -->
+```csharp ignore
+services.AddTransportInboundPump("pulsar", consumer => consumer.MaxConcurrentMessages = 8);
+```
+
+The pump refuses to start over a transport that reports no dead-letter destination, so configure a
+[dead-letter topic](#dead-letter-topic) first. Driving the receiver yourself, as the next section shows,
+leaves retry, dead-lettering and inbox deduplication to you. See
+[Receiving messages: the inbound pump](index.md#receiving-messages-the-inbound-pump).
+:::
+
 ## Using the sender and receiver
 
 The sender and receiver are registered as **keyed** singletons under the transport name. Resolve them with `GetRequiredKeyedService`:
