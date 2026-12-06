@@ -365,6 +365,17 @@ jobs:
         run: bash ./build.sh --restore --verbosity quiet
 
       - name: Run memory allocation benchmarks
+        # --buildTimeout carries the same bound, for the same reason, as the hot-path leg above. That
+        # leg got it on 2026-12-03; its two siblings did not, and on 2026-12-06 this one failed with
+        # the identical signature: "Standard error: The configured timeout 00:02:00 was reached!"
+        # three times, each followed by "BenchmarkDotNet has failed to build the auto-generated
+        # boilerplate code" -- a one-to-one correlation, with ZERO compiler errors anywhere in the
+        # log. Any out-of-process job makes BDN generate a project that restores and compiles the
+        # whole referenced graph (~28 projects) before it can measure anything, and the job passes
+        # -m:1, so that build is serial.
+        # Raising it costs little: every attempt reuses ONE generated directory, so the first build
+        # is slow and the rest are incremental. At two minutes the first never completes, which is
+        # why each later attempt restarts from a partial output and times out as well.
         run: |
           echo "🧠 Running memory allocation benchmarks..."
           dotnet run --project benchmarks/Excalibur.Dispatch.Benchmarks/Excalibur.Dispatch.Benchmarks.csproj \
@@ -374,7 +385,8 @@ jobs:
                --memory true \
                --memoryRandomization true \
                --exporters json html \
-               --artifacts ./BenchmarkDotNet.Artifacts
+               --artifacts ./BenchmarkDotNet.Artifacts \
+               --buildTimeout 600
 
       - name: Upload memory benchmark results
         if: always()
@@ -460,6 +472,9 @@ jobs:
       #          --artifacts ./SerializationBenchmarks
 
       - name: Run throughput benchmarks (Excalibur.Dispatch.Benchmarks)
+        # --buildTimeout: see the memory leg above for the measurement. This leg hit the same wall
+        # harder -- 34 build timeouts and 34 harness failures out of 126 cases, one-to-one, all
+        # against a single generated directory.
         run: |
           echo "📊 Running throughput benchmarks..."
           dotnet run --project benchmarks/Excalibur.Dispatch.Benchmarks/Excalibur.Dispatch.Benchmarks.csproj \
@@ -468,7 +483,8 @@ jobs:
             -- --filter "*Throughput*" \
                --job medium \
                --exporters json html \
-               --artifacts ./ThroughputBenchmarks
+               --artifacts ./ThroughputBenchmarks \
+               --buildTimeout 600
 
       - name: Upload throughput results
         if: always()

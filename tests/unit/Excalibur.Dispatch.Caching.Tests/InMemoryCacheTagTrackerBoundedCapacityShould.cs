@@ -118,18 +118,37 @@ public sealed class InMemoryCacheTagTrackerBoundedCapacityShould
 		Task? reentrant = null;
 		logger.OnWarning = () =>
 		{
-			reentrant = Task.Run(async () =>
+			// A DEDICATED THREAD, NOT Task.Run. This callback blocks until the other thread has
+			// mutated the tracker, so queueing that mutation to the thread pool makes the arm require
+			// the pool to hand out a second thread while this one is blocked. Under a loaded shard the
+			// pool's injection rate is roughly one thread per second, so the work item can sit
+			// unscheduled past the bound and the arm fails for want of a thread rather than because
+			// the tracker held its lock across the callback -- which is the property under test.
+			// Observed in CI on two shards, on this arm and on its sibling.
+			//
+			// BumpStampAsync is synchronous throughout (it locks, mutates and returns a completed
+			// task -- see InMemoryCacheTagTracker.BumpStampAsync), so the invocation RETURNING is the
+			// mutation having completed. That is what makes signalling from the thread sound here.
+			var mutator = new Thread(() =>
 			{
 				try
 				{
-					await tracker.BumpStampAsync("tracked", Ct);
+					reentrant = tracker.BumpStampAsync("tracked", Ct);
+				}
+				catch (Exception exception)
+				{
+					reentrant = Task.FromException(exception);
 				}
 				finally
 				{
 					completed.Set();
 				}
-			}, Ct);
-			completed.Wait(TimeSpan.FromSeconds(10), Ct).ShouldBeTrue();
+			})
+			{ IsBackground = true, Name = "tag-tracker-reentrant-warning" };
+			mutator.Start();
+			completed.Wait(TimeSpan.FromSeconds(10), Ct).ShouldBeTrue(
+				"another thread must be able to mutate the tracker while this warning callback is on "
+				+ "the stack; a timeout here means the mutation lock is held across consumer code");
 		};
 
 		try
@@ -193,18 +212,32 @@ public sealed class InMemoryCacheTagTrackerBoundedCapacityShould
 		};
 		listener.SetMeasurementEventCallback<long>((_, _, _, _) =>
 		{
-			reentrant = Task.Run(async () =>
+			// A DEDICATED THREAD, NOT Task.Run -- for the reason written out in full on
+			// CapacityWarning_ShouldAllowAnotherThreadToMutateTracker above. This callback blocks, so
+			// queueing the mutation to the thread pool makes the arm depend on pool scheduling and it
+			// then fails under load for want of a thread rather than because the tracker held its
+			// lock. A MeterListener callback is consumer code on the emitting thread's stack, which is
+			// what makes the property worth binding at all.
+			var mutator = new Thread(() =>
 			{
 				try
 				{
-					await tracker.BumpStampAsync("tracked", Ct);
+					reentrant = tracker.BumpStampAsync("tracked", Ct);
+				}
+				catch (Exception exception)
+				{
+					reentrant = Task.FromException(exception);
 				}
 				finally
 				{
 					completed.Set();
 				}
-			}, Ct);
-			completed.Wait(TimeSpan.FromSeconds(10), Ct).ShouldBeTrue();
+			})
+			{ IsBackground = true, Name = "tag-tracker-reentrant-measurement" };
+			mutator.Start();
+			completed.Wait(TimeSpan.FromSeconds(10), Ct).ShouldBeTrue(
+				"another thread must be able to mutate the tracker while this measurement callback is "
+				+ "on the stack; a timeout here means the mutation lock is held across consumer code");
 		});
 		listener.Start();
 		string? original = null;

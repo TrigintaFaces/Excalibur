@@ -22,6 +22,18 @@ function Assert-BenchmarkReportMeasurements($Report) {
             $case.FullName -isnot [string] -or [string]::IsNullOrWhiteSpace($case.FullName)) {
             throw 'Benchmark case has no FullName identity'
         }
+        # Named before the Statistics access below, because that access is where an unmeasured case
+        # lands and StrictMode's own message ("The property 'N' cannot be found on this object") says
+        # nothing about which case, or that the case produced no measurements at all. The verdict was
+        # always correct -- the 'failed-case' and 'healthy-and-failed-case' self-test arms cover this
+        # exact state -- but a reader could not act on it. A case with no Statistics is the shape
+        # BenchmarkDotNet leaves behind when it reports "has failed to build the auto-generated
+        # boilerplate code" and the summary row reads NA: the case ran nothing.
+        if ($null -eq $case.Statistics) {
+            throw ("benchmark case '" + $case.FullName + "' produced NO measurements (Statistics is " +
+                "absent). BenchmarkDotNet emits this when a case failed to run -- check its log for " +
+                "'failed to build the auto-generated boilerplate code' or an NA row in the summary.")
+        }
         # Missing properties also reject under the caller's StrictMode.
         Assert-PositiveMeasurementNumber $case.Statistics.N 'Statistics.N' -Integer
         Assert-PositiveMeasurementNumber $case.Statistics.Mean 'Statistics.Mean'
