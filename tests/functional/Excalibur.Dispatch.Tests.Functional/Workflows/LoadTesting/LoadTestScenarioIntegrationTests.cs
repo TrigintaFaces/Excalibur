@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics;
+
 using Excalibur.Dispatch.Tests.Functional.Workflows.LoadTesting.Fixtures;
 
 namespace Excalibur.Dispatch.Tests.Functional.Workflows.LoadTesting;
@@ -286,23 +288,45 @@ public sealed class LoadTestScenarioIntegrationTests
 		// Arrange
 		await using var client = new DispatchLoadTestClient();
 
+		// The ratio is only a SCALING measurement while the baseline is large enough to measure. The
+		// superseded form read DateTime.UtcNow -- roughly millisecond granularity -- over 10 in-memory
+		// dispatches, then divided by Math.Max(baseline, 1ms). On any machine where 10 dispatches finish
+		// inside one tick the denominator pinned at 1 and the assertion silently became "50 dispatches
+		// must finish within 10 ms": an ABSOLUTE latency bound on a shared runner, which is what failed
+		// at 11.4 with nothing wrong. Two changes make the quotient mean what the name says, and neither
+		// weakens the threshold: Stopwatch (monotonic, sub-microsecond) so no clamp is needed, and a
+		// baseline an order of magnitude larger so scheduler noise cannot dominate it. The 1:5 ratio
+		// between the two batches is preserved, so "less than 10" still allows 2x worse than linear.
+		const int Baseline = 50;
+		const int Scaled = Baseline * 5;
+
+		// Warm up first: the first dispatches of a process pay JIT and first-use costs, and inside the
+		// baseline window they inflate the denominator -- flattering the ratio instead of measuring it.
+		_ = await Task.WhenAll(Enumerable.Range(0, Baseline).Select(_ => client.DispatchAsync(CancellationToken.None)));
+
 		// Act - test with different concurrency levels
-		var tasks10 = Enumerable.Range(0, 10)
-			.Select(_ => client.DispatchAsync(CancellationToken.None));
-		var start10 = DateTime.UtcNow;
-		_ = await Task.WhenAll(tasks10);
-		var duration10 = DateTime.UtcNow - start10;
+		var baselineDuration = await TimeDispatchesAsync(client, Baseline);
+		var scaledDuration = await TimeDispatchesAsync(client, Scaled);
 
-		var tasks50 = Enumerable.Range(0, 50)
-			.Select(_ => client.DispatchAsync(CancellationToken.None));
-		var start50 = DateTime.UtcNow;
-		_ = await Task.WhenAll(tasks50);
-		var duration50 = DateTime.UtcNow - start50;
+		// Liveness: a zero baseline at Stopwatch resolution means nothing was dispatched, and the
+		// quotient below would be meaningless rather than favourable.
+		baselineDuration.ShouldBeGreaterThan(TimeSpan.Zero, "the baseline batch must do measurable work");
 
-		// Assert - 50 messages should scale sub-linearly (not 50x longer than 10 messages)
-		// Use threshold of 10 to account for environment variability and small timing variations
-		var scalingFactor = duration50.TotalMilliseconds / Math.Max(duration10.TotalMilliseconds, 1);
+		// Assert - 5x the messages should cost sub-linearly more, not 5x+ more
+		// Threshold of 10 leaves headroom for environment variability and small timing variations
+		var scalingFactor = scaledDuration.TotalMilliseconds / baselineDuration.TotalMilliseconds;
 		scalingFactor.ShouldBeLessThan(10, "System should scale sub-linearly with concurrency");
+
+		// Local so that creating the tasks stays INSIDE the measured window, as it was before: Select is
+		// lazy and Task.WhenAll is what enumerates it, so starting the dispatches is work this arm
+		// measures. Materialising the sequence first would move that cost out of the window.
+		static async Task<TimeSpan> TimeDispatchesAsync(DispatchLoadTestClient client, int consumers)
+		{
+			var pending = Enumerable.Range(0, consumers).Select(_ => client.DispatchAsync(CancellationToken.None));
+			var started = Stopwatch.GetTimestamp();
+			_ = await Task.WhenAll(pending);
+			return Stopwatch.GetElapsedTime(started);
+		}
 	}
 
 	#endregion Concurrent Load Scenarios (bd-gff7p)

@@ -228,7 +228,7 @@ public class SqlServerConcurrentAppendBenchmarks
 		const string Inspect = $"""
 			IF SCHEMA_ID(N'{Schema}') IS NULL EXEC(N'CREATE SCHEMA [{Schema}]');
 			SELECT CASE WHEN OBJECT_ID(N'[{Schema}].[{Table}]', N'U') IS NULL THEN 0
-			    WHEN COL_LENGTH(N'[{Schema}].[{Table}]', N'AppendKind') IS NULL THEN -1
+			    WHEN COL_LENGTH(N'[{Schema}].[{Table}]', N'TenantIdLength') IS NULL THEN -1
 			    ELSE 1 END;
 			""";
 #pragma warning disable CA2100 // Schema and table are compile-time constants in this benchmark.
@@ -239,7 +239,7 @@ public class SqlServerConcurrentAppendBenchmarks
 		if (existing < 0)
 		{
 			throw new InvalidOperationException(
-				"Concurrent append benchmark schema lacks AppendKind. Use a fresh benchmark database; existing tables are not migrated or dropped.");
+				"Concurrent append benchmark schema lacks TenantIdLength. Use a fresh benchmark database; existing tables are not migrated or dropped.");
 		}
 
 		if (existing == 0)

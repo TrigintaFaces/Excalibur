@@ -196,5 +196,20 @@ public interface ILeaderElection : IAsyncDisposable
 	/// </summary>
 	/// <param name="cancellationToken"> Cancellation token. </param>
 	/// <returns>A task that represents the asynchronous stop operation.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>The returned task completing does NOT mean your <see cref="LostLeadership"/> handler has run.</b>
+	/// Notifications are delivered on a drain that only disposal joins. Stopping does not merely decline
+	/// to wait for that drain — every wait on it is taken against the stopping token, so a stop
+	/// <i>cancels</i> the wait rather than completing it. A flag your handler sets may therefore still be
+	/// unset the instant this task completes. <see cref="IsLeader"/> is the synchronous signal: it is
+	/// already <see langword="false"/> when this returns. If your code must observe the event itself,
+	/// wait for it with a bounded timeout rather than reading a flag immediately.
+	/// </para>
+	/// <para>
+	/// <see cref="NotificationsCompleted"/> is not that wait: it settles only on permanent disposal, and a
+	/// stop does not complete it.
+	/// </para>
+	/// </remarks>
 	Task StopAsync(CancellationToken cancellationToken);
 }

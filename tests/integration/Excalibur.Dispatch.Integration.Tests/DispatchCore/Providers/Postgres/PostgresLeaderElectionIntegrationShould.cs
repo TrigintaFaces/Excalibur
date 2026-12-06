@@ -34,16 +34,35 @@ public sealed class PostgresLeaderElectionIntegrationShould : IntegrationTestBas
 	public async Task Leader_election_start_and_stop_acquires_and_releases_lock()
 	{
 		await using var election = CreateLeaderElection();
-		var becameLeader = false;
-		var lostLeadership = false;
-		election.BecameLeader += (_, _) => becameLeader = true;
-		election.LostLeadership += (_, _) => lostLeadership = true;
+
+		// Observe both events through a signal rather than a bool read immediately after the await.
+		// StopAsync does not join the notification drain: the guarantee contract states the events are
+		// "delivered on a drain that DISPOSAL joins", and NotificationsCompleted settles only on
+		// permanent disposal ("Stop and restart do not complete it"). So a flag read the instant
+		// StopAsync returns is racing the drain -- it failed in CI at 21 ms while passing 65 of 65 arms
+		// locally, including 8 runs under deliberate contention, which is the signature of a race that
+		// is merely usually won. The bounded signal still asserts the property and fails if the event
+		// never arrives; this is the idiom the shared conformance base uses for exactly this property
+		// (StopAsync_RaisesLostLeadershipEvent) and the one three other arms in THIS file already use.
+		var becameLeader = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var lostLeadership = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		election.BecameLeader += (_, _) => becameLeader.TrySetResult();
+		election.LostLeadership += (_, _) => lostLeadership.TrySetResult();
 
 		await election.StartAsync(TestCancellationToken);
-		await election.StopAsync(TestCancellationToken);
+		await global::Tests.Shared.Infrastructure.WaitHelpers.AwaitSignalAsync(
+				becameLeader.Task,
+				global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(5)),
+				cancellationToken: TestCancellationToken)
+			;
 
-		becameLeader.ShouldBeTrue();
-		lostLeadership.ShouldBeTrue();
+		await election.StopAsync(TestCancellationToken);
+		await global::Tests.Shared.Infrastructure.WaitHelpers.AwaitSignalAsync(
+				lostLeadership.Task,
+				global::Tests.Shared.Infrastructure.TestTimeouts.Scale(TimeSpan.FromSeconds(10)),
+				cancellationToken: TestCancellationToken)
+			;
+
 		election.IsLeader.ShouldBeFalse();
 		election.CurrentLeaderId.ShouldBeNull();
 	}

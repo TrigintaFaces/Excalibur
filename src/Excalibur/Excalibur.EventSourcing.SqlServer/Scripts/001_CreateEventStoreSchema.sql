@@ -14,37 +14,42 @@
 --
 --
 -- STREAM AND TENANT COLLATION
--- ---------------------------
--- The four identity columns (EventId, AggregateId, AggregateType, TenantId) are pinned to
--- a BINARY collation. SQL Server's server default is typically case-INSENSITIVE, under which
--- 'Acme' = 'acme' — a tenant would read another tenant's rows, and the comparison fails
--- OPEN. The store compares these terms with ordinal semantics, so the columns must agree or
--- the guarantee is lost in storage.
+-- Aggregate identifiers use BIN2 plus byte lengths: SQL equality pads trailing spaces
+-- even under BIN2. Both predicates and natural keys must retain those lengths.
+-- TENANT COLLATION
+-- ----------------
+-- TenantId is pinned to a binary collation. SQL Server's server default is typically
+-- case-INSENSITIVE, under which 'Acme' = 'acme' — a tenant would read another tenant's
+-- rows, and the comparison fails OPEN. The store compares tenant terms with ordinal
+-- semantics, so the column must agree or the guarantee is lost in storage.
 --
--- TRAILING SPACES, AND WHY A CHECK RATHER THAN A LENGTH COLUMN
--- -----------------------------------------------------------
--- A binary collation does NOT disable ANSI trailing-blank padding in '='. Measured on SQL
--- Server 2022: inserting 'acme' then 'acme ' into a UNIQUE index over an NVARCHAR BIN2
--- column is REJECTED as a duplicate — the index collapses the pad, so two tenants (or two
--- streams) differing only by a trailing space would share one key. On UQ_..._Identity that
--- lets tenant 'acme ' block an EventId tenant 'acme' already used; on UQ_..._Stream it lets
--- one tenant block another's version. Both surface as an ordinary concurrency conflict,
--- which is to say silently.
+-- DO NOT REPLACE THE LENGTH COLUMNS WITH A CHECK CONSTRAINT
+-- ---------------------------------------------------------
+-- It looks like a simplification and it is a BEHAVIOUR CHANGE. The four PERSISTED
+-- DATALENGTH columns inside the keys keep a padded identity DISTINCT from its unpadded
+-- neighbour. A CHECK that makes a padded value unstorable instead REFUSES it -- so
+-- AppendAsync('s ', 'Order ', ...), which the store supports today and which four test
+-- classes assert, starts failing with a constraint violation. That was attempted and
+-- reverted: it reddened 14 integration arms across tenant isolation, stream identity, the
+-- bounded stream reader and co-located sharding, and it left this table refusing what the
+-- snapshot, cursor-map and projection tables still isolate.
 --
--- The CHECK constraints below close that by making a padded value UNSTORABLE, so the
--- collapse can never be reached. The naive spelling of this check does NOT work and is
--- worth naming: CHECK (RTRIM(col) = col) is SATISFIED by 'acme ', because '=' pads both
--- sides before comparing. Comparing BYTE LENGTHS is what discriminates, and that is the
--- form used here.
+-- Superseded wording, quoted so anyone who absorbed it recognises it: "Nothing is lost:
+-- the store's read path still compares byte lengths inline ... which a CHECK on stored rows
+-- cannot do and which costs nothing in the schema." The second half is true; "nothing is
+-- lost" was false, because the keys stopped discriminating.
 --
--- An earlier revision instead carried four PERSISTED DATALENGTH computed columns inside the
--- keys. That worked, and cost more than it bought: it widened both natural keys and the
--- stream index, and — because SQL Server requires SET QUOTED_IDENTIFIER ON to index a
--- computed column, which sqlcmd leaves OFF by default — it made THIS SCRIPT FAIL with
--- Msg 1934 for anyone applying it by hand, creating no table at all. A CHECK needs no SET
--- option. Nothing is lost: the store's read path still compares byte lengths inline
--- (DATALENGTH(col) = DATALENGTH(@param)) to reject a padded PARAMETER, which a CHECK on
--- stored rows cannot do and which costs nothing in the schema.
+-- SQL Server requires SET QUOTED_IDENTIFIER ON to create an index or constraint over a
+-- COMPUTED column, and sqlcmd defaults it OFF. Without the setting below this script fails
+-- with Msg 1934 and creates NOTHING -- a runner that does not check exit status gets a
+-- database with no event-store table at all. Measured on SQL Server 2022: exit 1 and zero
+-- tables without it, exit 0 with it. That Msg 1934 refusal -- not the length columns -- was
+-- the defect that made this script unapplicable by hand.
+-- No GO after these: GO is a client batch separator, not T-SQL, and this script is also
+-- executed as a SINGLE command by callers that do not split batches. The setting applies
+-- within its own batch and persists across later ones, so it is not needed.
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
 
 CREATE TABLE [dbo].[EventStoreEvents] (
     -- Global append position. NOT an IDENTITY -- see EventStoreEventsPosition below for why that
@@ -52,12 +57,15 @@ CREATE TABLE [dbo].[EventStoreEvents] (
     -- counter row inside the appending transaction and writes it explicitly.
     [Position]       BIGINT NOT NULL,
     [EventId]        NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [EventIdLength] AS DATALENGTH([EventId]) PERSISTED,
     -- Original append ownership survives payload archival and erasure.
     [BatchFirstPosition] BIGINT NOT NULL,
     [BatchEventCount] INT NOT NULL,
     [AppendKind] TINYINT NOT NULL,
     [AggregateId]    NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [AggregateIdLength] AS DATALENGTH([AggregateId]) PERSISTED,
     [AggregateType]  NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    [AggregateTypeLength] AS DATALENGTH([AggregateType]) PERSISTED,
     [EventType]      NVARCHAR(255)  NOT NULL,
     -- NULLABLE, and the nullability is load-bearing rather than lax. Erasure TOMBSTONES an
     -- event by setting EventData to NULL while keeping its row and its Version in the stream,
@@ -113,27 +121,15 @@ CREATE TABLE [dbo].[EventStoreEvents] (
     [TenantId]       NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL
         CONSTRAINT [DF_EventStoreEvents_TenantId] DEFAULT '__untenanted__',
 
-    CONSTRAINT [PK_EventStoreEvents] PRIMARY KEY CLUSTERED ([Position]),
-
-    -- IDENTITY EXACTNESS. Each of the four identity columns refuses a trailing space, so the
-    -- keys below compare whole values and the ANSI pad-collapse described in the header is
-    -- unreachable. The byte-length form is deliberate: RTRIM(col) = col is satisfied by a
-    -- padded value, because '=' pads. Named one per column so a violation says which.
-    CONSTRAINT [CK_EventStoreEvents_EventIdUnpadded]
-        CHECK (DATALENGTH([EventId]) = DATALENGTH(RTRIM([EventId]))),
-    CONSTRAINT [CK_EventStoreEvents_AggregateIdUnpadded]
-        CHECK (DATALENGTH([AggregateId]) = DATALENGTH(RTRIM([AggregateId]))),
-    CONSTRAINT [CK_EventStoreEvents_AggregateTypeUnpadded]
-        CHECK (DATALENGTH([AggregateType]) = DATALENGTH(RTRIM([AggregateType]))),
-    CONSTRAINT [CK_EventStoreEvents_TenantIdUnpadded]
-        CHECK (DATALENGTH([TenantId]) = DATALENGTH(RTRIM([TenantId]))),
+    [TenantIdLength] AS DATALENGTH([TenantId]) PERSISTED,
+        CONSTRAINT [PK_EventStoreEvents] PRIMARY KEY CLUSTERED ([Position]),
 
     -- The tenant participates in stream IDENTITY, not merely in read filters. Keying on
     -- (AggregateId, AggregateType, Version) alone lets one tenant's append collide with
-    -- another tenant's stream at the same version. The complete key makes optimistic
+    -- another tenant's stream at the same version. The complete key, including identity byte lengths, makes optimistic
     -- concurrency per exact tenant and stream rather than global.
-    CONSTRAINT [UQ_EventStoreEvents_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId]),
-    CONSTRAINT [UQ_EventStoreEvents_Identity] UNIQUE ([TenantId], [EventId]),
+    CONSTRAINT [UQ_EventStoreEvents_Stream] UNIQUE ([AggregateId], [AggregateIdLength], [AggregateType], [AggregateTypeLength], [Version], [TenantId], [TenantIdLength]),
+    CONSTRAINT [UQ_EventStoreEvents_Identity] UNIQUE ([TenantId], [TenantIdLength], [EventId], [EventIdLength]),
     CONSTRAINT [CK_EventStoreEvents_Batch] CHECK (
         [BatchFirstPosition] > 0 AND [BatchEventCount] > 0 AND [AppendKind] IN (0, 1)
         AND [Position] >= [BatchFirstPosition]
@@ -229,7 +225,7 @@ GO
 
 -- Stream load: the store reads by aggregate, ordered by version, scoped to a tenant.
 CREATE NONCLUSTERED INDEX [IX_EventStoreEvents_Stream]
-    ON [dbo].[EventStoreEvents] ([AggregateId], [AggregateType], [TenantId], [Version]);
+    ON [dbo].[EventStoreEvents] ([AggregateId], [AggregateIdLength], [AggregateType], [AggregateTypeLength], [TenantId], [Version]);
 GO
 
 -- Archive/projection catch-up reads by global position.

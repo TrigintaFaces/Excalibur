@@ -58,6 +58,42 @@ provider's run rather than passing it by skipping.
 | Snapshot store — Cosmos DB, DynamoDB, Firestore, MongoDB, Redis | **Yes** | the tenant is composed into the document id or cache key | the same arms |
 | Cold (archive) store — S3, Azure Blob, GCS | **UNVERIFIED** | the tenant is an encoded segment of the object key | source only |
 
+### Identity is compared by BYTES, so a trailing space makes a different identity
+
+**Guarantee (SQL Server, PostgreSQL, Oracle, SQLite).** Two identities differing only by trailing
+whitespace are two identities. `"acme"` and `"acme "` are distinct tenants; `"order-1"` and `"order-1 "`
+are distinct streams. Neither can read, block, or overwrite the other, on any of the four identity terms
+(event id, aggregate id, aggregate type, tenant). The store does not silently canonicalise them into one,
+and it does not refuse the padded one.
+
+**How it is achieved.** ANSI trailing-blank padding in `=` is **not** disabled by a binary collation —
+measured on SQL Server 2022, `'acme'` and `'acme '` compare EQUAL inside a UNIQUE index over an
+`NVARCHAR … BIN2` column, because the index collapses the pad. Every identity column therefore carries a
+`PERSISTED DATALENGTH` companion that sits **inside** the natural keys
+(`Scripts/001_CreateEventStoreSchema.sql` → `UQ_EventStoreEvents_Stream`,
+`UQ_EventStoreEvents_Identity`), and every read predicate compares byte lengths alongside the value so a
+padded *parameter* cannot match an unpadded *row*. Without those terms the collapse surfaces to the
+caller as an ordinary optimistic-concurrency conflict — silently, and a retry re-probes and collides
+again, so it never converges.
+
+**Consumer obligation.** None for correctness: padded identities are isolated rather than rejected, so an
+accidental trailing space costs a separate stream rather than a failure. If you want padding refused,
+validate at your own boundary — `TenantId` already refuses surrounding whitespace on the tenant term, and
+no equivalent guard exists for aggregate ids or types.
+
+**Known gap.** The document stores (Cosmos DB, DynamoDB, Firestore, MongoDB) compose identity into a key
+or document id rather than into a SQL index, and their padding behaviour is **UNVERIFIED** — no arm
+distinguishes a padded identity from its neighbour on those providers.
+
+**The conformance arms, and what reddens them.** `SqlServerEventStoreTenantIsolationShould`,
+`SqlServerStreamIdentityShould` (its `variant: "space"` cases), `SqlServerBoundedStreamReaderShould` and
+`SqlServerCoLocatedTenantIsolationShould` exercise the read path; `SqlServerEventStoreShippedScriptShould`
+pins the schema itself. Removing a `*Length` term from either unique key turns them red with a duplicate
+key. **Replacing the length columns with a `CHECK` that makes padding unstorable also turns them red, and
+is a different contract** — it refuses the padded identity instead of isolating it, so
+`AppendAsync("s ", "Order ", …)` starts failing. That substitution was attempted and reverted; the
+`CHECK (RTRIM(col) = col)` spelling of it does not even work, because `=` pads both operands.
+
 ### The four document stores: the tenant is in the key, not in a filter
 
 Two tenants writing the same aggregate id address two different keys, so they hold two document sets and
