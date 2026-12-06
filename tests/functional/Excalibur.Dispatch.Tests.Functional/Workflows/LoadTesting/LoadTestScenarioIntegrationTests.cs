@@ -288,25 +288,47 @@ public sealed class LoadTestScenarioIntegrationTests
 		// Arrange
 		await using var client = new DispatchLoadTestClient();
 
-		// The ratio is only a SCALING measurement while the baseline is large enough to measure. The
-		// superseded form read DateTime.UtcNow -- roughly millisecond granularity -- over 10 in-memory
-		// dispatches, then divided by Math.Max(baseline, 1ms). On any machine where 10 dispatches finish
-		// inside one tick the denominator pinned at 1 and the assertion silently became "50 dispatches
-		// must finish within 10 ms": an ABSOLUTE latency bound on a shared runner, which is what failed
-		// at 11.4 with nothing wrong. Two changes make the quotient mean what the name says, and neither
-		// weakens the threshold: Stopwatch (monotonic, sub-microsecond) so no clamp is needed, and a
-		// baseline an order of magnitude larger so scheduler noise cannot dominate it. The 1:5 ratio
-		// between the two batches is preserved, so "less than 10" still allows 2x worse than linear.
-		const int Baseline = 50;
+		// THE DEFECT WAS THE SIZE OF THE WINDOW, AND TWO EARLIER FIXES BOTH MISSED IT.
+		//
+		// A dispatch here is in-memory and costs about 2 microseconds, measured. At the batch sizes this
+		// arm used -- 50 and 250 -- the two windows were 0.10 ms and 0.33 ms, so the quantity under
+		// measurement was a HUNDRED MICROSECONDS on a shared virtualised runner whose scheduler
+		// granularity is milliseconds. One preemption or one collection landing in either window is an
+		// order of magnitude larger than the window itself: CI measured a factor of 32.5 where five
+		// consecutive local runs measured 2.997 to 3.667. The property was never violated; the
+		// instrument could not see it.
+		//
+		// So neither constant was the problem. The first fix removed a Math.Max(baseline, 1ms) clamp, the
+		// second moved from DateTime.UtcNow to Stopwatch and grew the batch 5x -- both correct, both
+		// insufficient, because a 0.1 ms window stays below the noise floor however precisely it is read.
+		//
+		// Two changes make the measurement sound, and they are what a timing harness does:
+		//   1. BATCHES LARGE ENOUGH THAT THE OBSERVED STALL CANNOT DOMINATE. Sized from the measurement,
+		//      not from taste: at 500/2500 the windows are 0.64 ms and 3.2 ms, and the 3.2 ms stall this
+		//      arm actually suffered in CI would put the quotient at 10.2 -- still red, by a hair. At
+		//      2000/10000 they are 2.6 ms and 12.9 ms, where the same stall reads 6.2.
+		//   2. THE MINIMUM OVER SEVERAL REPETITIONS, because interference is ONE-SIDED. A stall can only
+		//      ADD time, never remove it, so the smallest of N samples is the closest estimate of the
+		//      real cost -- and a systematic cost increase, which is the defect this arm guards, raises
+		//      every sample including the minimum. Rejecting noise does not reject signal.
+		//
+		// The 1:5 ratio between the batches and the threshold of 10 are both unchanged. Note what the
+		// threshold now means: measured per-dispatch cost is 1.27 us at 500 and 1.29 us at 10000, i.e.
+		// flat, so the honest factor is 5.0 and "less than 10" asserts that the per-message cost does
+		// not DOUBLE when the batch grows fivefold. The old sizes read 3.2 only because fixed overhead
+		// inflated a 0.1 ms baseline -- the apparent extra headroom was the measurement defect, not
+		// margin.
+		const int Baseline = 2000;
 		const int Scaled = Baseline * 5;
+		const int Repetitions = 5;
 
 		// Warm up first: the first dispatches of a process pay JIT and first-use costs, and inside the
 		// baseline window they inflate the denominator -- flattering the ratio instead of measuring it.
 		_ = await Task.WhenAll(Enumerable.Range(0, Baseline).Select(_ => client.DispatchAsync(CancellationToken.None)));
 
-		// Act - test with different concurrency levels
-		var baselineDuration = await TimeDispatchesAsync(client, Baseline);
-		var scaledDuration = await TimeDispatchesAsync(client, Scaled);
+		// Act - test with different batch sizes
+		var baselineDuration = await BestOfAsync(client, Baseline, Repetitions);
+		var scaledDuration = await BestOfAsync(client, Scaled, Repetitions);
 
 		// Liveness: a zero baseline at Stopwatch resolution means nothing was dispatched, and the
 		// quotient below would be meaningless rather than favourable.
@@ -315,17 +337,41 @@ public sealed class LoadTestScenarioIntegrationTests
 		// Assert - 5x the messages should cost sub-linearly more, not 5x+ more
 		// Threshold of 10 leaves headroom for environment variability and small timing variations
 		var scalingFactor = scaledDuration.TotalMilliseconds / baselineDuration.TotalMilliseconds;
-		scalingFactor.ShouldBeLessThan(10, "System should scale sub-linearly with concurrency");
+
+		// The absolute durations are in the message because the ratio alone is not diagnosable: the CI
+		// failure that prompted this reported only "32.52", which cannot distinguish a real scaling
+		// regression from a stalled measurement, and settling that cost a round trip through the runner.
+		scalingFactor.ShouldBeLessThan(
+			10,
+			$"System should scale sub-linearly with concurrency (best of {Repetitions}: "
+			+ $"{Baseline} dispatches took {baselineDuration.TotalMilliseconds:F3}ms, "
+			+ $"{Scaled} took {scaledDuration.TotalMilliseconds:F3}ms)");
 
 		// Local so that creating the tasks stays INSIDE the measured window, as it was before: Select is
 		// lazy and Task.WhenAll is what enumerates it, so starting the dispatches is work this arm
 		// measures. Materialising the sequence first would move that cost out of the window.
-		static async Task<TimeSpan> TimeDispatchesAsync(DispatchLoadTestClient client, int consumers)
+		static async Task<TimeSpan> BestOfAsync(DispatchLoadTestClient client, int consumers, int repetitions)
 		{
-			var pending = Enumerable.Range(0, consumers).Select(_ => client.DispatchAsync(CancellationToken.None));
-			var started = Stopwatch.GetTimestamp();
-			_ = await Task.WhenAll(pending);
-			return Stopwatch.GetElapsedTime(started);
+			var best = TimeSpan.MaxValue;
+
+			for (var repetition = 0; repetition < repetitions; repetition++)
+			{
+				var pending = Enumerable.Range(0, consumers).Select(_ => client.DispatchAsync(CancellationToken.None));
+				var started = Stopwatch.GetTimestamp();
+				var results = await Task.WhenAll(pending);
+				var elapsed = Stopwatch.GetElapsedTime(started);
+
+				// A batch that FAILS every dispatch is faster than one that handles them, so a timing
+				// arm with no success assertion is passed by a broken pipeline. Assert the work happened.
+				results.ShouldAllBe(result => result.Success, "every dispatch in a timed batch must succeed");
+
+				if (elapsed < best)
+				{
+					best = elapsed;
+				}
+			}
+
+			return best;
 		}
 	}
 
