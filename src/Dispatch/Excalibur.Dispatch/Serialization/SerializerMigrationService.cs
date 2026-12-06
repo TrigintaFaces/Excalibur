@@ -155,7 +155,11 @@ public partial class SerializerMigrationService
 
 			LogMigrationEstimatedRecords(estimatedRemaining.Value, store.StoreName);
 		}
-		catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+		// Tests OUR token, not the thrown exception's: IMigrationStore is consumer-implemented, so the
+		// exception's own token is whatever their client attached -- possibly nothing. Missing it here
+		// returned a progress result instead of the cancellation the caller asked for, and logged the
+		// store as having failed a count it never failed.
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 		{
 			throw; // Re-throw cancellation - don't swallow it
 		}

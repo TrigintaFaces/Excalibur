@@ -191,7 +191,18 @@ public sealed partial class TransportAdapterHostedService : ITransportLifecycleM
 
 				LogTransportAdapterStarted(name);
 			}
-			catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+			// Tests OUR token, not the thrown exception's. An adapter's StartAsync reaches a
+			// third-party or consumer-supplied client, and a client entered with an already-cancelled
+			// token can throw a cancellation exception with no token attached -- measured on
+			// Microsoft.Data.SqlClient, where IsCancellationRequested then reads false for a genuine
+			// cancellation. Asking our own token is the question this code actually means, and it
+			// cannot be defeated by how someone else constructed their exception.
+			//
+			// Getting it wrong here mutated state rather than merely logging: the cancellation fell
+			// through to the general catch, which logs a start FAILURE at error level, and then either
+			// tore down the adapters already started or -- with ThrowOnStartupFailure false -- swallowed
+			// the cancellation and let the host come up with a partially-started transport set.
+			catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 			{
 				LogStartupCancelled(name);
 				throw;

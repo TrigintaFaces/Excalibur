@@ -143,9 +143,19 @@ public abstract partial class TransportReceiverConformanceTests
 			throw new InvalidOperationException(
 				"ReceiveAsync should throw OperationCanceledException for cancelled token.");
 		}
-		catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+		catch (OperationCanceledException)
 		{
-			// Expected
+			// Expected.
+			//
+			// DO NOT add `when (ex.CancellationToken.IsCancellationRequested)` here. The token above is
+			// cancelled BEFORE the call, and a library entered with an already-cancelled token commonly
+			// throws with no token attached at all -- so that filter reads false for a perfectly correct
+			// receiver, this arm has no outer handler, and the exception escapes to fail the implementor's
+			// own test. It would reject a conforming transport and name the very exception it asked for,
+			// which is the most confusing possible verdict for someone certifying their own adapter.
+			//
+			// The requirement is the TYPE, which is ours to impose on an ITransportReceiver, and it is
+			// fully asserted by this catch. Nothing about the exception's token payload is part of it.
 		}
 	}
 

@@ -340,7 +340,14 @@ public partial class DistributedCircuitBreaker : IDistributedCircuitBreaker, IAs
 			var finalTasks = Interlocked.Exchange(ref _backgroundTasks, new ConcurrentBag<Task>());
 			await Task.WhenAll(finalTasks.ToArray()).ConfigureAwait(false);
 		}
-		catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+		// Tests OUR token, not the thrown exception's. Task.WhenAll PROPAGATES whatever the inner task
+		// threw: measured, an inner Task.Delay(ct) yields a token-bearing exception and the old filter
+		// would have matched, but an inner task that throws a cancellation exception nobody attached a
+		// token to surfaces here with no token, and the filter then reads false. These are arbitrary
+		// tracked background tasks, so neither case can be ruled out from this method. Asking our own
+		// shutdown token is correct for both, and this catch has no sibling -- a miss escapes
+		// DisposeAsync, which is the worst place to throw from.
+		catch (OperationCanceledException) when (_shutdownCts.IsCancellationRequested)
 		{
 			// Expected during shutdown
 		}
@@ -394,7 +401,10 @@ public partial class DistributedCircuitBreaker : IDistributedCircuitBreaker, IAs
 				LogStateChanged(Name, currentState);
 			}
 		}
-		catch (OperationCanceledException ex) when (ex.CancellationToken.IsCancellationRequested)
+		// Tests OUR token, not the thrown exception's: this path reaches a consumer-supplied
+		// IDistributedCache, whose cancellation exception may carry no token at all. Missing it logged a
+		// coordination ERROR once per sync-timer tick for the whole shutdown window.
+		catch (OperationCanceledException) when (_shutdownCts.IsCancellationRequested)
 		{
 			// Expected during shutdown -- swallow
 		}

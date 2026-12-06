@@ -92,6 +92,18 @@ internal sealed partial class GrpcTransportSender : ITransportSender
 				IsRetryable = false,
 			});
 		}
+		// A CANCELLED SEND IS NOT A DELIVERY FAILURE, AND REPORTING IT AS ONE LOSES THE MESSAGE.
+		// Measured: a gRPC call cancelled through its token surfaces as RpcException with
+		// StatusCode.Cancelled -- never as an OperationCanceledException -- so without this clause the
+		// catch below returned SendResult.Failure with IsRetryable false (Cancelled is absent from
+		// IsTransient). A consumer that honours IsRetryable then permanently drops a message that was
+		// never sent, and nothing downstream ever learns. Shape copied from the sibling that already
+		// does this correctly: src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Sqs/AwsSqsSendClient.cs:69.
+		catch (Exception error) when (cancellationToken.IsCancellationRequested
+			&& error is not OperationCanceledException)
+		{
+			throw new OperationCanceledException("gRPC send canceled.", error, cancellationToken);
+		}
 		catch (RpcException ex)
 		{
 			LogSendFailed(message.Id, Destination, ex);
@@ -187,6 +199,15 @@ internal sealed partial class GrpcTransportSender : ITransportSender
 				Duration = stopwatch.Elapsed,
 			};
 		}
+		// Same reasoning as the single-send path above, and worse here: the batch catch maps EVERY input
+		// to a non-retryable failure, so one cancellation at shutdown told a consumer that none of the
+		// messages was sent AND that none of them should be retried. Nothing was sent, so nothing would
+		// be. Throwing keeps the caller's own cancellation handling in charge of a batch nobody delivered.
+		catch (Exception error) when (cancellationToken.IsCancellationRequested
+			&& error is not OperationCanceledException)
+		{
+			throw new OperationCanceledException("gRPC batch send canceled.", error, cancellationToken);
+		}
 		catch (RpcException ex)
 		{
 			LogBatchSendFailed(Destination, messages.Count, ex);
@@ -266,8 +287,16 @@ internal sealed partial class GrpcTransportSender : ITransportSender
 			deadline: DateTime.UtcNow.AddSeconds(_options.DeadlineSeconds),
 			cancellationToken: cancellationToken);
 
+	// Cancelled is included deliberately. A cancellation raised through OUR token never reaches here --
+	// the clauses above convert it to an OperationCanceledException -- so a Cancelled status arriving at
+	// this point was initiated by the server or the peer while our token was still live. Nothing was
+	// delivered in that case, which makes it retryable; classifying it permanent instead told a consumer
+	// to drop a message that was never sent.
 	private static bool IsTransient(RpcException ex) =>
-		ex.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded or StatusCode.Aborted;
+		ex.StatusCode is StatusCode.Unavailable
+			or StatusCode.DeadlineExceeded
+			or StatusCode.Aborted
+			or StatusCode.Cancelled;
 
 	[LoggerMessage(GrpcTransportEventId.SenderMessageSent, LogLevel.Debug,
 		"gRPC transport sender: message {MessageId} sent to {Destination}")]

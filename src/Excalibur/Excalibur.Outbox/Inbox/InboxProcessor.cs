@@ -889,6 +889,29 @@ public sealed partial class InboxProcessor : IInboxProcessor
 
 					return;
 				}
+				// A CALLER CANCELLATION IS NOT A DELIVERY OUTCOME, AND RECORDING IT AS ONE RETIRES THE
+				// MESSAGE. Without this clause a cancellation fell into the general catch below and was
+				// treated as a dispatch fault: on the final attempt that routes the message to the
+				// DEAD-LETTER QUEUE with DeadLetterReason.MaxRetriesExceeded, and otherwise writes a
+				// delivery failure and consumes an attempt. A host shutting down therefore dead-lettered
+				// a message that was never processed and never failed, under a reason that is untrue --
+				// and repeated shutdowns could walk a message to the queue without one real failure.
+				//
+				// This is the guarantee stated in this subsystem's own ARCHITECTURE.md: caller
+				// cancellation propagates WITHOUT recording a delivery failure. It is placed after the
+				// CircuitBreakerOpenException clause deliberately, so a breaker that opens during a
+				// shutdown still takes the better disposition above (left for retry, no attempt consumed)
+				// rather than being rethrown here.
+				//
+				// The filter tests OUR token rather than the exception's type or its token payload: a
+				// cancellation can arrive as an OperationCanceledException whose own token is unset, or
+				// as a provider fault that is a cancellation in disguise, and neither is distinguishable
+				// by type. Not recording an unrelated failure that happens to coincide with a shutdown is
+				// the safe direction -- the message stays unprocessed and is redelivered.
+				catch (Exception) when (ct.IsCancellationRequested)
+				{
+					throw;
+				}
 				catch (Exception ex)
 				{
 					// Captured, not handled here. The failure is recorded below -- outside this try -- and then

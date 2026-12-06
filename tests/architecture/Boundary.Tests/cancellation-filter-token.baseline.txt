@@ -1,0 +1,99 @@
+# Shipped exception filters that decide "was this cancellation ours?" by reading the CAUGHT
+# EXCEPTION'S OWN CancellationToken.
+#
+# Enforced by CancellationFiltersTestTheAmbientTokenShould. Format: <repo-relative path>|<site count>.
+# The guard is a RATCHET, not an allowlist:
+#   - a count ABOVE its row, or a site in a file with no row, FAILS  -- nothing new may be added
+#   - a count BELOW its row, or a row whose file now has none, ALSO FAILS as a stale row -- so
+#     burning one down forces this file to be updated in the same change, and the ledger can only
+#     ever shrink
+#
+# WHY THESE ARE DEBT RATHER THAN STYLE. Measured against Microsoft.Data.SqlClient 7.1.1 on SQL
+# Server 2022: a client call entered with an ALREADY-CANCELLED token throws TaskCanceledException
+# carrying CancellationToken.None, so `ex.CancellationToken.IsCancellationRequested` reads FALSE on
+# a genuine caller cancellation. The clause is then skipped and the cancellation falls through to
+# whatever catch comes next -- in this tree typically an error log, a failure record, a metric
+# increment, a breaker trip or a lease relinquish. A clean shutdown is recorded as a fault. Both of
+# the client's network paths behaved identically, so it is not a platform quirk.
+#
+# READ THIS BEFORE BURNING ANY ROW DOWN -- A UNIFORM SWEEP IS A REGRESSION, AND THAT IS MEASURED.
+# The sites do NOT share one fix. They were classified with adversarial review, and substituting
+# the method's own `cancellationToken` parameter everywhere would have been nine no-ops, three
+# false credits, and eight regressions:
+#
+#   LINKED-CTS SITES (~8)  The await was made on a token linked from the caller's plus a local
+#                          one, so the thrown exception carries the LINKED token while the
+#                          caller's reads uncancelled. A subscription that stops via its own
+#                          source cancels the linked token only. Name the LINKED token here;
+#                          naming `cancellationToken` stops recognising the cancellation that
+#                          actually happens.
+#   VACUOUS SITES (~8)     In a DisposeAsync-shaped path where nothing follows the clause, so the
+#                          filter decides nothing. DELETE the dead clause rather than renaming a
+#                          token in it.
+#   UNRELIABLE SITES       The filter guards a fallthrough that mutates state (a failure record, a
+#                          breaker trip). These are the ones that matter; fix them first.
+#                          Confirmed so far: the two transport subscribers below.
+#                            src/Dispatch/Excalibur.Dispatch.Transport.Grpc/GrpcTransportSubscriber.cs
+#                            src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Sqs/SqsTransportSubscriber.cs
+#   SAFE SITES             The majority: the fallthrough is a rethrow or a log with no state
+#                          change, so a skipped clause costs nothing observable. Still worth
+#                          correcting, but not urgent and not a defect on its own.
+#
+# The ambient token to name is the one THE AWAIT WAS MADE ON -- never whichever token the method
+# happens to take. Per-site reading is required; there is no mechanical transform for this file.
+#
+# NOT COVERED BY THE GUARD, so a green here is narrower than it looks: a filter that delegates its
+# decision to a helper method is invisible to a line-based scan, and this ledger says nothing about
+# whether any cancellation path is otherwise correct. It bans ONE defeatable predicate.
+src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Channels/ChannelLongPollingReceiver.cs|2
+src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Channels/SqsChannelAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/EventBridge/AwsEventBridgeTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Provisioning/AwsSqsProvisioner.cs|3
+src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Sns/AwsSnsTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Sqs/SqsTransportSubscriber.cs|4
+src/Dispatch/Excalibur.Dispatch.Transport.AwsSqs/Transport/AwsSqsTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.AzureServiceBus/EventHubs/AzureEventHubsTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.AzureServiceBus/ServiceBus/AzureServiceBusTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.AzureServiceBus/ServiceBus/ServiceBusTransportSubscriber.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.GooglePubSub/PubSub/GooglePubSubTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.GooglePubSub/PubSub/OrderingKey/OrderingKeyProcessor.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.GooglePubSub/PubSub/PubSubTransportSubscriber.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.Grpc/GrpcTransportSubscriber.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.Kafka/KafkaTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.RabbitMQ/RabbitMQTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch.Transport.RabbitMQ/RabbitMqTransportSubscriber.cs|1
+src/Dispatch/Excalibur.Dispatch/BatchProcessing/BatchProcessor.cs|2
+src/Dispatch/Excalibur.Dispatch/Bus/InMemoryMessageBusAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch/Channels/AdaptiveWaitStrategy.cs|1
+src/Dispatch/Excalibur.Dispatch/Channels/MessagePump.cs|1
+src/Dispatch/Excalibur.Dispatch/Transport/CronTimerTransportAdapter.cs|1
+src/Dispatch/Excalibur.Dispatch/Transport/InMemoryTransportAdapter.cs|1
+src/Excalibur/Excalibur.Cdc.Firestore/FirestoreCdcProcessor.cs|1
+src/Excalibur/Excalibur.Cdc.SqlServer/CdcChangeApplier.cs|1
+src/Excalibur/Excalibur.Cdc/Processing/CdcProcessingHostedService.cs|1
+src/Excalibur/Excalibur.Compliance/Encryption/MultiRegionKeyProvider.cs|1
+src/Excalibur/Excalibur.Compliance/Erasure/ErasureSchedulerBackgroundService.cs|1
+src/Excalibur/Excalibur.Compliance/KeyRotation/KeyRotationService.cs|2
+src/Excalibur/Excalibur.Compliance/Migration/MigrationService.cs|1
+src/Excalibur/Excalibur.Compliance/Retention/RetentionEnforcementBackgroundService.cs|1
+src/Excalibur/Excalibur.Data.CosmosDb/CosmosDbChangeFeedSubscription.cs|1
+src/Excalibur/Excalibur.Data.DataProcessing/Processing/DataProcessingHostedService.cs|1
+src/Excalibur/Excalibur.Data.DynamoDb/DynamoDbPersistenceProvider.cs|1
+src/Excalibur/Excalibur.Data.DynamoDb/DynamoDbStreamsSubscription.cs|3
+src/Excalibur/Excalibur.Data.ElasticSearch.Azure/AzureKeyVaultProvider.cs|1
+src/Excalibur/Excalibur.Data.ElasticSearch/Projections/ProjectionRebuildManager.cs|1
+src/Excalibur/Excalibur.Data.ElasticSearch/Security/Auditing/SecurityAuditor.cs|1
+src/Excalibur/Excalibur.Data.ElasticSearch/Security/Encryption/FieldEncryptor.cs|1
+src/Excalibur/Excalibur.Data.Firestore/FirestorePersistenceProvider.cs|1
+src/Excalibur/Excalibur.Data.Postgres/Persistence/PostgresPersistenceHealthCheck.cs|1
+src/Excalibur/Excalibur.EventSourcing.CosmosDb/CosmosDbEventStoreChangeFeedSubscription.cs|1
+src/Excalibur/Excalibur.EventSourcing.DynamoDb/DynamoDbEventStoreStreamsSubscription.cs|1
+src/Excalibur/Excalibur.EventSourcing/Projections/GlobalStreamProjectionHost.cs|1
+src/Excalibur/Excalibur.EventSourcing/Services/MaterializedViewRefreshService.cs|1
+src/Excalibur/Excalibur.Jobs/Jobs/SnapshotCreationJob.cs|1
+src/Excalibur/Excalibur.LeaderElection/Watch/DefaultLeaderElectionWatcher.cs|2
+src/Excalibur/Excalibur.Outbox.CosmosDb/CosmosDbOutboxChangeFeedSubscription.cs|1
+src/Excalibur/Excalibur.Outbox.DynamoDb/DynamoDbOutboxStreamsSubscription.cs|3
+src/Excalibur/Excalibur.Outbox/Inbox/InboxProcessor.cs|2
+src/Excalibur/Excalibur.Outbox/Outbox/OutboxBackgroundService.cs|1
+src/Excalibur/Excalibur.Security/Encryption/EncryptionMigrationService.cs|1

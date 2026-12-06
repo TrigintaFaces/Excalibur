@@ -1,3 +1,14 @@
+-- SQL Server requires SET QUOTED_IDENTIFIER ON to create an index or constraint over a
+-- COMPUTED column, and sqlcmd defaults it OFF. Without the setting below this script fails
+-- with Msg 1934 and creates NOTHING -- a runner that does not check exit status gets a
+-- database with no snapshot table at all. Measured on SQL Server 2022: exit 1 and zero
+-- tables without it, exit 0 with it.
+-- No GO after these: GO is a client batch separator, not T-SQL, and this script is also
+-- executed as a SINGLE command by callers that do not split batches. The setting applies
+-- within its own batch and persists across later ones, so it is not needed.
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+
 -- SQL Server Schema for Excalibur.EventSourcing.SqlServer — SNAPSHOT STORE
 -- Version: 1.0
 --

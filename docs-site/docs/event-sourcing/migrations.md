@@ -240,27 +240,32 @@ CREATE TABLE [dbo].[Events] (
     -- scoped read matches another tenant whose identifier differs only by case.
     [TenantId] NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,
 
-    -- Computed, PERSISTED, and part of the unique key. SQL Server treats trailing whitespace as
-    -- insignificant even under a binary collation, so 'acme' and 'acme ' are one value to a key
-    -- built on the string alone. Pairing each key column with its own byte length restores the
-    -- distinction. These are key columns, not diagnostics.
-    [AggregateIdLength]   AS DATALENGTH([AggregateId])   PERSISTED,
-    [AggregateTypeLength] AS DATALENGTH([AggregateType]) PERSISTED,
-    [EventIdLength]       AS DATALENGTH([EventId])       PERSISTED,
-    [TenantIdLength]      AS DATALENGTH([TenantId])      PERSISTED,
-
     CONSTRAINT [PK_Events_Position] PRIMARY KEY CLUSTERED ([Position]),
+
+    -- SQL Server treats a trailing space as insignificant in '=' even under a binary collation,
+    -- so 'acme' and 'acme ' are ONE value to a key built on the string alone. These CHECKs make a
+    -- padded value unstorable, so the keys below compare whole values and that collapse is never
+    -- reachable. Comparing byte lengths is what discriminates: the obvious
+    -- CHECK (RTRIM([TenantId]) = [TenantId]) is SATISFIED by 'acme ', because '=' pads.
+    CONSTRAINT [CK_Events_AggregateIdUnpadded]
+        CHECK (DATALENGTH([AggregateId]) = DATALENGTH(RTRIM([AggregateId]))),
+    CONSTRAINT [CK_Events_AggregateTypeUnpadded]
+        CHECK (DATALENGTH([AggregateType]) = DATALENGTH(RTRIM([AggregateType]))),
+    CONSTRAINT [CK_Events_EventIdUnpadded]
+        CHECK (DATALENGTH([EventId]) = DATALENGTH(RTRIM([EventId]))),
+    CONSTRAINT [CK_Events_TenantIdUnpadded]
+        CHECK (DATALENGTH([TenantId]) = DATALENGTH(RTRIM([TenantId]))),
+
     -- Event-id uniqueness is PER TENANT, not global: an id is unique within the tenant that
     -- issued it, and a global constraint would make one tenant's id collide with another's.
     CONSTRAINT [UQ_Events_Identity]
-        UNIQUE ([TenantId], [TenantIdLength], [EventId], [EventIdLength]),
+        UNIQUE ([TenantId], [EventId]),
     -- The tenant is part of stream identity, so optimistic concurrency is per-tenant. Without
     -- it two tenants cannot use the same natural aggregate id: the second one's tenant-scoped
     -- version probe reports -1 while its insert collides, producing a retryable conflict that
     -- can never converge.
     CONSTRAINT [UQ_Events_AggregateVersion]
-        UNIQUE ([AggregateId], [AggregateIdLength], [AggregateType], [AggregateTypeLength],
-                [Version], [TenantId], [TenantIdLength])
+        UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId])
 );
 
 -- The global position counter. The store allocates each append's position by UPDATEing this row

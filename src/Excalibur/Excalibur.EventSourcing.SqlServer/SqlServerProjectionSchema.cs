@@ -123,9 +123,23 @@ public static class SqlServerProjectionSchema
 		var table = RequireIdentifier(tableName, nameof(tableName));
 		var owner = RequireIdentifier(schema, nameof(schema));
 
+		// THE SET STATEMENTS ARE PART OF THE SCRIPT, NOT PREAMBLE. This table's primary key includes a
+		// PERSISTED computed column, and SQL Server refuses to create an index or constraint over one
+		// unless QUOTED_IDENTIFIER is ON at creation time -- Msg 1934, which aborts the CREATE and
+		// leaves no table. Microsoft.Data.SqlClient happens to default it ON, so executing this text
+		// through a SqlCommand works without them; a consumer who captures the returned DDL and applies
+		// it with sqlcmd or a migration runner gets the default OFF and the create fails. Emitting them
+		// makes the script correct wherever it is run, and keeps it byte-identical to the shipped
+		// script file, which is what lets a single pin detect drift between the two.
+		//
+		// NO GO SEPARATOR: GO is a client batch separator rather than T-SQL, and this text is executed
+		// as ONE command. A GO here would be a syntax error on the only path that runs it.
 		return string.Format(
 			CultureInfo.InvariantCulture,
 			"""
+			SET ANSI_NULLS ON;
+			SET QUOTED_IDENTIFIER ON;
+
 			IF OBJECT_ID(N'[{0}].[{1}]', N'U') IS NULL
 			BEGIN
 			    CREATE TABLE [{0}].[{1}]

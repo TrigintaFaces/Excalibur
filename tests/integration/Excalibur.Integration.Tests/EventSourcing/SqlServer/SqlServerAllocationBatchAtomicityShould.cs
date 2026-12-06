@@ -229,7 +229,6 @@ public sealed class SqlServerAllocationBatchAtomicityShould : IAsyncLifetime
 			CREATE TABLE [{Schema}].[{Table}] (
 				[Position]      BIGINT NOT NULL CONSTRAINT [PK_{Table}] PRIMARY KEY CLUSTERED,
 				[EventId]       NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL,
-				[EventIdLength] AS DATALENGTH([EventId]) PERSISTED,
 				[BatchFirstPosition] BIGINT NOT NULL,
 				[BatchEventCount] INT NOT NULL,
 				[AppendKind] TINYINT NOT NULL,
@@ -244,7 +243,7 @@ public sealed class SqlServerAllocationBatchAtomicityShould : IAsyncLifetime
 				[TenantId]      NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL
 					CONSTRAINT [DF_{Table}_TenantId] DEFAULT '__untenanted__',
 				CONSTRAINT [UQ_{Table}_Stream] UNIQUE ([AggregateId], [AggregateType], [Version], [TenantId]),
-				CONSTRAINT [UQ_{Table}_Identity] UNIQUE ([TenantId], [EventId], [EventIdLength])
+				CONSTRAINT [UQ_{Table}_Identity] UNIQUE ([TenantId], [EventId])
 			);
 
 			IF OBJECT_ID(N'[{Schema}].[{Table}Position]', 'U') IS NULL

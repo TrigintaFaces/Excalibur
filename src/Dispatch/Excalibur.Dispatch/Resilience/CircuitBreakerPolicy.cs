@@ -155,7 +155,7 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 			RecordSuccess();
 			return result;
 		}
-		catch (Exception ex) when (ShouldHandleException(ex))
+		catch (Exception ex) when (ShouldHandleException(ex, cancellationToken))
 		{
 			recorded = true;
 			RecordFailure(ex);
@@ -196,7 +196,7 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 
 			return result;
 		}
-		catch (Exception ex) when (ShouldHandleException(ex))
+		catch (Exception ex) when (ShouldHandleException(ex, cancellationToken))
 		{
 			recorded = true;
 			RecordFailure(ex);
@@ -340,8 +340,37 @@ internal sealed partial class CircuitBreakerPolicy : ICircuitBreakerPolicy, ICir
 		return elapsed >= _breakDuration;
 	}
 
-	private bool ShouldHandleException(Exception exception)
+	/// <summary>
+	/// Decides whether a fault counts against the breaker.
+	/// </summary>
+	/// <param name="exception">The fault the guarded operation raised.</param>
+	/// <param name="cancellationToken">The token the caller supplied to the guarded operation.</param>
+	/// <returns><see langword="true"/> when the fault is a real failure; otherwise <see langword="false"/>.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>The caller's token is load-bearing, not belt-and-braces.</b> Excluding only
+	/// <see cref="OperationCanceledException"/> by TYPE leaves a hole, because a cancellation does not
+	/// reliably arrive as one: a provider can surface it as its own fault type (measured on
+	/// <c>Microsoft.Data.SqlClient</c>, where a cancellation mid-command is an ordinary provider error
+	/// carrying the server's attention response). Such a fault passed the type test and was RECORDED as a
+	/// breaker failure, so shutting a host down counted against the circuit and could open it on nothing
+	/// but a clean stop — then keep it open into the next start.
+	/// </para>
+	/// <para>
+	/// Asking whether the caller cancelled closes that hole for every provider at once, without the
+	/// breaker needing to know any provider's fault taxonomy. A consumer-supplied predicate still wins
+	/// where it is set, because a consumer who has told us how to classify their own faults has said
+	/// something we cannot infer — but it is asked only once we know this was not our own cancellation.
+	/// </para>
+	/// </remarks>
+	private bool ShouldHandleException(Exception exception, CancellationToken cancellationToken)
 	{
+		// Our own cancellation is not a failure, whatever type it arrived as.
+		if (cancellationToken.IsCancellationRequested)
+		{
+			return false;
+		}
+
 		if (_shouldHandle is not null)
 		{
 			return _shouldHandle(exception);
