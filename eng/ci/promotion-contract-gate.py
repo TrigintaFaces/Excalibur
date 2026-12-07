@@ -659,6 +659,20 @@ def check_signing_isolation(official, release=None):
         require(contract.get("schema") == 1 and digest == contract.get("sha256"), "privileged executable contract changed; independent review and explicit contract update required")
     except (OSError, ValueError) as exc:
         require(False, f"cannot read privileged executable contract: {exc}")
+    # THE PRIVILEGED JOB HAS NO CHECKOUT, AND THAT IS THE POINT: its inputs are downloaded
+    # artifacts, which are DATA, never tools. The reviewed digest above pins this job's YAML, so
+    # inline code is covered by it -- a script read from the working tree is unpinned executable
+    # content running with signing credentials and attestation authority in scope. Measured: a step
+    # here invoked a repository script and the job died with "No such file or directory", which is
+    # the loud version. The quiet version is somebody adding a checkout to make it work.
+    require(not any("checkout" in step_uses(step) for step in steps_of(final)),
+            "the privileged finalizer must not check the repository out; its inputs are data, not tools")
+    for step in steps_of(final):
+        body = step_run(step)
+        if re.search(r"(^|[\s\"'(])\.?/?eng/", body):
+            require(False, "privileged finalizer step '" + str(step.get("name"))
+                    + "' invokes a repository path; with no checkout there is no such file, and with "
+                      "one it would be unpinned code holding the signing credentials")
     require(official.get("permissions") == {}, "official workflow must deny inherited authority")
     # The workflow env is INHERITED by the privileged job, so a shell hook planted here executes
     # inside it with the signing credentials. Pinned, because the digest was the only thing standing
@@ -793,7 +807,7 @@ def compliant_fixtures():
                     {"name": "Hash", "run": "sha256sum *.nupkg | tee SHA256SUMS.txt"},
                     {"name": "Receipt", "run": "echo '{}' > packages/build-receipt.json"},
                     {"name": "SBOM", "run": "dotnet CycloneDX ./src -o ./sbom -F Json"},
-                    {"name": "Archive", "run": "python3 eng/ci/pack-release-assets.py --packages packages --version 1.0.0"},
+                    {"name": "Archive", "shell": "pwsh", "run": "$ErrorActionPreference = 'Stop'  # inline; this job has no checkout"},
                     {"name": "Provenance", "uses": "actions/attest-build-provenance@v4",
                      "with": {"subject-path": "packages/*.nupkg\npackages/*.zip\nsbom/bom.json"}},
                     {"name": "SBOM attestation", "uses": "actions/attest-sbom@v4",
@@ -1025,6 +1039,15 @@ MUTATIONS.extend([
     ("A10", "the release archive is dropped from origin provenance",
      lambda w: next(step for step in steps_of(_producer(w)) if "attest-build-provenance" in step_uses(step))
      ["with"].__setitem__("subject-path", "packages/*.nupkg\nsbom/bom.json")),
+    # NO ARM HERE FOR THE A9 REPOSITORY-PATH ASSERTION, DELIBERATELY, AND THE REASON IS WORTH
+    # STATING: this mutation list is applied to the SYNTHETIC fixture below, whose official
+    # workflow has no `packages` job -- so a mutation aimed at the privileged finalizer edits a job
+    # the A9 family never inspects and is reported as vacuous when the assertion is in fact live.
+    # The A9 family has never had a fixture-backed arm for that reason. The assertion was instead
+    # RED-proven against a mutated COPY of the real workflow tree, via --workflows: the pack step's
+    # body was changed back to invoking a repository script and the gate refused, naming the step.
+    # Reproduce it that way; do not add it here expecting it to work.
+    #
     # The quietest failure available: a release created, announced and finalized with no packages
     # attached, and every step green.
     ("A10", "an unmatched release asset name is allowed to warn instead of fail",

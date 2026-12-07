@@ -18,6 +18,7 @@ import sys
 sys.dont_write_bytecode = True
 import tempfile
 import unittest
+import zipfile
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -32,12 +33,10 @@ REPOSITORY = 'fixture-owner/fixture-repository'
 RUN = '12345'
 ATTEMPT = '2'
 FIXTURE_VERSION = '1.0.0'
-
-# The packer is imported rather than reimplemented so the fixture cannot drift from the archive
-# name the producing build actually writes.
-_packer_spec = importlib.util.spec_from_file_location('packer', REPO / 'eng/ci/pack-release-assets.py')
-packer = importlib.util.module_from_spec(_packer_spec)
-_packer_spec.loader.exec_module(packer)
+# The single release asset. This suite only needs ONE archive to exist beside the packages, which
+# is what the binding verifier requires; the archive's CONTENTS are bound to the workflow step that
+# writes them by pack-release-assets.test.py, which executes that step's own body.
+FIXTURE_ARCHIVE = f'excalibur-dispatch-v{FIXTURE_VERSION}-packages.zip'
 
 
 class ActualSbomAdmissionControls(unittest.TestCase):
@@ -56,11 +55,11 @@ class ActualSbomAdmissionControls(unittest.TestCase):
                              'version': 1, 'components': [{'name': 'Original', 'version': '1.0.0'}]}
         self.bom.write_text(json.dumps(self.original_bom), encoding='utf-8')
         self.original_digest = self.digest(self.bom)
-        # The single release asset, packed by the real packer exactly as the producing build does.
-        # It is an attestation subject, so the binding verifier requires it to be present and
-        # covered; a fixture without it is the RED case, not the normal one.
-        packer.pack(packer.parse(['--packages', str(self.packages), '--version', FIXTURE_VERSION]))
-        self.archive = self.packages / packer.archive_name(FIXTURE_VERSION)
+        # The single release asset. It is an attestation subject, so the binding verifier requires
+        # it to be present and covered; a fixture without it is the RED case, not the normal one.
+        self.archive = self.packages / FIXTURE_ARCHIVE
+        with zipfile.ZipFile(self.archive, 'w', compression=zipfile.ZIP_STORED) as bundle:
+            bundle.write(self.package, self.package.name)
         self.write_manifest()
         shutil.copytree(self.packages, self.root / 'all-packages')
         workflow = yaml.safe_load((REPO / '.github/workflows/release.yml').read_text(encoding='utf-8'))

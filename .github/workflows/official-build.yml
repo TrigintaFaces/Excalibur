@@ -727,13 +727,82 @@ jobs:
       # It carries the .nupkg set only. Symbol packages and SHA256SUMS.txt are not attestation
       # subjects, and unattested bytes inside a container whose point is that its contents are
       # attested would make the guarantee untrue of part of it.
+      # INLINE, LIKE EVERY OTHER STEP IN THIS JOB, AND THAT IS A SECURITY PROPERTY RATHER THAN A
+      # STYLE CHOICE. This job never checks the repository out: its inputs are downloaded artifacts,
+      # which are DATA, never tools. The reviewed-contract digest pins this job's YAML, so inline
+      # code is covered by it; a script read from the working tree would be unpinned executable
+      # content running with signing credentials and attestation authority in scope. An earlier
+      # revision invoked a repository script here and failed with "No such file or directory",
+      # which is the loud version of that mistake -- the quiet version would have been a checkout.
       - name: Pack the single attestable release archive
-        shell: bash
+        shell: pwsh
+        working-directory: packages
         env:
           VERSION: ${{ steps.receipt.outputs.version }}
         run: |
-          set -euo pipefail
-          python3 eng/ci/pack-release-assets.py --packages packages --version "$VERSION"
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+          $packages = @(Get-ChildItem -Filter '*.nupkg' | Sort-Object -Property Name)
+          if ($packages.Count -eq 0) {
+            Write-Host "::error::REFUSE: zero packages to pack. An empty archive would read as a complete release."
+            exit 1
+          }
+          # EXAMINED: the denominator. A reader of a PASS cannot otherwise tell an archive holding
+          # the whole set from one whose filter quietly matched fewer files than were built.
+          Write-Host "EXAMINED: $($packages.Count) package(s) to pack"
+
+          $name = "excalibur-dispatch-v$($env:VERSION)-packages.zip"
+          if (Test-Path $name) {
+            Write-Host "::error::REFUSE: $name already exists; refusing to overwrite it."
+            exit 1
+          }
+
+          # Flat, with the packages at the root, so an extracted copy is directly usable as a feed.
+          # Stored rather than deflated: a .nupkg is already a compressed archive, so deflating it
+          # again buys a rounding error and costs CPU on every release. A fixed timestamp keeps the
+          # container reproducible -- one nobody can rebuild cannot be independently compared.
+          $expected = @{}
+          $archive = [System.IO.Compression.ZipFile]::Open((Join-Path (Get-Location) $name), 'Create')
+          try {
+            foreach ($package in $packages) {
+              $expected[$package.Name] = (Get-FileHash -Algorithm SHA256 -LiteralPath $package.FullName).Hash
+              $entry = $archive.CreateEntry($package.Name, [System.IO.Compression.CompressionLevel]::NoCompression)
+              $entry.LastWriteTime = [System.DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [System.TimeSpan]::Zero)
+              $source = [System.IO.File]::OpenRead($package.FullName)
+              try {
+                $target = $entry.Open()
+                try { $source.CopyTo($target) } finally { $target.Dispose() }
+              } finally { $source.Dispose() }
+            }
+          } finally { $archive.Dispose() }
+
+          # READ THE CONTAINER BACK. The archive is the artifact a consumer receives, so verifying
+          # the inputs and trusting the write would leave the only thing that ships unmeasured.
+          $read = [System.IO.Compression.ZipFile]::OpenRead((Join-Path (Get-Location) $name))
+          try {
+            $held = @($read.Entries | ForEach-Object { $_.FullName } | Sort-Object)
+            if ($held.Count -ne $expected.Count -or (Compare-Object $held @($expected.Keys | Sort-Object))) {
+              Write-Host "::error::REFUSE: the packed archive does not contain exactly the package set that was built."
+              exit 1
+            }
+            foreach ($entry in $read.Entries) {
+              if ($entry.FullName -match '/') {
+                Write-Host "::error::REFUSE: $($entry.FullName) is nested; a nested entry breaks folder-as-feed extraction."
+                exit 1
+              }
+              $stream = $entry.Open()
+              try {
+                $actual = (Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash
+              } finally { $stream.Dispose() }
+              if ($actual -ne $expected[$entry.FullName]) {
+                Write-Host "::error::REFUSE: $($entry.FullName) archive entry bytes do not match the package on disk."
+                exit 1
+              }
+            }
+          } finally { $read.Dispose() }
+
+          Write-Host "PACKED $name ($((Get-Item $name).Length) bytes) holding $($packages.Count) package(s)"
 
       - name: Attest build provenance for the canonical package set
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4

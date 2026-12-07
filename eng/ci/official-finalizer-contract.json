@@ -42,9 +42,10 @@
     "Upload the official SBOM",
     "Upload the canonical package set"
   ],
-  "sha256": "53474ff0ca3ad278e8e472c116c24af54005280c362040205f29c1ea4cf323cc",
+  "sha256": "5488941b4198b5ad86259afcabb080198b107ea7b20a91414a5c68f1da19199c",
   "last_review": {
     "changed_keys": [
+      "job.steps[Pack the single attestable release archive].run and .shell -- REWRITTEN as inline pwsh. The first revision of this step invoked a repository script (python3 eng/ci/pack-release-assets.py) and the job failed with 'No such file or directory', because this job deliberately has no checkout: its inputs are downloaded artifacts, which are data and never tools. A repository script here would also be executable content this digest does not cover, running with the signing credentials. Every other step in this job is inline for the same reason. A new assertion now refuses any step in this job that references a repository path, and a mutation arm reproduces the original defect.",
       "job.steps -- ONE step added, 'Pack the single attestable release archive', positioned between 'Emit the build receipt' and 'Attest build provenance for the canonical package set'. No other key of the job, the workflow env or the workflow defaults changed; the digest moved only because the step list did.",
       "job.steps[*].with.subject-path on the provenance step -- 'packages/*.zip' added alongside the package glob and the BOM."
     ],
@@ -57,6 +58,7 @@
     "finalizer_if_implies_source_if": "Re-read directly, unchanged by this change: finalizer_if is still a verbatim disjunct of source_if."
   },
   "superseded_sha256": [
+    "53474ff0ca3ad278e8e472c116c24af54005280c362040205f29c1ea4cf323cc",
     "d7e5b3b5579bb8e15bc9184384413528dd8814b5c0553bb5f5d1d380eddace5a",
     "51233724722352c4a4b33b08cb19a8647da5a6a37df8c1260c243831df20d8a0",
     "f68097f83f0f27828f9e92626903cdc31474f625964a8f6f26da0adb25d9e9ee",
