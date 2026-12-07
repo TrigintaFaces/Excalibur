@@ -69,6 +69,13 @@ CANONICAL_ARTIFACT = "packages"
 # because an expression the release resolves at run time is the one thing a reviewer cannot check
 # by eye, and a near-miss name attaches nothing at all.
 ARCHIVE_ASSET = "excalibur-dispatch-v${{ needs.pre-release-validation.outputs.version }}-packages.zip"
+# Members that must travel INSIDE the canonical artifact, wherever it is uploaded. The hash manifest
+# and the receipt are computed on the runner, so leaving them there answers the divergence question
+# only during the one run that cannot ask it; the archive is the single release asset, so a set that
+# omits it leaves the release nothing to attach. Asserted of every uploader of the artifact rather
+# than only the producer, because a re-upload that drops a member is indistinguishable downstream
+# from a producer that never wrote one.
+CANONICAL_MEMBERS = ("SHA256SUMS.txt", "build-receipt.json", ".zip")
 
 RELEASE_WF = "release.yml"
 OFFICIAL_WF = "official-build.yml"
@@ -316,13 +323,36 @@ def check(workflows):
             paths = " ".join(upload_paths(s) for s in uploads_artifact(pjob, CANONICAL_ARTIFACT))
             # The archive travels in the artifact or the release has nothing to attach: it is the
             # single asset, and it exists only because it was packed and attested here.
-            for required in ("SHA256SUMS.txt", "build-receipt.json", ".zip"):
+            for required in CANONICAL_MEMBERS:
                 if required not in paths:
                     problems.append(Problem(
                         "A2",
                         f"the '{CANONICAL_ARTIFACT}' artifact does not carry {required}; computed on "
                         "the runner and left there, it answers the divergence question only during "
                         "the one run that cannot ask it"))
+
+    # A RE-UPLOAD of the artifact must carry what the producer put in it. The release workflow
+    # re-publishes the admitted set under the same name so each later job resolves it once, in one
+    # checked place, rather than four times uncompiled -- and every later job then reads the
+    # RE-UPLOAD, never the producer's. A member dropped here is therefore absent for the whole rest
+    # of the release while the producer's own artifact is complete, which is the shape that cost a
+    # release: the attachment step failed on a missing archive and blamed the attachment.
+    #
+    # The same-members property was previously asserted only by a comment beside the re-upload
+    # ("same name, same path lines as the official build uploaded"). A member added to one list and
+    # not the other satisfies that comment and breaks the release.
+    if release:
+        for job_name, job in jobs_of(release).items():
+            for step in uploads_artifact(job, CANONICAL_ARTIFACT):
+                paths = upload_paths(step)
+                for required in CANONICAL_MEMBERS:
+                    if required not in paths:
+                        problems.append(Problem(
+                            "A2",
+                            f"{RELEASE_WF} job '{job_name}' re-uploads '{CANONICAL_ARTIFACT}' "
+                            f"without {required}; every later job in the release reads THIS copy, "
+                            "so a member dropped here is absent from the release even though the "
+                            "producing build carried it"))
 
     # "Sole producer" is a COUNT, not an existence check. A complete, correct official build proves
     # nothing about promotion if a second workflow can also mint a set called 'packages' -- a
@@ -837,7 +867,9 @@ def compliant_fixtures():
                     {"name": "Verify version",
                      "run": "if [ \"$EMBEDDED\" != \"$VERSION\" ]; then echo 'version mismatch'; exit 1; fi"},
                     {"name": "Re-upload the admitted set", "uses": "actions/upload-artifact@v7",
-                     "with": {"name": "packages", "path": "packages/*.nupkg"}},
+                     "with": {"name": "packages",
+                              "path": "packages/*.nupkg\npackages/*.zip\n"
+                                      "packages/SHA256SUMS.txt\npackages/build-receipt.json"}},
                 ]
             },
             "staging-validation": {
@@ -1057,6 +1089,13 @@ MUTATIONS.extend([
     # late and blames the attachment rather than the artifact.
     ("A2", "the archive is left out of the canonical artifact",
      lambda w: next(step for step in steps_of(_producer(w)) if "upload-artifact" in step_uses(step))
+     ["with"].__setitem__("path", "packages/*.nupkg\npackages/SHA256SUMS.txt\npackages/build-receipt.json")),
+    # Carried by the producer and dropped by the re-upload every later job actually reads. This is
+    # the live defect that failed a release: the producing build's artifact held the archive, the
+    # release's own copy of it did not, and the attachment step was the first thing to notice.
+    ("A2", "the release re-uploads the package set without the archive",
+     lambda w: next(step for step in steps_of(w[RELEASE_WF]['jobs'][ADMISSION_JOB])
+                    if "upload-artifact" in step_uses(step))
      ["with"].__setitem__("path", "packages/*.nupkg\npackages/SHA256SUMS.txt\npackages/build-receipt.json")),
 ])
 

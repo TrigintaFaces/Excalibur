@@ -1103,6 +1103,7 @@ jobs:
           name: packages
           path: |
             packages/*.nupkg
+            packages/*.zip
             packages/*.snupkg
             packages/SHA256SUMS.txt
             packages/build-receipt.json
