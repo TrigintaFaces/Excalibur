@@ -716,11 +716,31 @@ jobs:
           Write-Host "packed version: $version ($($entries.Count) package(s))"
           Get-Content 'build-receipt.json'
 
+      # ONE archive, packed HERE so that it is an attestation subject rather than a container some
+      # later job asserts about. A release asset is a content-creating API request; the published
+      # ceiling is 80 per minute and 100 concurrent, and a 200-package set attached file by file
+      # exceeds both -- no pacing helps, because the request count IS the asset count. Packing
+      # downstream would have put the archive's own bytes in no attestation, so the one question an
+      # archive takes away from a consumer -- "is this the complete set?" -- would have had no
+      # answer. Signed here, one verification against the downloaded file answers it.
+      #
+      # It carries the .nupkg set only. Symbol packages and SHA256SUMS.txt are not attestation
+      # subjects, and unattested bytes inside a container whose point is that its contents are
+      # attested would make the guarantee untrue of part of it.
+      - name: Pack the single attestable release archive
+        shell: bash
+        env:
+          VERSION: ${{ steps.receipt.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 eng/ci/pack-release-assets.py --packages packages --version "$VERSION"
+
       - name: Attest build provenance for the canonical package set
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             packages/*.nupkg
+            packages/*.zip
             sbom/bom.json
 
       # Binds the SBOM to the packages cryptographically, so "this SBOM describes these packages" is
@@ -757,6 +777,7 @@ jobs:
           # become a path pattern.)
           path: |
             packages/*.nupkg
+            packages/*.zip
             packages/*.snupkg
             packages/SHA256SUMS.txt
             packages/build-receipt.json

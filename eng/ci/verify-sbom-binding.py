@@ -177,14 +177,27 @@ def capture(argv, directory, stem, seconds=90):
         return [int(item) for item in children_path.read_text().split()]
     stdout = directory / (stem + '.stdout.json')
     stderr = directory / (stem + '.stderr.log')
-    receipt = {'argv': argv, 'exit': None, 'cleanupVerified': False, 'timedOut': False, 'budgetExceeded': False}
+    receipt = {'argv': argv, 'exit': None, 'cleanupVerified': False, 'timedOut': False, 'budgetExceeded': False,
+               'detachedDescendants': [], 'streamedDigests': {}, 'streamFaults': [],
+               'detachedScope': 'Descendants that left the CLI process group, observed at cleanup and killed. '
+                                'Reparented descendants that had already exited are reaped before this '
+                                'enumeration, so an empty list is not proof that none existed.'}
     faults = queue.Queue()
     process = None
     readers = []
     primary = None
-    detached = False
+    detached = receipt['detachedDescendants']
+    streamed = receipt['streamedDigests']
+    overruns = []
     def pump(stream, destination, limit):
         used = 0
+        # Digest the bytes WHERE THEY ARRIVE. Process ownership establishes that no member of the
+        # CLI's process group and no descendant reparented here is alive -- which is strictly
+        # weaker than 'no survivor': a process started on a descendant's behalf by a live
+        # non-descendant launcher is neither, and /proc/<pid>/task/<tid>/children is documented as
+        # able to omit siblings when a child exits during the read, which is this cleanup loop's
+        # steady state. So the bytes carry their own proof instead of resting on that enumeration.
+        value = hashlib.sha256()
         try:
             with destination.open('xb') as output:
                 while True:
@@ -193,12 +206,29 @@ def capture(argv, directory, stem, seconds=90):
                         break
                     used += len(chunk)
                     if used > limit:
+                        overruns.append(destination.name)
                         raise Refusal('Streaming byte budget exceeded before capture: ' + destination.name)
+                    value.update(chunk)
                     output.write(chunk)
+            streamed[destination.name] = value.hexdigest()
         except BaseException as error:
             faults.put(error)
         finally:
             stream.close()
+    def drain():
+        """Record EVERY pump fault, then raise the first.
+
+        One pump's fault must not hide the other's, and a failed exclusive create is not a byte
+        budget overrun. The receipt is what a human reads to decide whether a refusal was correct,
+        so it must name the cause it actually had.
+        """
+        collected = []
+        while not faults.empty():
+            collected.append(faults.get())
+        receipt['streamFaults'] = [str(item) for item in collected]
+        receipt['budgetExceeded'] = bool(overruns)
+        if collected:
+            raise collected[0]
     try:
         if children():
             raise Refusal('Dedicated verifier already has child processes')
@@ -211,8 +241,7 @@ def capture(argv, directory, stem, seconds=90):
         deadline = time.monotonic() + seconds
         while process.poll() is None:
             if not faults.empty():
-                receipt['budgetExceeded'] = True
-                raise faults.get()
+                drain()
             if time.monotonic() >= deadline:
                 receipt['timedOut'] = True
                 raise Refusal('gh exceeded bounded execution deadline')
@@ -235,8 +264,16 @@ def capture(argv, directory, stem, seconds=90):
                     remaining = children()
                     for pid in remaining:
                         try:
-                            if os.getpgid(pid) != process.pid:
-                                detached = True
+                            group = os.getpgid(pid)
+                            if group != process.pid and not any(seen['pid'] == pid for seen in detached):
+                                # Read the command line BEFORE the kill: once SIGKILL lands and the
+                                # process is reaped, /proc/<pid> is gone and this records nothing.
+                                try:
+                                    command = Path(f'/proc/{pid}/cmdline').read_bytes()
+                                except OSError:
+                                    command = b''
+                                detached.append({'pid': pid, 'pgid': group,
+                                                 'cmdline': command.replace(b'\0', b' ').decode('utf-8', 'replace').strip()})
                             os.kill(pid, signal.SIGKILL)
                         except ProcessLookupError: pass
                     try: os.killpg(process.pid, 0); alive = True
@@ -251,10 +288,18 @@ def capture(argv, directory, stem, seconds=90):
                     if reader.is_alive():
                         raise Refusal('gh output reader did not finish after owned cleanup')
                 if not faults.empty():
-                    receipt['budgetExceeded'] = True
-                    raise faults.get()
+                    drain()
                 if detached:
-                    raise Refusal('Detached gh descendants were killed but are outside supported CLI process contract')
+                    # EVIDENCE, NOT A REFUSAL. This point is reached only after the loop above has
+                    # already proved zero remaining descendants and a dead process group, so a
+                    # refusal here rejects a state the verifier has just certified contained.
+                    # The process group only decides whether killpg ALONE would have sufficed, and
+                    # containment never rests on killpg alone -- it rests on the subreaper plus the
+                    # per-pid kill plus that loop, which is what the 'Cannot prove zero owned gh
+                    # descendants' refusal enforces. Record what left the group so a change in CLI
+                    # process behaviour is visible here instead of blocking a verified release.
+                    print('NOTE detached CLI descendant(s) observed and killed: '
+                          + json.dumps(detached, sort_keys=True))
             receipt['cleanupVerified'] = True
         except BaseException as error:
             if primary is None: primary = error
@@ -269,7 +314,10 @@ def capture(argv, directory, stem, seconds=90):
         raise primary
     if receipt['exit'] != 0:
         raise Refusal('Actual gh returned nonzero; plausible stdout is not verified evidence')
-    return stdout.read_bytes()
+    captured = stdout.read_bytes()
+    if hashlib.sha256(captured).hexdigest() != streamed.get(stdout.name):
+        raise Refusal('Captured gh output does not match the bytes streamed off its pipe')
+    return captured
 
 
 def verify(args):
@@ -286,12 +334,23 @@ def verify(args):
     packages = sorted(Path(args.packages).glob('*.nupkg'))
     if not packages:
         raise Refusal('No actual packages; zero subjects cannot satisfy release')
+    # The ONE asset a consumer actually downloads. It is an attestation subject in its own right,
+    # produced inside the official build so that "this is the complete package set and only that
+    # set" is signed rather than asserted by whichever job happened to zip it. It is a PROVENANCE
+    # subject only: the SBOM attestation describes packages, so the archive must stay out of the
+    # set checked against it, which is why package_set below is built from `packages` alone.
+    # Exactly one, because a second archive is a second candidate and nothing would say which the
+    # release attached.
+    archives = sorted(Path(args.packages).glob('*.zip'))
+    if len(archives) != 1:
+        raise Refusal(f'Expected exactly one attested package archive beside the packages, found {len(archives)}')
     # EXAMINED: the denominator every gate owes before it renders a verdict. The refusal above
     # already covers the empty population; what was missing is SAYING what the population was.
     # A reader of 'SBOM-BINDING-PASS' cannot otherwise tell a release whose packages were all
     # bound from one where the glob silently matched a smaller set than was published.
-    print(f'EXAMINED: {len(packages) + 1} release subject(s) ({len(packages)} package(s) + 1 BOM)')
-    files = [regular(path) for path in packages] + [bom]
+    print(f'EXAMINED: {len(packages) + 2} release subject(s) '
+          f'({len(packages)} package(s) + 1 archive + 1 BOM)')
+    files = [regular(path) for path in packages] + [regular(archives[0]), bom]
     expected = {}
     for path in files:
         if path.name in expected:

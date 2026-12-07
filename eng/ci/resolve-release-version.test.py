@@ -122,25 +122,23 @@ class VersionBoundaryTests(unittest.TestCase):
                     self.assertEqual(output.read_bytes().split(b'\0')[1].decode(), source)
                     self.assertFalse(marker.exists())
 
-    def test_archive_upload_uses_literal_data_and_preserves_http_failure(self):
-        step = workflow_step('release.yml', 'Upload release assets')
-        self.assertNotIn('${{', step['run'])
-        for code in (0, 22):
-            with self.subTest(exit_code=code), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                output = root / 'argv'
-                marker = root / 'injected'
-                token = 'literal$(touch "' + marker.as_posix() + '")'
-                script = 'tar() { :; }\ncurl() { printf "%s\\0" "$@" > "$ARGV_OUTPUT"; return "$CURL_EXIT"; }\n' + step['run']
-                env = dict(os.environ, RELEASE_VERSION='1.2.3-rc.1', RELEASE_UPLOAD_URL='https://uploads.example/releases/1/assets{?name,label}',
-                           GH_TOKEN=token, ARGV_OUTPUT=output.as_posix(), CURL_EXIT=str(code))
-                result = subprocess.run([BASH, '-c', script], cwd=ROOT, env=env, capture_output=True, text=True, timeout=15)
-                self.assertEqual(result.returncode, code)
-                arguments = [value.decode() for value in output.read_bytes().split(b'\0') if value]
-                self.assertIn('--fail-with-body', arguments)
-                self.assertIn('Authorization: token ' + token, arguments)
-                self.assertEqual(arguments[-1], 'https://uploads.example/releases/1/assets?name=excalibur-dispatch-v1.2.3-rc.1-packages.tar.gz&label=All+NuGet+Packages')
-                self.assertFalse(marker.exists())
+    def test_the_release_job_hand_rolls_no_asset_upload(self):
+        """The arm here used to exercise a curl upload step: literal data, --fail-with-body, an
+        exit code preserved through the pipe, and a token that could not be made to execute.
+
+        Those were the right properties for a hand-rolled uploader, and the uploader is gone. The
+        release now attaches one attested archive and the verified BOM through the pinned release
+        action, so there is no shell to inject into rather than a shell proved safe -- and the
+        second, ungated upload path that lived here is no longer a thing the contract has to see.
+        Asserting its ABSENCE is what keeps it from quietly returning.
+        """
+        job = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8'))['jobs']['create-release']
+        for step in job['steps']:
+            run = step.get('run', '')
+            self.assertNotIn('uploads.github.com', run)
+            self.assertNotIn('/assets?name=', run)
+            self.assertFalse('curl' in run and 'release' in run.lower(),
+                             'asset uploads belong to the pinned release action, not to a shell step')
 
     def test_filter_environment_output_rejects_newlines(self):
         document = yaml.safe_load((ROOT / '.github/actions/build-and-test/action.yml').read_text(encoding='utf-8-sig'))

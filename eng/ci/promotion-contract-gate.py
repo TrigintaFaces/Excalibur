@@ -65,6 +65,10 @@ EXIT_REFUSE = 3
 # The one name any consumer may ask for. An OS suffix or a second name is what makes two
 # candidate package sets nameable and therefore pickable.
 CANONICAL_ARTIFACT = "packages"
+# The single attested release asset, named exactly as the producing build writes it. Pinned here
+# because an expression the release resolves at run time is the one thing a reviewer cannot check
+# by eye, and a near-miss name attaches nothing at all.
+ARCHIVE_ASSET = "excalibur-dispatch-v${{ needs.pre-release-validation.outputs.version }}-packages.zip"
 
 RELEASE_WF = "release.yml"
 OFFICIAL_WF = "official-build.yml"
@@ -310,7 +314,9 @@ def check(workflows):
                     f"producer job '{pname}' does not attest the SBOM; a consumer could then read a "
                     "dependency list but not establish that it is THAT package's list"))
             paths = " ".join(upload_paths(s) for s in uploads_artifact(pjob, CANONICAL_ARTIFACT))
-            for required in ("SHA256SUMS.txt", "build-receipt.json"):
+            # The archive travels in the artifact or the release has nothing to attach: it is the
+            # single asset, and it exists only because it was packed and attested here.
+            for required in ("SHA256SUMS.txt", "build-receipt.json", ".zip"):
                 if required not in paths:
                     problems.append(Problem(
                         "A2",
@@ -566,7 +572,13 @@ def check_sbom_binding(workflows):
         for step in steps_of(producer):
             if "attest-build-provenance" in step_uses(step):
                 paths = [part.strip() for part in str(step_with(step).get("subject-path", "")).splitlines() if part.strip()]
-                require(paths == ["packages/*.nupkg", "sbom/bom.json"], "raw BOM and exact package glob must share origin provenance")
+                # The archive joins the packages and the BOM as a provenance subject. It is the ONE
+                # file a consumer downloads, so it must be signed by the producing build rather
+                # than assembled downstream and asserted about: that is what makes "this is the
+                # complete package set" checkable by a consumer instead of a claim by whichever
+                # job happened to zip it.
+                require(paths == ["packages/*.nupkg", "packages/*.zip", "sbom/bom.json"],
+                        "raw BOM, exact package glob and the single release archive must share origin provenance")
     release = workflows.get(RELEASE_WF, {})
     jobs = jobs_of(release)
     outputs = jobs.get(ADMISSION_JOB, {}).get("outputs", {})
@@ -603,8 +615,18 @@ def check_sbom_binding(workflows):
                 require(values.get('path') == 'sbom/bom.json', 'SBOM reupload must contain only the verified raw file')
             else:
                 assets = [line.strip() for line in str(values.get('files', '')).splitlines() if line.strip()]
-                require(assets == [package_path + '/*.nupkg', 'sbom/bom.json'],
-                        'Release SBOM attachments must be exactly the verified raw file, never unsigned globs')
+                # TWO exact names, no globs at all. A glob is how an unattested file gets attached,
+                # which is the whole point of this assertion -- and the previous package glob was
+                # also unshippable: one asset is one content-creating request, so a 200-package set
+                # attached file by file exceeds the published ceiling and the release never lands.
+                require(assets == [package_path + '/' + ARCHIVE_ASSET, 'sbom/bom.json'],
+                        'Release attachments must be exactly the attested archive and the verified raw BOM, never globs')
+                # The action treats an unmatched name as a WARNING by default and succeeds anyway,
+                # so a release could be created, announced and finalized carrying no packages at
+                # all, green the whole way. Naming the asset exactly is what makes a version
+                # disagreement visible here, and this is what makes it fatal instead of silent.
+                require(values.get('fail_on_unmatched_files') is True,
+                        'release attachment must fail on an unmatched name, never warn and ship an empty release')
     return problems
 
 
@@ -730,6 +752,9 @@ def check_signing_isolation(official, release=None):
                "Verify unsigned handoff contents", "Decide whether this build must be signed",
                "Verify signing environment protections", "Sign the shipping packages",
                "Verify signing preserved package payloads", "Record package hashes", "Emit the build receipt",
+               # Packed BEFORE provenance, or the archive is not a subject and a consumer is back to
+               # trusting whichever job assembled it.
+               "Pack the single attestable release archive",
                "Attest build provenance for the canonical package set", "Attest the SBOM against the packages it describes",
                "Upload the canonical package set"]
     require(all(names.count(name) == 1 for name in ordered), "finalizer must contain every unique verification/publication step")
@@ -768,13 +793,14 @@ def compliant_fixtures():
                     {"name": "Hash", "run": "sha256sum *.nupkg | tee SHA256SUMS.txt"},
                     {"name": "Receipt", "run": "echo '{}' > packages/build-receipt.json"},
                     {"name": "SBOM", "run": "dotnet CycloneDX ./src -o ./sbom -F Json"},
+                    {"name": "Archive", "run": "python3 eng/ci/pack-release-assets.py --packages packages --version 1.0.0"},
                     {"name": "Provenance", "uses": "actions/attest-build-provenance@v4",
-                     "with": {"subject-path": "packages/*.nupkg\nsbom/bom.json"}},
+                     "with": {"subject-path": "packages/*.nupkg\npackages/*.zip\nsbom/bom.json"}},
                     {"name": "SBOM attestation", "uses": "actions/attest-sbom@v4",
                      "with": {"subject-path": "packages/*.nupkg", "sbom-path": "sbom/bom.json"}},
                     {"name": "Upload", "uses": "actions/upload-artifact@v7",
                      "with": {"name": "packages",
-                              "path": "packages/*.nupkg\npackages/SHA256SUMS.txt\npackages/build-receipt.json"}},
+                              "path": "packages/*.nupkg\npackages/*.zip\npackages/SHA256SUMS.txt\npackages/build-receipt.json"}},
                 ],
             }
         },
@@ -808,7 +834,9 @@ def compliant_fixtures():
                 "needs": ["staging-validation"],
                 "steps": [
                     {"uses": "actions/download-artifact@v8", "with": {"name": "packages"}},
-                    {"uses": "softprops/action-gh-release@v2", "with": {"draft": True, "files": "all-packages/*.nupkg\nsbom/bom.json"}},
+                    {"uses": "softprops/action-gh-release@v2",
+                     "with": {"draft": True, "fail_on_unmatched_files": True,
+                              "files": "all-packages/" + ARCHIVE_ASSET + "\nsbom/bom.json"}},
                 ],
             },
             "publish-nuget": {
@@ -992,6 +1020,21 @@ MUTATIONS.extend([
     ("A10", "trusted attempt identity is dropped", lambda w: _admission(w)["outputs"].pop("official_run_attempt")),
     ("A10", "unsigned SBOM reupload glob is restored", lambda w: next(step for step in steps_of(_admission(w)) if step_with(step).get('name') == 'release-cyclonedx-sbom')['with'].__setitem__('path', 'sbom/**')),
     ("A10", "unsigned SBOM release attachment glob is restored", lambda w: next(step for step in steps_of(w[RELEASE_WF]['jobs']['create-release']) if 'action-gh-release' in step_uses(step))['with'].__setitem__('files', 'packages/*.nupkg\nsbom/**/*.json\nsbom/**/*.xml')),
+    # The single release asset stops being an attestation subject: still attached, still the only
+    # thing a consumer downloads, and now unsigned. The failure is silent to every other arm.
+    ("A10", "the release archive is dropped from origin provenance",
+     lambda w: next(step for step in steps_of(_producer(w)) if "attest-build-provenance" in step_uses(step))
+     ["with"].__setitem__("subject-path", "packages/*.nupkg\nsbom/bom.json")),
+    # The quietest failure available: a release created, announced and finalized with no packages
+    # attached, and every step green.
+    ("A10", "an unmatched release asset name is allowed to warn instead of fail",
+     lambda w: next(step for step in steps_of(w[RELEASE_WF]['jobs']['create-release'])
+                    if 'action-gh-release' in step_uses(step))['with'].__setitem__('fail_on_unmatched_files', False)),
+    # Packed but never carried: the release then attaches a name that matches no file, which fails
+    # late and blames the attachment rather than the artifact.
+    ("A2", "the archive is left out of the canonical artifact",
+     lambda w: next(step for step in steps_of(_producer(w)) if "upload-artifact" in step_uses(step))
+     ["with"].__setitem__("path", "packages/*.nupkg\npackages/SHA256SUMS.txt\npackages/build-receipt.json")),
 ])
 
 

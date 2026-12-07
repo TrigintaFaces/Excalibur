@@ -6,6 +6,7 @@ No workflow dispatch, publication, credentials or network access occurs.
 """
 import copy
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,13 @@ SHA = 'a' * 40
 REPOSITORY = 'fixture-owner/fixture-repository'
 RUN = '12345'
 ATTEMPT = '2'
+FIXTURE_VERSION = '1.0.0'
+
+# The packer is imported rather than reimplemented so the fixture cannot drift from the archive
+# name the producing build actually writes.
+_packer_spec = importlib.util.spec_from_file_location('packer', REPO / 'eng/ci/pack-release-assets.py')
+packer = importlib.util.module_from_spec(_packer_spec)
+_packer_spec.loader.exec_module(packer)
 
 
 class ActualSbomAdmissionControls(unittest.TestCase):
@@ -48,6 +56,11 @@ class ActualSbomAdmissionControls(unittest.TestCase):
                              'version': 1, 'components': [{'name': 'Original', 'version': '1.0.0'}]}
         self.bom.write_text(json.dumps(self.original_bom), encoding='utf-8')
         self.original_digest = self.digest(self.bom)
+        # The single release asset, packed by the real packer exactly as the producing build does.
+        # It is an attestation subject, so the binding verifier requires it to be present and
+        # covered; a fixture without it is the RED case, not the normal one.
+        packer.pack(packer.parse(['--packages', str(self.packages), '--version', FIXTURE_VERSION]))
+        self.archive = self.packages / packer.archive_name(FIXTURE_VERSION)
         self.write_manifest()
         shutil.copytree(self.packages, self.root / 'all-packages')
         workflow = yaml.safe_load((REPO / '.github/workflows/release.yml').read_text(encoding='utf-8'))
@@ -55,6 +68,7 @@ class ActualSbomAdmissionControls(unittest.TestCase):
         self.bin = self.root / 'bin'
         self.bin.mkdir()
         self.gh_calls = self.root / 'gh-calls.jsonl'
+        self.omit_archive_from_provenance = False
         self.make_fake_gh()
         helper = REPO / 'eng/ci/verify-sbom-binding.py'
         if helper.exists():
@@ -93,7 +107,13 @@ class ActualSbomAdmissionControls(unittest.TestCase):
             return [{'verificationResult': {'statement': {'_type': 'https://in-toto.io/Statement/v1',
                      'subject': actual_subjects, 'predicateType': predicate_type, 'predicate': predicate},
                      'signature': {'certificate': certificate}}, 'attestation': {'fixture': 'NOT CRYPTOGRAPHIC EVIDENCE'}}]
-        raw = copy.deepcopy(subjects) + [{'name': 'bom.json', 'digest': {'sha256': self.original_digest}}]
+        # Provenance covers the packages, the archive and the BOM. The SBOM attestation covers the
+        # packages only -- `subjects` above -- so the archive must NOT appear in that set.
+        raw = copy.deepcopy(subjects) + [
+            {'name': self.archive.name, 'digest': {'sha256': self.digest(self.archive)}},
+            {'name': 'bom.json', 'digest': {'sha256': self.original_digest}}]
+        if self.omit_archive_from_provenance:
+            raw = [subject for subject in raw if subject['name'] != self.archive.name]
         receipts = self.root / 'fixed-trusted-fixture.json'
         receipts.write_text(json.dumps({SLSA: result(SLSA, raw, {'buildDefinition': {'fixture': 'synthetic'}}),
                                         CYCLONE: result(CYCLONE, subjects, self.original_bom)}), encoding='utf-8')
@@ -231,6 +251,24 @@ class ActualSbomAdmissionControls(unittest.TestCase):
                     finally:
                         if kind == 'nested': extra.rmdir()
                         else: extra.unlink()
+
+    def test_the_single_release_asset_must_itself_be_attested(self):
+        """The archive is the ONE file a consumer downloads, so it is a subject, not a wrapper.
+
+        Packed downstream and merely asserted, its bytes would appear in no attestation and the
+        question an archive takes away -- is this the complete set? -- would have no answer. Drop
+        it from the signed statement and admission must refuse.
+        """
+        self.omit_archive_from_provenance = True
+        self.make_fake_gh()
+        self.assertFalse(self.boundary('build-packages', 'archive-admission-hook'), self.logs)
+        self.assertFalse((self.root / 'archive-admission-hook').exists())
+
+    def test_a_second_archive_is_refused_because_nothing_would_say_which_one_shipped(self):
+        (self.packages / 'excalibur-dispatch-v9.9.9-packages.zip').write_bytes(b'rival candidate')
+        shutil.copyfile(self.packages / 'excalibur-dispatch-v9.9.9-packages.zip',
+                        self.root / 'all-packages' / 'excalibur-dispatch-v9.9.9-packages.zip')
+        self.assertFalse(self.boundary('build-packages', 'rival-admission-hook'), self.logs)
 
 
 if __name__ == '__main__':

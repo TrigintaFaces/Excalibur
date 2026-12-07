@@ -36,13 +36,28 @@
     "Verify signing preserved package payloads",
     "Record package hashes",
     "Emit the build receipt",
+    "Pack the single attestable release archive",
     "Attest build provenance for the canonical package set",
     "Attest the SBOM against the packages it describes",
     "Upload the official SBOM",
     "Upload the canonical package set"
   ],
-  "sha256": "d7e5b3b5579bb8e15bc9184384413528dd8814b5c0553bb5f5d1d380eddace5a",
+  "sha256": "53474ff0ca3ad278e8e472c116c24af54005280c362040205f29c1ea4cf323cc",
+  "last_review": {
+    "changed_keys": [
+      "job.steps -- ONE step added, 'Pack the single attestable release archive', positioned between 'Emit the build receipt' and 'Attest build provenance for the canonical package set'. No other key of the job, the workflow env or the workflow defaults changed; the digest moved only because the step list did.",
+      "job.steps[*].with.subject-path on the provenance step -- 'packages/*.zip' added alongside the package glob and the BOM."
+    ],
+    "assertion_covering_each": [
+      "job.steps list and order: the steps pin in this file plus the ordered-position check in promotion-contract-gate.py, which now requires the pack step to precede provenance -- packed after attestation, the archive would not be a subject.",
+      "provenance subject-path: the A10 assertion requiring exactly the package glob, the archive glob and the BOM.",
+      "the added step's run body: PIN-ONLY, as this contract's obligations already state for every run body. It invokes eng/ci/pack-release-assets.py, whose own suite covers what it produces."
+    ],
+    "why_it_had_to_run_here": "The archive must contain the SIGNED packages and must be an attestation subject, and both signing and attestation happen in this job. There is no earlier placement that attests the signed set, and a later one would put the archive's own bytes in no attestation -- leaving a consumer unable to establish that the single asset they downloaded is the complete package set. The step needs no secret and reads nothing from the network.",
+    "finalizer_if_implies_source_if": "Re-read directly, unchanged by this change: finalizer_if is still a verbatim disjunct of source_if."
+  },
   "superseded_sha256": [
+    "d7e5b3b5579bb8e15bc9184384413528dd8814b5c0553bb5f5d1d380eddace5a",
     "51233724722352c4a4b33b08cb19a8647da5a6a37df8c1260c243831df20d8a0",
     "f68097f83f0f27828f9e92626903cdc31474f625964a8f6f26da0adb25d9e9ee",
     "b1414aef7465b1d138abd480d5343486df01e02af4a8d2b269361d22209394b6",

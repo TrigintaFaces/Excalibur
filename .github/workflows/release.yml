@@ -1218,7 +1218,6 @@ jobs:
     timeout-minutes: 120
     needs: [pre-release-validation, build-packages, release-quality-gates]
     outputs:
-      upload_url: ${{ steps.create_release.outputs.upload_url }}
       release_id: ${{ steps.create_release.outputs.id }}
     steps:
       - name: Checkout code
@@ -1322,7 +1321,8 @@ jobs:
 
           ### 📦 Package Information
 
-          This release includes the following NuGet packages:
+          This release includes the following NuGet packages. They are published to NuGet.org, and
+          all of them also ship inside the single archive attached below:
 
           EOF
 
@@ -1343,6 +1343,32 @@ jobs:
           \`\`\`
           dotnet add package Excalibur.Dispatch --version ${VERSION}
           \`\`\`
+
+          ### 💾 Offline / air-gapped install
+
+          Every package in this release ships as one archive: \`excalibur-dispatch-v${VERSION}-packages.zip\`.
+
+          1. Download it and extract it to a folder.
+          2. The extracted folder **is** a NuGet feed — point your build at it:
+          \`\`\`
+          dotnet nuget add source /path/to/extracted --name excalibur-offline
+          \`\`\`
+          3. Restore as usual. No internet access is needed.
+
+          ### ✅ Verifying what you received
+
+          The archive carries a build provenance attestation, so one command establishes both that
+          these are the exact bytes this build produced and that it is the complete package set:
+
+          \`\`\`
+          gh attestation verify excalibur-dispatch-v${VERSION}-packages.zip --repo ${GITHUB_REPOSITORY}
+          \`\`\`
+
+          An individual package can be verified the same way after extraction.
+
+          > **Packages installed from NuGet.org are repository-signed, which changes their bytes.**
+          > Attestation verification therefore succeeds against the archive on this page and not
+          > against a NuGet.org download. That is expected, and is not a provenance failure.
 
           ### 🏗️ System Requirements
 
@@ -1375,27 +1401,27 @@ jobs:
           # finalize-release publishes it, and only after NuGet has the packages.
           draft: true
           prerelease: ${{ needs.pre-release-validation.outputs.prerelease == 'true' }}
+          # TWO named assets, and the count is the point. Every asset is a content-creating API
+          # request; the published ceiling is 80 per minute and 100 concurrent. Attaching the
+          # package set file by file fired 204 uploads inside one second and died on the secondary
+          # rate limit with 25 still unsent -- and no pacing fixes that, because the request count
+          # IS the asset count. Two assets puts the ceiling out of reach by construction.
+          #
+          # Both are attestation subjects produced by the official build, so this job attaches only
+          # bytes somebody else signed. It no longer builds an archive and then vouches for it: the
+          # archive arrives attested, which is what lets a consumer establish the set is COMPLETE
+          # rather than take this job's word for it. Exact names, never globs -- a glob is how an
+          # unattested file gets attached, which is what the promotion contract exists to prevent.
           files: |
-            all-packages/*.nupkg
+            all-packages/excalibur-dispatch-v${{ needs.pre-release-validation.outputs.version }}-packages.zip
             sbom/bom.json
-
-      - name: Upload release assets
-        env:
-          RELEASE_VERSION: ${{ needs.pre-release-validation.outputs.version }}
-          RELEASE_UPLOAD_URL: ${{ steps.create_release.outputs.upload_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Create a combined package archive
-          archive="excalibur-dispatch-v${RELEASE_VERSION}-packages.tar.gz"
-          tar -czf "$archive" -C all-packages .
-
-          # Upload the archive
-          upload_url="${RELEASE_UPLOAD_URL%%\{*}"
-          curl --fail-with-body -H "Authorization: token ${GH_TOKEN}" \
-               -H "Content-Type: application/gzip" \
-               --data-binary "@$archive" \
-               "${upload_url}?name=${archive}&label=All+NuGet+Packages"
+          # WITHOUT THIS, AN UNMATCHED NAME IS A WARNING AND THE STEP STILL SUCCEEDS -- the action's
+          # default is false. A release would then be created, announced and finalized carrying NO
+          # packages, green the whole way. That is the silent failure class: nothing downstream ever
+          # learns. It matters more now than it did under a glob, because the asset name embeds a
+          # version resolved at run time, so a disagreement between the version this workflow
+          # computed and the one the producing build stamped shows up here as "no such file".
+          fail_on_unmatched_files: true
 
   # Publish to NuGet.org
   # Publication to NuGet.org is IRREVERSIBLE -- a version, once pushed, cannot be replaced. This job

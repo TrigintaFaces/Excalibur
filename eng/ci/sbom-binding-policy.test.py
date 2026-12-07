@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic parser policy and actual Linux streaming-owner controls; not crypto verification."""
 import copy
+import hashlib
 import importlib.util
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import sys
 sys.dont_write_bytecode = True
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -188,6 +190,37 @@ class LinuxStreamingOwnerControls(unittest.TestCase):
             with self.assertRaises(policy.Refusal): self.invoke("print('x'*1024)")
         finally: policy.OUTPUT_LIMIT = before
         self.assertLessEqual((Path(self.directory) / 'child.stdout.json').stat().st_size, 128)
+        self.assertTrue(json.loads((Path(self.directory) / 'child.process.json').read_text())['budgetExceeded'])
+
+    def test_a_stream_fault_that_is_not_an_overrun_is_not_recorded_as_one(self):
+        """The receipt must name the cause it had. An exclusive-create failure is not a budget overrun."""
+        (Path(self.directory) / 'child.stdout.json').write_bytes(b'squatter')
+        with self.assertRaises(FileExistsError): self.invoke("print('[]',flush=True)")
+        receipt = json.loads((Path(self.directory) / 'child.process.json').read_text())
+        self.assertFalse(receipt['budgetExceeded'])
+        self.assertTrue(any('FileExistsError' in fault or 'File exists' in fault for fault in receipt['streamFaults']),
+                        'the real fault must survive into the receipt')
+
+    def test_streamed_digest_is_recorded_and_the_read_back_is_checked_against_it(self):
+        output = self.invoke("print('[]',flush=True)")
+        receipt = json.loads((Path(self.directory) / 'child.process.json').read_text())
+        self.assertEqual(receipt['streamedDigests']['child.stdout.json'], hashlib.sha256(output).hexdigest())
+
+    def test_bytes_read_back_that_differ_from_the_bytes_streamed_are_refused(self):
+        """Non-vacuity for the digest, at the seam it guards.
+
+        Process ownership cannot establish that no survivor exists -- a process launched on a
+        descendant's behalf by a live non-descendant is neither a group member nor a reparented
+        child -- so the evidence has to carry its own proof. Make the read-back disagree with the
+        pipe and the capture must refuse rather than hand back whatever is on disk.
+        """
+        honest = Path.read_bytes
+        def tampered(self):
+            data = honest(self)
+            return data + b' ' if self.name.endswith('.stdout.json') else data
+        with mock.patch.object(Path, 'read_bytes', tampered):
+            with self.assertRaisesRegex(policy.Refusal, 'does not match the bytes streamed'):
+                self.invoke("print('[]',flush=True)")
 
     def test_stderr_budget_is_enforced_before_capture(self):
         before = policy.STDERR_LIMIT
@@ -222,6 +255,65 @@ class LinuxStreamingOwnerControls(unittest.TestCase):
         self.assertFalse(Path(f'/proc/{pid}').exists())
         self.assertIn(b'PARENT', output)
         self.assertTrue(json.loads((Path(self.directory) / 'child.process.json').read_text())['cleanupVerified'])
+
+    def detaching_parent(self, pidfile):
+        """A parent that leaves behind a descendant in a process group of its OWN.
+
+        start_new_session is the whole difference from the orphan arm above, where the
+        descendant inherits the group and a single killpg reaches it.
+        """
+        child = (f"import os,time;from pathlib import Path;Path({pidfile!r}).write_text(str(os.getpid()));"
+                 "print('CHILD',flush=True);time.sleep(30)")
+        return ("import subprocess,sys,time;from pathlib import Path;"
+                f"subprocess.Popen([sys.executable,'-u','-c',{child!r}],start_new_session=True);"
+                f"p=Path({pidfile!r});end=time.monotonic()+5;"
+                "\nwhile not p.exists() and time.monotonic()<end:time.sleep(.01)"
+                "\nassert p.exists();print('PARENT',flush=True)")
+
+    def test_descendant_outside_the_process_group_is_recorded_rather_than_refused(self):
+        pidfile = str(Path(self.directory) / 'detached.pid')
+        output = self.invoke(self.detaching_parent(pidfile))
+        pid = int(Path(pidfile).read_text())
+        # Containment is the property, and it holds: the descendant is dead. Refusing here would
+        # reject a capture the cleanup loop has just proved contained.
+        self.assertFalse(Path(f'/proc/{pid}').exists())
+        self.assertIn(b'PARENT', output)
+        receipt = json.loads((Path(self.directory) / 'child.process.json').read_text())
+        self.assertTrue(receipt['cleanupVerified'])
+        self.assertEqual(receipt['exit'], 0)
+        recorded = receipt['detachedDescendants']
+        self.assertEqual([entry['pid'] for entry in recorded], [pid], 'the escapee must be named, not merely counted')
+        self.assertEqual(recorded[0]['pgid'], pid, 'it led a group of its own, which is why killpg could not reach it')
+        self.assertIn('time.sleep(30)', recorded[0]['cmdline'],
+                      'cmdline must be read BEFORE the kill; after the reap /proc carries nothing')
+
+    def test_detached_descendant_surviving_the_per_pid_kill_is_still_refused(self):
+        """The control that keeps the arm above honest.
+
+        A descendant outside the group is unreachable by killpg, so the per-pid kill is the only
+        thing that contains it. Neutralise that one call and the SAME shape must refuse -- which is
+        what establishes that recording rather than refusing did not open the state that matters.
+        """
+        pidfile = str(Path(self.directory) / 'survivor.pid')
+        real_kill = os.kill
+        try:
+            with mock.patch('os.kill', lambda pid, number: None):
+                with self.assertRaisesRegex(policy.Refusal, 'Cannot prove zero owned gh descendants'):
+                    self.invoke(self.detaching_parent(pidfile), 4)
+            pid = int(Path(pidfile).read_text())
+            self.assertTrue(Path(f'/proc/{pid}').exists(), 'the mutant must actually leave it running')
+            receipt = json.loads((Path(self.directory) / 'child.process.json').read_text())
+            self.assertFalse(receipt['cleanupVerified'])
+        finally:
+            try: real_kill(int(Path(pidfile).read_text()), policy.signal.SIGKILL)
+            except (OSError, ValueError): pass
+            # Killing is not reaping. A zombie still counts as a child, and capture() refuses to
+            # start while this process has any -- so leaving one behind fails every later arm.
+            deadline = time.monotonic() + 5
+            while Path(f'/proc/self/task/{os.getpid()}/children').read_text().split():
+                try: os.waitpid(-1, os.WNOHANG)
+                except ChildProcessError: break
+                self.assertLess(time.monotonic(), deadline, 'mutant arm failed to release its survivor')
 
 
 if __name__ == '__main__':

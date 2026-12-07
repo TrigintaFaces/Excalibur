@@ -28,6 +28,55 @@ Deploy Excalibur applications to on-premises infrastructure using IIS, Windows S
 
 ---
 
+## Offline and air-gapped installation
+
+Every release attaches one archive, `excalibur-dispatch-v<VERSION>-packages.zip`, containing all of
+the framework's NuGet packages. **An extracted copy of it is a NuGet feed** — that single sentence is
+the whole offline story, and it is why no internal package feed is required to get started.
+
+```bash
+# On a machine with network access
+unzip excalibur-dispatch-v<VERSION>-packages.zip -d excalibur-offline
+
+# On the air-gapped machine, after transferring the folder
+dotnet nuget add source /path/to/excalibur-offline --name excalibur-offline
+dotnet restore
+```
+
+To pin the feed for a whole solution instead of a machine, commit a `NuGet.config` beside it:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <!-- clear drops any inherited source, so a restore cannot silently reach the internet
+         and succeed on a machine that is supposed to prove it does not need to. -->
+    <clear />
+    <add key="excalibur-offline" value="./excalibur-offline" />
+  </packageSources>
+</configuration>
+```
+
+### Verifying what you received
+
+The archive carries a build provenance attestation, so one command establishes both that these are
+the exact bytes the official build produced and that it is the complete package set:
+
+```bash
+gh attestation verify excalibur-dispatch-v<VERSION>-packages.zip --repo <owner>/<repository>
+```
+
+An individual package can be verified the same way after extraction.
+
+:::warning Packages from NuGet.org have different bytes
+NuGet.org repository-signs every package it serves, which adds a countersignature and therefore
+changes the file. Attestation verification succeeds against the archive attached to the release and
+**not** against a package downloaded from NuGet.org. That is expected, and is not a provenance
+failure — use the release archive whenever the verification itself is the point.
+:::
+
+---
+
 ## IIS Deployment (Windows Server)
 
 ### Prerequisites
