@@ -247,4 +247,8 @@
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Compliance.Postgres/Scripts/011_AddErasureSubjectSeal.sql" Link="Schema/Compliance/Postgres/011_AddErasureSubjectSeal.sql" />
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Compliance.SqlServer/Scripts/013_AddKeyEscrowWrappedDataKey.sql" Link="Schema/Compliance/SqlServer/013_AddKeyEscrowWrappedDataKey.sql" />
   </ItemGroup>
+  <!-- Source project references do not carry the analyzer bundled in the Dispatch package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
 </Project>

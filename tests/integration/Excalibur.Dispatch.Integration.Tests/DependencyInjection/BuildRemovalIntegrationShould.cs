@@ -5,6 +5,7 @@ using System.Reflection;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -63,6 +64,8 @@ public sealed class BuildRemovalIntegrationShould : IDisposable
 		_ = services.AddLogging();
 
 		// Act — AddDispatch() should internally handle pipeline materialization
+		// Isolate pipeline materialization from unrelated handlers in this test assembly.
+		_ = services.AddSingleton<IHandlerRegistry>(new HandlerRegistry());
 		_ = services.AddDispatch();
 		_serviceProvider = services.BuildServiceProvider();
 
@@ -103,6 +106,8 @@ public sealed class BuildRemovalIntegrationShould : IDisposable
 		_ = services.AddLogging();
 
 		// Act
+		// Isolate pipeline materialization from unrelated handlers in this test assembly.
+		_ = services.AddSingleton<IHandlerRegistry>(new HandlerRegistry());
 		_ = services.AddDispatch();
 		_serviceProvider = services.BuildServiceProvider();
 

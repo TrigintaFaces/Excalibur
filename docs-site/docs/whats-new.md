@@ -2582,47 +2582,23 @@ for the most-derived type run first. Previously only handlers for the exact runt
 handler for a base type or for an interface such as `IDomainEvent` and relied on it *not* receiving derived events,
 narrow its type.
 
-### Compliance tables no longer default an omitted tenant identity to the untenanted marker (PostgreSQL)
+### PostgreSQL erasure requests require an explicitly recorded tenant identity
 
-:::info Only affects PostgreSQL compliance schemas, and only new provisioning
-SQL Server already behaved this way. Nothing in the framework's own write path changes -- it has always
-named the column and bound a value.
-:::
+Both the shipped schema scripts and automatic provisioning now create
+`compliance.erasure_requests.tenant_id` without a default. An insert that omits the encryption-key
+owner fails instead of silently recording the untenanted marker. An explicitly supplied marker remains
+valid for an untenanted host. Framework writes already bind the owner explicitly.
 
-**What changed.** Four PostgreSQL compliance tables declared their tenant column as
-`NOT NULL DEFAULT '<untenanted marker>'` -- the erasure requests table, the legal hold table, and two
-data inventory tables. `NOT NULL` already rejected an explicit null, so what the default actually did was
-accept a write that *omitted the column altogether*, silently storing the reserved untenanted marker.
-
-**Why that mattered.** Encryption key handles are derived from the tenant identity. A record whose owner
-was never captured would have had keys derived -- and, for erasure, destroyed -- under an identity its
-data was never encrypted under, while the operation reported success. The field is documented to hold a
-*real* tenant identity: a single-tenant deployment files under the default tenant identity, which is a
-real identity, not a reserved marker. So the database default supplied the wrong *kind* of value.
-
-**New databases need no action.** Provisioning now creates the column without a default, so a write that
-omits the tenant identity fails instead of guessing.
-
-**An existing database keeps its default**, because these statements are `CREATE TABLE IF NOT EXISTS` and
-do not alter a table that already exists. If you want the stricter behaviour, drop the default once per
-table:
+New databases need no action. Existing databases keep their default because provisioning uses
+`CREATE TABLE IF NOT EXISTS`. Remove it once, adjusting names to your configured schema:
 
 ```sql
-ALTER TABLE compliance.erasure_requests             ALTER COLUMN tenant_id DROP DEFAULT;
-ALTER TABLE compliance.legal_holds                  ALTER COLUMN tenant_id DROP DEFAULT;
-ALTER TABLE compliance.data_inventory_registrations ALTER COLUMN tenant_id DROP DEFAULT;
-ALTER TABLE compliance.discovered_data_locations    ALTER COLUMN tenant_id DROP DEFAULT;
+ALTER TABLE compliance.erasure_requests ALTER COLUMN tenant_id DROP DEFAULT;
 ```
 
-Adjust the schema and table names to your configured values. This is safe to run on a live table: it
-changes no existing row and rejects only future writes that omit the column.
-
-:::note The outbox keeps its default, deliberately
-The outbox's `tenant_id` default is **not** the same case and was left alone. It backs an
-`ALTER TABLE ... ADD COLUMN ... NOT NULL`, where PostgreSQL requires a default to populate rows that
-already exist -- removing it would break the migration for any database provisioned before that column
-was introduced. Do not drop that one.
-:::
+This changes no existing rows. Previously defaulted rows cannot be distinguished retrospectively from
+rows whose sentinel was deliberately recorded; review their ownership against independent records.
+Legal-hold, inventory and outbox defaults are unchanged and have separate contracts.
 
 ### `MessageMetadata.CreateDefault()` now takes the message identity, because it could not invent one
 

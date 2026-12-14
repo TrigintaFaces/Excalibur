@@ -58,7 +58,7 @@ public sealed partial class InboxStoredDocumentShould : IAsyncDisposable
 		_ = await _store.CreateEntryAsync("created", Handler, "OrderPlaced", Payload, Metadata(), CancellationToken.None);
 
 		Normalize(await SourceAsync("created")).ShouldBe(
-			"""{"messageId":"created","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678+00:00","nested":{"k":"v"}},"receivedAt":"<time>","status":0,"retryCount":0,"tenantId":"__untenanted__"}""");
+			"""{"messageId":"created","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678+00:00","nested":{"k":"v"}},"receivedAt":"<time>","status":0,"retryCount":0,"recoveryDisposition":0,"tenantId":"__untenanted__"}""");
 
 		var entry = await _store.GetEntryAsync("created", Handler, CancellationToken.None);
 		_ = entry.ShouldNotBeNull();
@@ -78,12 +78,12 @@ public sealed partial class InboxStoredDocumentShould : IAsyncDisposable
 		await _store.MarkProcessingAsync("processed", Handler, CancellationToken.None);
 
 		Normalize(await SourceAsync("processed")).ShouldBe(
-			"""{"messageId":"processed","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678\u002B00:00","nested":{"k":"v"}},"receivedAt":"<time>","status":1,"retryCount":0,"lastAttemptAt":"<time>","tenantId":"__untenanted__"}""");
+			"""{"messageId":"processed","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678\u002B00:00","nested":{"k":"v"}},"receivedAt":"<time>","status":1,"retryCount":0,"recoveryDisposition":0,"lastAttemptAt":"<time>","tenantId":"__untenanted__"}""");
 
 		await _store.MarkProcessedAsync("processed", Handler, CancellationToken.None);
 
 		Normalize(await SourceAsync("processed")).ShouldBe(
-			"""{"messageId":"processed","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678\u002B00:00","nested":{"k":"v"}},"receivedAt":"<time>","processedAt":"<time>","status":2,"retryCount":0,"lastAttemptAt":"<time>","tenantId":"__untenanted__"}""");
+			"""{"messageId":"processed","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678\u002B00:00","nested":{"k":"v"}},"receivedAt":"<time>","processedAt":"<time>","status":2,"retryCount":0,"recoveryDisposition":0,"lastAttemptAt":"<time>","tenantId":"__untenanted__"}""");
 		(await _store.IsProcessedAsync("processed", Handler, CancellationToken.None)).ShouldBeTrue();
 	}
 
@@ -94,7 +94,7 @@ public sealed partial class InboxStoredDocumentShould : IAsyncDisposable
 		(await _store.TryMarkAsProcessedAsync("first", Handler, CancellationToken.None)).ShouldBeFalse();
 
 		Normalize(await SourceAsync("first")).ShouldBe(
-			"""{"messageId":"first","handlerType":"OrderHandler","messageType":"Unknown","receivedAt":"<time>","processedAt":"<time>","status":2,"retryCount":0,"tenantId":"__untenanted__"}""");
+			"""{"messageId":"first","handlerType":"OrderHandler","messageType":"Unknown","receivedAt":"<time>","processedAt":"<time>","status":2,"retryCount":0,"recoveryDisposition":0,"tenantId":"__untenanted__"}""");
 		(await _store.IsProcessedAsync("first", Handler, CancellationToken.None)).ShouldBeTrue();
 	}
 
@@ -105,7 +105,7 @@ public sealed partial class InboxStoredDocumentShould : IAsyncDisposable
 		(await _store.TryClaimAsync("claimed", Handler, CancellationToken.None)).ShouldBeFalse();
 
 		Normalize(await SourceAsync("claimed")).ShouldBe(
-			"""{"messageId":"claimed","handlerType":"OrderHandler","messageType":"Unknown","receivedAt":"<time>","status":1,"retryCount":0,"tenantId":"__untenanted__"}""");
+			"""{"messageId":"claimed","handlerType":"OrderHandler","messageType":"Unknown","receivedAt":"<time>","status":1,"retryCount":0,"recoveryDisposition":0,"tenantId":"__untenanted__"}""");
 
 		await _store.ReleaseAsync("claimed", Handler, CancellationToken.None);
 		(await _store.GetEntryAsync("claimed", Handler, CancellationToken.None)).ShouldBeNull();
@@ -121,7 +121,7 @@ public sealed partial class InboxStoredDocumentShould : IAsyncDisposable
 
 		// The script rewrites the document as a map, so the order of its fields is the node's; the set is pinned.
 		SortedFields(Normalize(await SourceAsync("leased"))).ShouldBe(
-			"""handlerType:"OrderHandler",leaseExpiresAt:<ms>,leaseToken:"<token>",messageId:"leased",messageType:"Unknown",receivedAt:"<time>",retryCount:0,status:1,tenantId:"__untenanted__" """.TrimEnd());
+			"""handlerType:"OrderHandler",leaseExpiresAt:<ms>,leaseToken:"<token>",messageId:"leased",messageType:"Unknown",receivedAt:"<time>",recoveryDisposition:0,retryCount:0,status:1,tenantId:"__untenanted__" """.TrimEnd());
 
 		(await _store.CompleteAsync("leased", Handler, lease.Value, CancellationToken.None)).ShouldBeTrue();
 		(await _store.IsProcessedAsync("leased", Handler, CancellationToken.None)).ShouldBeTrue();
@@ -134,7 +134,7 @@ public sealed partial class InboxStoredDocumentShould : IAsyncDisposable
 		(await _store.MarkFailedAsync("failed", Handler, "boom", CancellationToken.None)).ShouldBe(InboxMarkFailedOutcome.Applied);
 
 		Normalize(await SourceAsync("failed")).ShouldBe(
-			"""{"messageId":"failed","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678\u002B00:00","nested":{"k":"v"}},"receivedAt":"<time>","status":3,"lastError":"boom","retryCount":1,"lastAttemptAt":"<time>","tenantId":"__untenanted__"}""");
+			"""{"messageId":"failed","handlerType":"OrderHandler","messageType":"OrderPlaced","payloadBase64":"AAEC/w==","metadata":{"Origin":"billing","attempt":3,"ok":true,"ratio":100.0,"when":"2026-01-02T03:04:05.678\u002B00:00","nested":{"k":"v"}},"receivedAt":"<time>","status":3,"lastError":"boom","retryCount":1,"recoveryDisposition":0,"lastAttemptAt":"<time>","tenantId":"__untenanted__"}""");
 
 		var failed = (await _store.GetAllTenantsFailedEntriesAsync(5, DateTimeOffset.UtcNow.AddMinutes(1), 10, CancellationToken.None)).ToList();
 		failed.Count.ShouldBe(1);

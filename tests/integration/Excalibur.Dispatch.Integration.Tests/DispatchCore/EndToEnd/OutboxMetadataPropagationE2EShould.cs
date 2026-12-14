@@ -49,7 +49,7 @@ public sealed class OutboxMetadataPropagationE2EShould : IAsyncDisposable
 		_ = services.AddTransient<IActionHandler<TriggerMultipleEventsCommand>, MultiEventHandler>();
 
 		// Wire up Dispatch with outbox and transport
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		_ = services.AddInMemoryOutboxStore();
 		_ = services.AddInMemoryTransport("outbox-e2e");
 

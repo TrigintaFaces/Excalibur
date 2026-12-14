@@ -26,8 +26,8 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
-		_ = services.AddTransient<IActionHandler<TestCommand>, TestCommandHandler>();
+		_ = services.AddDispatch(static _ => { });
+		_ = services.AddActionHandler<TestCommand, TestCommandHandler>(ServiceLifetime.Transient);
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 		var context = new TestMessageContext();
@@ -46,8 +46,8 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
-		_ = services.AddTransient<IActionHandler<TestQuery, string>, TestQueryHandler>();
+		_ = services.AddDispatch(static _ => { });
+		_ = services.AddActionHandler<TestQuery, string, TestQueryHandler>(ServiceLifetime.Transient);
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 		var context = new TestMessageContext();
@@ -69,8 +69,8 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddSingleton(executedHandlers);
-		_ = services.AddDispatch();
-		_ = services.AddTransient<IActionHandler<TestEvent>, TestEventHandler1>();
+		_ = services.AddDispatch(static _ => { });
+		_ = services.AddActionHandler<TestEvent, TestEventHandler1>(ServiceLifetime.Transient);
 		// Note: Current architecture may not support multiple handlers for the same message type
 		// This test validates single handler behavior
 		await using var provider = services.BuildServiceProvider();
@@ -98,8 +98,8 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddSingleton(middlewareOrder);
-		_ = services.AddDispatch();
-		_ = services.AddTransient<IActionHandler<TestCommand>, TestCommandHandler>();
+		_ = services.AddDispatch(static _ => { });
+		_ = services.AddActionHandler<TestCommand, TestCommandHandler>(ServiceLifetime.Transient);
 		_ = services.AddDispatchMiddleware<OrderTrackingMiddleware1>();
 		_ = services.AddDispatchMiddleware<OrderTrackingMiddleware2>();
 		await using var provider = services.BuildServiceProvider();
@@ -120,8 +120,8 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
-		_ = services.AddTransient<IActionHandler<SlowCommand>, SlowCommandHandler>();
+		_ = services.AddDispatch(static _ => { });
+		_ = services.AddActionHandler<SlowCommand, SlowCommandHandler>(ServiceLifetime.Transient);
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 		var context = new TestMessageContext();
@@ -145,8 +145,8 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		_ = services.AddLogging();
 		string? capturedCorrelationId = null;
 		_ = services.AddSingleton<Action<string>>(id => capturedCorrelationId = id);
-		_ = services.AddDispatch();
-		_ = services.AddTransient<IActionHandler<TestCommand>, CorrelationCapturingHandler>();
+		_ = services.AddDispatch(static _ => { });
+		_ = services.AddActionHandler<TestCommand, CorrelationCapturingHandler>(ServiceLifetime.Transient);
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 
@@ -168,7 +168,7 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddDispatch(builder => builder.UseContextEnrichment());
-		_ = services.AddTransient<IActionHandler<TestCommand>, TestCommandHandler>();
+		_ = services.AddActionHandler<TestCommand, TestCommandHandler>(ServiceLifetime.Transient);
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 		var context = new TestMessageContext { CorrelationId = null };
@@ -191,7 +191,7 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch(); // No handlers registered
+		_ = services.AddDispatch(static _ => { }); // No handlers registered
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 		var context = new TestMessageContext();
@@ -208,8 +208,8 @@ public sealed class MessageDispatchIntegrationShould : IntegrationTestBase
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
-		_ = services.AddTransient<IActionHandler<ThrowingCommand>, ThrowingCommandHandler>();
+		_ = services.AddDispatch(static _ => { });
+		_ = services.AddActionHandler<ThrowingCommand, ThrowingCommandHandler>(ServiceLifetime.Transient);
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 		var context = new TestMessageContext();

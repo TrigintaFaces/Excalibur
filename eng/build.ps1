@@ -138,18 +138,10 @@ try {
     if (-not (Test-Path $Project)) { throw "Project or solution not found: $Project" }
 
     # ---------------------------------------------------------------------------------------------
-    # Provision the pinned SDK before anything invokes dotnet.
-    #
-    # global.json pins an exact version with rollForward disabled, which is what makes a locked-mode
-    # restore reproducible: the SDK decides the version of the packs it injects, so an SDK that moves
-    # silently invalidates every lock file. Pinning without provisioning only moves the problem --
-    # the machine that lacks that exact SDK gets "A compatible .NET SDK was not found" and cannot
-    # build at all. That is not hypothetical: a routine update replaced the pinned SDK on a working
-    # machine the day after it was pinned.
-    #
-    # So the pin and the acquisition are one mechanism. If the pinned SDK is absent, install it into
-    # a repository-local .dotnet and put that first on PATH. Nothing outside the repository is
-    # touched: no system install, no machine-wide version change, and the directory is ignored.
+    # Let the host resolve global.json, including its rollForward policy, before provisioning.
+    # A usable newer patch must not be replaced by an older private SDK merely because the literal
+    # minimum version is absent. Provision that minimum only when the current host cannot resolve
+    # the policy, then verify the private host before changing this process's environment.
     # ---------------------------------------------------------------------------------------------
     function Initialize-PinnedSdk {
         param([string]$RepoRoot)
@@ -160,14 +152,19 @@ try {
         $pinned = (Get-Content $globalJsonPath -Raw | ConvertFrom-Json).sdk.version
         if (-not $pinned) { return }
 
-        # `dotnet --list-sdks` is the authority on what is present. Parsing its output is the only
-        # way to ask "is THIS exact version here", which is the question rollForward:disable asks.
-        $installed = @()
-        if (Get-Command dotnet -ErrorAction SilentlyContinue) {
-            $installed = & dotnet --list-sdks 2>$null | ForEach-Object { ($_ -split ' ')[0] }
+        function Resolve-SdkVersion([string]$HostPath) {
+            Push-Location $RepoRoot
+            try { $version = & $HostPath --version 2>$null; $code = $LASTEXITCODE }
+            finally { Pop-Location }
+            if ($code -ne 0) { return $null }
+            if ($version -isnot [string] -or [string]::IsNullOrWhiteSpace($version) -or
+                $version.Contains("`n") -or $version.Contains("`r")) {
+                throw 'SDK resolution returned an empty or multiline version.'
+            }
+            return $version
         }
-
-        if ($installed -contains $pinned) { return }
+        $currentHost = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $currentHost -and (Resolve-SdkVersion $currentHost.Source)) { return }
 
         $localRoot = Join-Path $RepoRoot '.dotnet'
         $localSdk = Join-Path $localRoot "sdk/$pinned"
@@ -193,13 +190,16 @@ try {
         }
 
         if (-not (Test-Path $localSdk)) {
-            throw "SDK $pinned was not present under $localRoot after install. Refusing to continue: a build against a different SDK is what global.json exists to prevent."
+            throw "SDK $pinned was not present under $localRoot after install."
         }
 
+        $localHost = Join-Path $localRoot $(if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' })
+        $selected = Resolve-SdkVersion $localHost
+        if (-not $selected) { throw 'The repository-local SDK could not resolve global.json.' }
         $env:PATH = "$localRoot$([System.IO.Path]::PathSeparator)$env:PATH"
         $env:DOTNET_ROOT = $localRoot
         $env:DOTNET_MULTILEVEL_LOOKUP = '0'
-        Write-Host "==> using repository-local .NET SDK $pinned from .dotnet"
+        Write-Host "==> using repository-local .NET SDK $selected from .dotnet"
     }
 
     Initialize-PinnedSdk -RepoRoot $repoRoot

@@ -116,7 +116,7 @@ public abstract class UseTransactionEnlistsRealConnectionsShould : IAsyncLifetim
 		StartupComposition.Build(services =>
 		{
 			_ = services.AddSingleton<Func<DbConnection>>(CreateConnection);
-			_ = services.AddTransient<IActionHandler<Write>, WriteHandler>();
+			_ = services.AddActionHandler<Write, WriteHandler>(ServiceLifetime.Transient);
 			_ = services.AddDispatch(dispatch =>
 			{
 				if (useTransaction)

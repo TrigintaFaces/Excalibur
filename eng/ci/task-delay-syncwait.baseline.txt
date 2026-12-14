@@ -71,7 +71,6 @@ tests/integration/Excalibur.Dispatch.Integration.Tests/Cdc/DynamoDbCdcStateStore
 tests/integration/Excalibur.Dispatch.Integration.Tests/Cdc/DynamoDbCdcStateStoreMonotonicCheckpointShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Compliance/AuditLiveLogVerificationArms.cs|await Task.Delay(15).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Compliance/ErasureConcurrencyControls.cs|await Task.Delay(25, token);
-tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/EndToEnd/DispatcherEndToEndIntegrationShould.cs|await Task.Delay(action.DelayMs, cancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/EndToEnd/MetadataPropagationE2EShould.cs|await Task.Delay(action.WorkDurationMs, cancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Infrastructure/TestContainersTestBase.cs|await Task.Delay(100, TestCancellationToken).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/DynamoDb/DynamoDbCdcResumePrecedenceIntegrationShould.cs|await Task.Delay(100);

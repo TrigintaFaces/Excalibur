@@ -119,7 +119,7 @@ public sealed class DispatcherRoutingMatrixIntegrationShould : IntegrationTestBa
 		_ = services.AddLogging();
 
 		_ = services.AddTransient<LocalRoutedCommandHandler>();
-		_ = services.AddTransient<IActionHandler<LocalRoutedCommand>, LocalRoutedCommandHandler>();
+		_ = services.AddActionHandler<LocalRoutedCommand, LocalRoutedCommandHandler>(ServiceLifetime.Transient);
 		_ = services.AddSingleton<LocalRouteCounter>();
 		_ = services.AddSingleton<MiddlewareInvocationCounter>();
 		_ = services.AddSingleton<IDispatchRouter, MatrixDispatchRouter>();
@@ -128,7 +128,7 @@ public sealed class DispatcherRoutingMatrixIntegrationShould : IntegrationTestBa
 			MatrixDispatchRouter.RemoteTransportName,
 			static sp => sp.GetRequiredService<MatrixRemoteTransportBus>());
 
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		if (withMiddleware)
 		{
 			_ = services.AddDispatchMiddleware<MatrixProbeMiddleware>();

@@ -71,7 +71,7 @@ internal sealed class PostgresSagaTimeoutStore : DurableSagaTimeoutStore
 				FOR UPDATE SKIP LOCKED
 				""", transaction))
 			{
-				select.Parameters.AddWithValue("asOf", asOf);
+				select.Parameters.Add(Instant("asOf", asOf));
 				select.Parameters.AddWithValue("limit", batchSize - claimed.Count + tried.Count + BackingOffCount());
 				await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
 				while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -163,7 +163,7 @@ internal sealed class PostgresSagaTimeoutStore : DurableSagaTimeoutStore
 		await using var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
 		await using var command = Command(connection,
 			$"SELECT tenant_id, saga_key FROM {_table} WHERE claimable_due <= @asOf OR lease_expiry <= now() ORDER BY LEAST(claimable_due, lease_expiry) LIMIT @limit");
-		command.Parameters.AddWithValue("asOf", asOf);
+		command.Parameters.Add(Instant("asOf", asOf));
 		command.Parameters.AddWithValue("limit", limit);
 		var keys = new List<(string, string)>();
 		await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -173,7 +173,7 @@ internal sealed class PostgresSagaTimeoutStore : DurableSagaTimeoutStore
 
 	/// <inheritdoc />
 	protected override Task<IReadOnlyList<SagaTimeoutScopeDocument>> FindDueAsync(DateTimeOffset asOf, CancellationToken cancellationToken) =>
-		ReadDocumentsAsync($"SELECT document::text FROM {_table} WHERE min_due <= @asOf", command => command.Parameters.AddWithValue("asOf", asOf),
+		ReadDocumentsAsync($"SELECT document::text FROM {_table} WHERE min_due <= @asOf", command => command.Parameters.Add(Instant("asOf", asOf)),
 			cancellationToken);
 
 	/// <inheritdoc />

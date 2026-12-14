@@ -5,6 +5,7 @@ using System.Globalization;
 
 using Excalibur.Compliance;
 using Excalibur.Compliance.Erasure;
+using Excalibur.Dispatch.Integration.Tests.Compliance.Postgres;
 
 using Npgsql;
 
@@ -52,26 +53,62 @@ namespace Excalibur.Dispatch.Integration.Tests.Compliance;
 [Trait("Component", TestComponents.Compliance)]
 [Trait("Infrastructure", TestInfrastructure.Postgres)]
 [Trait(TraitNames.Category, TestCategories.Integration)]
-public sealed class PostgresTenantIdentityHasNoDefaultShould
+public sealed class PostgresTenantIdentityHasNoDefaultShould : IAsyncLifetime
 {
 	private readonly PostgresFixture _fixture;
+	private string _connectionString = string.Empty;
+	private readonly string _database = "erasure_owner_" + Guid.NewGuid().ToString("N");
 	private readonly string _suffix = Guid.NewGuid().ToString("N")[..8];
 
 	public PostgresTenantIdentityHasNoDefaultShould(PostgresFixture fixture) => _fixture = fixture;
 
+	public async ValueTask InitializeAsync()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("Docker/Postgres must be available.");
+		await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+		await connection.OpenAsync(TestContext.Current.CancellationToken);
+#pragma warning disable CA2100 // Database identifier is generated solely from a GUID, never caller input.
+		await using var command = new NpgsqlCommand($"CREATE DATABASE \"{_database}\"", connection);
+#pragma warning restore CA2100
+		_ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+		_connectionString = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString) { Database = _database }.ConnectionString;
+	}
+
+	public async ValueTask DisposeAsync()
+	{
+		if (_connectionString.Length == 0)
+		{
+			return;
+		}
+
+		using (var pooled = new NpgsqlConnection(_connectionString))
+		{
+			NpgsqlConnection.ClearPool(pooled);
+		}
+
+		await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+		await connection.OpenAsync(CancellationToken.None);
+#pragma warning disable CA2100 // Database identifier is generated solely from a GUID, never caller input.
+		await using var command = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{_database}\" WITH (FORCE)", connection);
+#pragma warning restore CA2100
+		_ = await command.ExecuteNonQueryAsync(CancellationToken.None);
+	}
+
 	/// <summary>
 	/// SAFETY: an INSERT omitting the tenant identity is refused by the engine.
 	/// </summary>
-	[Fact]
-	public async Task RefuseAWriteThatOmitsTheTenantIdentity()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RefuseAWriteThatOmitsTheTenantIdentity(bool useShippedScripts)
 	{
 		_fixture.DockerAvailable.ShouldBeTrue(
 			"Docker/Postgres must be available - the column default is a property of the engine's catalogue "
 			+ "and this lock must never be skipped.");
 
 		var ct = TestContext.Current.CancellationToken;
-		var table = "erasure_requests_nodefault_" + _suffix;
-		await ProvisionAsync(table, ct);
+		var table = useShippedScripts ? "erasure_requests" : "erasure_requests_nodefault_" + _suffix;
+		await ProvisionAsync(table, useShippedScripts, ct);
 
 		// LIVENESS FIRST, and it is load-bearing: it proves the table exists and accepts a well-formed
 		// write. Without it, a provisioning failure would make the refusal below pass for the wrong reason
@@ -81,6 +118,7 @@ public sealed class PostgresTenantIdentityHasNoDefaultShould
 		var omitted = await Should.ThrowAsync<PostgresException>(
 			() => InsertOmittingTenantAsync(table, ct));
 
+		omitted.ColumnName.ShouldBe("tenant_id");
 		omitted.SqlState.ShouldBe(
 			PostgresErrorCodes.NotNullViolation,
 			"omitting the tenant identity must violate NOT NULL. While the column carried DEFAULT the "
@@ -97,16 +135,18 @@ public sealed class PostgresTenantIdentityHasNoDefaultShould
 	/// refused. Without this arm, replacing the default with a CHECK that rejects the sentinel outright
 	/// would pass the safety arm above and break every untenanted host.
 	/// </remarks>
-	[Fact]
-	public async Task StillAcceptTheSentinelWhenItIsRecordedDeliberately()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task StillAcceptTheSentinelWhenItIsRecordedDeliberately(bool useShippedScripts)
 	{
 		_fixture.DockerAvailable.ShouldBeTrue("Docker/Postgres must be available.");
 
 		var ct = TestContext.Current.CancellationToken;
-		var table = "erasure_requests_sentinel_" + _suffix;
-		await ProvisionAsync(table, ct);
+		var table = useShippedScripts ? "erasure_requests" : "erasure_requests_sentinel_" + _suffix;
+		await ProvisionAsync(table, useShippedScripts, ct);
 
-		// Count by the id THIS arm wrote. Provisioning already stores a row of its own -- SaveRequestAsync
+		// Count by the id THIS arm wrote. Automatic provisioning already stores a row of its own -- SaveRequestAsync
 		// under an untenanted context writes the sentinel EXPLICITLY, which is itself why removing the
 		// column default is safe -- so a tenant-wide count measures that row too and reads 2.
 		var written = await InsertAsync(table, tenantId: TenantScope.UntenantedSentinel, ct);
@@ -117,12 +157,18 @@ public sealed class PostgresTenantIdentityHasNoDefaultShould
 			+ "omitted identity is refused, and conflating the two would break every such host.");
 	}
 
-	private async Task ProvisionAsync(string table, CancellationToken ct)
+	private async Task ProvisionAsync(string table, bool useShippedScripts, CancellationToken ct)
 	{
+		if (useShippedScripts)
+		{
+			await ShippedCompliancePostgresSchema.EnsureCreatedAsync(_connectionString, ct);
+			return;
+		}
+
 		var store = new PgStore(
 			Microsoft.Extensions.Options.Options.Create(new PgStoreOptions
 			{
-				ConnectionString = _fixture.ConnectionString,
+				ConnectionString = _connectionString,
 				SchemaName = "compliance",
 				RequestsTableName = table,
 				CertificatesTableName = "erasure_certificates_nd_" + _suffix,
@@ -157,7 +203,7 @@ public sealed class PostgresTenantIdentityHasNoDefaultShould
 
 	private async Task<Guid> InsertAsync(string table, string tenantId, CancellationToken ct)
 	{
-		await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+		await using var connection = new NpgsqlConnection(_connectionString);
 		await connection.OpenAsync(ct);
 		await using var command = connection.CreateCommand();
 		command.CommandText =
@@ -174,7 +220,7 @@ public sealed class PostgresTenantIdentityHasNoDefaultShould
 
 	private async Task InsertOmittingTenantAsync(string table, CancellationToken ct)
 	{
-		await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+		await using var connection = new NpgsqlConnection(_connectionString);
 		await connection.OpenAsync(ct);
 		await using var command = connection.CreateCommand();
 
@@ -191,7 +237,7 @@ public sealed class PostgresTenantIdentityHasNoDefaultShould
 
 	private async Task<int> CountAsync(string table, string tenantId, Guid requestId, CancellationToken ct)
 	{
-		await using var connection = new NpgsqlConnection(_fixture.ConnectionString);
+		await using var connection = new NpgsqlConnection(_connectionString);
 		await connection.OpenAsync(ct);
 		await using var command = connection.CreateCommand();
 		command.CommandText =

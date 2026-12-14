@@ -2654,11 +2654,9 @@ public sealed partial class PostgresErasureStore
 				request_id UUID NOT NULL PRIMARY KEY,
 				data_subject_id_hash VARCHAR(128) NOT NULL,
 				id_type INT NOT NULL,
-				-- The DEFAULT matches the shipped script for this table. Both provisioning paths guard on
-				-- table existence, so whichever runs first silently wins and the other no-ops: a
-				-- disagreement here hands two consumers of the same package different schemas, where one
-				-- gets a not-null violation and the other gets the sentinel.
-				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL DEFAULT '{TenantScope.UntenantedSentinel}',
+				-- The encryption-key owner must be recorded explicitly, including an intentional sentinel.
+				-- Keep this refusal of an omitted owner aligned with the shipped provisioning script.
+				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL,
 				tenant_partition VARCHAR(64) COLLATE ""C"" NOT NULL,
 				scope INT NOT NULL,
 				legal_basis_v2 INT NOT NULL,

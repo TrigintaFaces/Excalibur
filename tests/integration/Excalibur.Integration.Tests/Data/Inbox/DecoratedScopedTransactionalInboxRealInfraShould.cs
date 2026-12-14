@@ -283,10 +283,7 @@ public sealed class DecoratedScopedTransactionalInboxRealInfraShould
 		string messageId,
 		Func<IMessageContext, bool> handler)
 	{
-		var context = A.Fake<IMessageContext>();
-		_ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
-		_ = A.CallTo(() => context.Features).Returns(new Dictionary<Type, object>());
-		_ = A.CallTo(() => context.MessageId).Returns(messageId);
+		var context = new MessageContext { MessageId = messageId };
 
 		DispatchRequestDelegate next = (_, ctx, _) =>
 		{

@@ -40,7 +40,7 @@ public sealed class ElasticsearchInboxIndexFailedReadAndTransitionShould : IAsyn
 	private const string Handler = "OrderHandler";
 
 	private static readonly string[] MappedFields =
-		["lastAttemptAt", "leaseExpiresAt", "metadata", "processedAt", "retryCount", "status"];
+		["lastAttemptAt", "leaseExpiresAt", "metadata", "processedAt", "recoveryDisposition", "retryCount", "status"];
 
 	private readonly Uri _node;
 	private readonly ElasticsearchClient _client;
@@ -91,6 +91,7 @@ public sealed class ElasticsearchInboxIndexFailedReadAndTransitionShould : IAsyn
 		properties.EnumerateObject().Select(static p => p.Name).Order(StringComparer.Ordinal).ShouldBe(MappedFields);
 		properties.GetProperty("metadata").GetProperty("enabled").GetBoolean().ShouldBeFalse();
 		properties.GetProperty("leaseExpiresAt").GetProperty("type").GetString().ShouldBe("long");
+		properties.GetProperty("recoveryDisposition").GetProperty("type").GetString().ShouldBe("integer");
 	}
 
 	[Fact]

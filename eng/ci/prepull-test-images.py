@@ -80,6 +80,8 @@ def images_in(dirs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--filter', required=True, help='solution filter naming the shard')
+    ap.add_argument('--extra-image', action='append', default=[],
+                    help='resolved image from a shared fixture outside the shard project directories')
     ap.add_argument('--dry-run', action='store_true')
     args = ap.parse_args()
 
@@ -89,7 +91,7 @@ def main():
         print(f'::error::prepull-test-images: no solution filter at {args.filter}', file=sys.stderr)
         return 2
 
-    images = images_in(test_projects(args.filter))
+    images = sorted(set(images_in(test_projects(args.filter))) | set(args.extra_image))
     if not images:
         print(f'prepull-test-images: no container images referenced by {args.filter}; nothing to warm.')
         return 0
