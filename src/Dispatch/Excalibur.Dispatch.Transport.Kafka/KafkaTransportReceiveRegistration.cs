@@ -56,7 +56,8 @@ internal static class KafkaTransportReceiveRegistration
 
 		services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 		{
-			var consumer = sp.GetRequiredService<IConsumer<string, byte[]>>();
+			var deadLetterManager = ResolveDeadLetterManager(sp, name);
+			var session = sp.GetRequiredService<KafkaConsumerSession>();
 			var logger = sp.GetRequiredService<ILogger<KafkaTransportReceiver>>();
 			var consumerOptions = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(name).Consumer;
 			var maxPayloadBytes = consumerOptions.MaxPayloadBytes;
@@ -66,16 +67,13 @@ internal static class KafkaTransportReceiveRegistration
 			// so a host calling MaxBatchSize(500) had the value carried through three types and then
 			// ignored. Advertised and unwired.
 			var maxBatchSize = consumerOptions.MaxBatchSize;
-			var progress = sp.GetRequiredService<KafkaPartitionProgress>();
 
 			// A record that cannot become a message goes to the dead-letter queue AddKafkaDeadLetterQueue registered
 			// under this transport's name; without one it is discarded with an Error log and a metric.
 			var meter = sp.GetRequiredService<IMeterFactory>().Create(TransportTelemetryConstants.MeterName(name));
-			var poison = new KafkaPoisonRecordRouter(sp.GetKeyedService<IDeadLetterQueueManager>(name), meter, source, logger);
-			var topicName = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(name).Topic;
-			return new KafkaTransportReceiver(
-					consumer, source, logger, maxPayloadBytes, decodeConfluentFraming, progress, poison, maxBatchSize,
-					topics: ReceiveTopics(transportOptions, topicName))
+			var poison = new KafkaPoisonRecordRouter(deadLetterManager, meter, source, logger);
+			return KafkaTransportReceiver.CreateShared(
+					session, source, logger, maxPayloadBytes, decodeConfluentFraming, poison, maxBatchSize)
 				.WithCloudEventDecoding(CloudEventBinding.Kafka);
 		});
 	}
@@ -115,7 +113,8 @@ internal static class KafkaTransportReceiveRegistration
 
 		_ = services.AddKeyedSingleton(name, (sp, _) =>
 		{
-			var consumer = sp.GetRequiredService<IConsumer<string, byte[]>>();
+			var deadLetterManager = ResolveDeadLetterManager(sp, name);
+			var session = sp.GetRequiredService<KafkaConsumerSession>();
 			var logger = sp.GetRequiredService<ILogger<KafkaTransportSubscriber>>();
 			var source = transportOptions.ConsumerOptions?.GroupId ?? name;
 			var consumerOptions = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(name).Consumer;
@@ -123,14 +122,11 @@ internal static class KafkaTransportReceiveRegistration
 
 			// A handler must finish inside max.poll.interval.ms or the consumer is evicted; 10% is left for the poll.
 			var handlerBudget = TimeSpan.FromMilliseconds(consumerOptions.MaxPollIntervalMs * 0.9);
-			// The SAME tracker the consumer's rebalance handlers update. A private one would never see a revoke,
-			// so every settlement would carry a generation that is never superseded.
-			var progress = sp.GetRequiredService<KafkaPartitionProgress>();
+			// The session shares the native consumer's subscription, tracker, and settlement authority.
 			var meter = sp.GetRequiredService<IMeterFactory>().Create(TransportTelemetryConstants.MeterName(name));
-			var poison = new KafkaPoisonRecordRouter(sp.GetKeyedService<IDeadLetterQueueManager>(name), meter, source, logger);
-			var nativeSubscriber = new KafkaTransportSubscriber(
-				consumer, source, logger, maxPayloadBytes, decodeConfluentFraming, progress, poison,
-				handlerBudget: handlerBudget, meter: meter);
+			var poison = new KafkaPoisonRecordRouter(deadLetterManager, meter, source, logger);
+			var nativeSubscriber = KafkaTransportSubscriber.CreateShared(
+				session, source, logger, maxPayloadBytes, decodeConfluentFraming, poison, handlerBudget, meter);
 
 			var activitySource = new ActivitySource(TransportTelemetryConstants.ActivitySourceName(name));
 
@@ -139,4 +135,19 @@ internal static class KafkaTransportReceiveRegistration
 				.Build();
 		});
 	}
+
+	private static IDeadLetterQueueManager? ResolveDeadLetterManager(IServiceProvider services, string name)
+	{
+		var manager = services.GetKeyedService<IDeadLetterQueueManager>(name);
+		if (string.Equals(name, "default", StringComparison.Ordinal)
+			&& manager is KafkaDeadLetterQueueManager { IsLegacyUnnamed: true })
+		{
+			throw new InvalidOperationException(
+				"The legacy unnamed Kafka dead-letter manager is for direct administration. "
+				+ "For a receive endpoint named 'default', call AddKafkaDeadLetterQueue(\"default\", ...) "
+				+ "to select that endpoint's named options before consuming source records.");
+		}
+		return manager;
+	}
+
 }

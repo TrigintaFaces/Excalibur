@@ -10,6 +10,10 @@ namespace Excalibur.Data.DataProcessing;
 /// <remarks> A data task request is used to track the progress and state of a processing job for a specific record type. </remarks>
 public sealed class DataTaskRequest
 {
+    /// <summary>Gets the immutable historical window, or null for ordinary processing.</summary>
+    /// <value>The persisted backfill window used on every retry.</value>
+    public BackfillWindow? BackfillWindow { get; init; }
+
 	/// <summary>
 	/// Gets the unique identifier for the data task.
 	/// </summary>
@@ -44,7 +48,7 @@ public sealed class DataTaskRequest
 	/// <summary>
 	/// Gets the cumulative number of successful record-processing attempts checkpointed for this task.
 	/// </summary>
-	/// <value> A long counting successful processing attempts, including repeated work after page replay. </value>
+	/// <value> A long counting successful processing attempts, including repeated work after page replay and already-covered backfill records. </value>
 	public long CompletedCount { get; init; }
 
 	/// <summary>

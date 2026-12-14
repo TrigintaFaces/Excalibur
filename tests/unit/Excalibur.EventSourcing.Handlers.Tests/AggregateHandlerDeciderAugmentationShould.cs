@@ -157,7 +157,7 @@ public sealed class AggregateHandlerDeciderAugmentationShould
 	#region Real test aggregate + message
 
 	/// <summary>A minimal real event-sourced aggregate whose decision can raise zero, one, or many events.</summary>
-	[MessageName("Counter")]
+	[StreamName("Counter")]
 	internal sealed class Counter : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public Counter()

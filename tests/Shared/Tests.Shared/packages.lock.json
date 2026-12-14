@@ -409,11 +409,6 @@
         "resolved": "10.0.8",
         "contentHash": "e+kYYRb0HmNo5FTOcjXkP0mIEFHEyygm4ea/iLWpdumsACzCH078nZMfnk6RQFmtSrnNbh654c8nNtmUSwQoow=="
       },
-      "Microsoft.Bcl.Cryptography": {
-        "type": "Transitive",
-        "resolved": "9.0.18",
-        "contentHash": "42XcqOGj0jTNW6FphUEuhNLCdVQsYbYCf2pPlkWdz1uDyxxirpcxyjg7pWIBgPCjzk6rv/irgLya/2tDJKIpYg=="
-      },
       "Microsoft.Bcl.HashCode": {
         "type": "Transitive",
         "resolved": "1.1.0",
@@ -917,7 +912,6 @@
       "excalibur.dispatch": {
         "type": "Project",
         "dependencies": {
-          "CloudNative.CloudEvents.SystemTextJson": "[2.8.0, )",
           "Cronos": "[0.12.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.13, )",
@@ -936,6 +930,17 @@
         "type": "Project",
         "dependencies": {
           "Medo.Uuid7": "[3.2.0, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.13, )",
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.13, )",
+          "Microsoft.Extensions.Options": "[10.0.13, )"
+        }
+      },
+      "excalibur.dispatch.cloudevents": {
+        "type": "Project",
+        "dependencies": {
+          "CloudNative.CloudEvents.SystemTextJson": "[2.8.0, )",
+          "Excalibur.Dispatch": "[1.0.0, )",
+          "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Options": "[10.0.13, )"
@@ -971,8 +976,10 @@
       "excalibur.dispatch.transport.abstractions": {
         "type": "Project",
         "dependencies": {
+          "CloudNative.CloudEvents": "[2.8.0, )",
           "Excalibur.Dispatch": "[1.0.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
+          "Excalibur.Dispatch.CloudEvents": "[1.0.0, )",
           "Microsoft.Extensions.Configuration.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.13, )",
           "Microsoft.Extensions.Diagnostics.HealthChecks": "[10.0.13, )",
@@ -1142,6 +1149,12 @@
         "dependencies": {
           "Azure.Monitor.OpenTelemetry.Exporter": "1.7.0"
         }
+      },
+      "Microsoft.Bcl.Cryptography": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "RwBTKBhOWE9vu8iX9RQPoEooRSaBwGdQMK+fRRjzan21cmjstnitC5d31xmxzdtXnpxXSFVhw1GZFOIo7NTHkA=="
       },
       "Microsoft.EntityFrameworkCore": {
         "type": "CentralTransitive",

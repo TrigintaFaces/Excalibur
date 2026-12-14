@@ -141,6 +141,22 @@ public sealed class SqlServerLeaderElectionKitConformanceShould : LeaderElection
 	public Task IsLeader_AfterDispose_ShouldBeFalse_Test() => IsLeader_AfterDispose_ShouldBeFalse();
 
 	[Fact]
+	public Task UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState_Test() =>
+		UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState();
+
+	[Fact]
+	public Task UpdateHealth_AppliedShouldMeanTheReportIsObservable_Test() =>
+		UpdateHealth_AppliedShouldMeanTheReportIsObservable();
+
+	[Fact]
+	public Task UpdateHealth_AfterDispose_ShouldThrowObjectDisposed_Test() =>
+		UpdateHealth_AfterDispose_ShouldThrowObjectDisposed();
+
+	[Fact]
+	public Task UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy_Test() =>
+		UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy();
+
+	[Fact]
 	public Task StartAsync_ShouldCompeteUnderTheConfiguredIdentity_Test() =>
 		StartAsync_ShouldCompeteUnderTheConfiguredIdentity();
 

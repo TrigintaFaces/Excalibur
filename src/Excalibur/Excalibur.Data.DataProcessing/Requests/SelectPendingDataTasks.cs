@@ -27,7 +27,7 @@ internal sealed class SelectPendingDataTasks : DataRequest<IEnumerable<DataTaskR
 
 		var sql = $"""
 		SELECT DataTaskId, CreatedAt, RecordType, Attempts, MaxAttempts,
-		       CompletedCount, FetchCursor, ProcessedCursor
+		       CompletedCount, FetchCursor, ProcessedCursor, BackfillOperationId, BackfillCutoffUtc, BackfillFromUtc
 		           FROM
 		           {configuration.QualifiedTableName}
 		           WHERE

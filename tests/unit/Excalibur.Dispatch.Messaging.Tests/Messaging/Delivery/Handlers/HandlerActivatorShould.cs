@@ -19,9 +19,78 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 /// </remarks>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Core)]
+[Trait("Pattern", "Regression")]
 [Trait("Priority", "0")]
 public sealed class HandlerActivatorShould
 {
+	[Fact]
+	public void PreservePrivateInheritedAndLateRegisteredContextSetters()
+	{
+		using var provider = new ServiceCollection().AddTransient<PreservedDerivedHandler>().BuildServiceProvider();
+		var first = CreateTestContext();
+		var second = CreateTestContext();
+		IHandlerActivator[] activators = [new HandlerActivator(), new AotHandlerActivator()];
+		foreach (var activator in activators)
+		{
+			var initial = (PreservedDerivedHandler)activator.ActivateHandler(typeof(PreservedDerivedHandler), first, provider);
+			initial.Context.ShouldBeSameAs(first);
+		}
+
+		HandlerActivatorRegistry.RegisterContextSetter<PreservedDerivedHandler>(static (handler, context) => handler.SetRegistered(context));
+		foreach (var activator in activators)
+		{
+			var replacement = (PreservedDerivedHandler)activator.ActivateHandler(typeof(PreservedDerivedHandler), second, provider);
+			replacement.Registered.ShouldBeSameAs(second);
+			replacement.Context.ShouldBeNull();
+		}
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void IgnoreBaseContextPropertyHiddenByReadOnlyProperty(bool useAotActivator)
+	{
+		using var provider = new ServiceCollection().AddTransient<ReadOnlyShadowHandler>().BuildServiceProvider();
+		IHandlerActivator activator = useAotActivator ? new AotHandlerActivator() : new HandlerActivator();
+		var handler = (ReadOnlyShadowHandler)activator.ActivateHandler(typeof(ReadOnlyShadowHandler), CreateTestContext(), provider);
+		handler.Context.ShouldBeNull();
+		((PreservedBaseHandler)handler).Context.ShouldBeNull();
+	}
+
+	[Fact]
+	public void PropagateExactExceptionFromPreservedPropertySetter()
+	{
+		using var provider = new ServiceCollection().AddTransient<ThrowingPropertyHandler>().BuildServiceProvider();
+		var exception = Should.Throw<InvalidOperationException>(() =>
+			new HandlerActivator().ActivateHandler(typeof(ThrowingPropertyHandler), CreateTestContext(), provider));
+		exception.ShouldBeSameAs(ThrowingPropertyHandler.Failure);
+	}
+
+	private class PreservedBaseHandler
+	{
+		public IMessageContext? Context { get; private set; }
+	}
+
+	private sealed class PreservedDerivedHandler : PreservedBaseHandler
+	{
+		public PreservedDerivedHandler() { }
+		internal IMessageContext? Registered { get; private set; }
+		internal void SetRegistered(IMessageContext context) => Registered = context;
+	}
+
+	private sealed class ReadOnlyShadowHandler : PreservedBaseHandler
+	{
+		public ReadOnlyShadowHandler() { }
+		public new IMessageContext? Context => null;
+	}
+
+	private sealed class ThrowingPropertyHandler
+	{
+		internal static readonly InvalidOperationException Failure = new("setter failure");
+		public ThrowingPropertyHandler() { }
+		public IMessageContext Context { set => throw Failure; }
+	}
+
 	#region Activation Tests
 
 	/// <summary>

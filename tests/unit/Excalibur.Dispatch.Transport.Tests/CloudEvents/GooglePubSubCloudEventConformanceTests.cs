@@ -69,7 +69,7 @@ public sealed class GooglePubSubCloudEventConformanceTests : CloudEventTransport
 		{
 			var pubsubMessage = new PubsubMessage
 			{
-				MessageId = message.Id,
+				MessageId = message.DeliveryId,
 				Data = ByteString.CopyFrom(message.Body.ToArray()),
 			};
 
@@ -109,7 +109,7 @@ public sealed class GooglePubSubCloudEventConformanceTests : CloudEventTransport
 
 		return new TransportReceivedMessage
 		{
-			Id = "pubsub-wire-1",
+			DeliveryId = "pubsub-wire-1",
 			Body = encoded.Data.ToByteArray(),
 			EnqueuedAt = DateTimeOffset.UtcNow,
 			Properties = properties,

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.Tests.Helpers;
+
 using Excalibur.Dispatch.Messaging;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -121,6 +123,7 @@ public sealed class ADispatchStillInFlightWhenItsProviderIsDisposedShould
 		_ = services.AddLogging();
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<Probe, string?, ParkingHandler>(ServiceLifetime.Transient);
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Probe, string?>));
 		return services.BuildServiceProvider();
 	}
 

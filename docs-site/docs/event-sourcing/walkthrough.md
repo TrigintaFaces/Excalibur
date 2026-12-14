@@ -127,7 +127,7 @@ using Excalibur.Domain.Model;
 [MessageName("Sample.TransactionalInline.AmountAdded")]
 public sealed record AmountAdded(string OrderId, decimal Amount) : DomainEvent;
 
-[MessageName("Order")]
+[StreamName("Order")]
 public sealed class Order : AggregateRoot
 {
     public Order() { }

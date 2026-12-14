@@ -1,1 +1,5 @@
 #nullable enable
+*REMOVED*Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+*REMOVED*Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
+Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!

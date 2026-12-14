@@ -55,6 +55,44 @@ public sealed class ExcaliburSqlServerOptions
 	public bool UseInbox { get; set; } = true;
 
 	/// <summary>
+	/// Gets or sets a value indicating whether this host delivers the messages it stages in the outbox
+	/// (default: <see langword="true"/>).
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The outbox store is registered either way, so a handler can always stage a message. This decides
+	/// whether anything in <b>this</b> process then publishes it. Taking the default is enough; no further
+	/// call is required:
+	/// </para>
+	/// <code>
+	/// services.AddExcaliburSqlServer(o =&gt; o.ConnectionString = connectionString);
+	/// // a staged message is now published by this host's background drain
+	/// </code>
+	/// <para>
+	/// Setting this to <see langword="false"/> registers the store without a delivery loop, which is the
+	/// right choice for two hosts: one that stages while a <b>different</b> process drains the same table,
+	/// and a serverless or scheduled host, where a long-running background service is the wrong shape and
+	/// delivery is driven by triggering <c>IOutboxProcessor</c> directly. Declare it explicitly:
+	/// </para>
+	/// <code>
+	/// services.AddExcaliburSqlServer(o =&gt;
+	/// {
+	///     o.ConnectionString = connectionString;
+	///     o.UseOutboxDelivery = false;   // this host stages only; something else publishes
+	/// });
+	/// // then, per trigger invocation:
+	/// await serviceProvider.GetRequiredService&lt;IOutboxProcessor&gt;().ProcessAsync(cancellationToken);
+	/// </code>
+	/// <para>
+	/// It has to be said rather than reached by omission. A host that staged messages with nothing to
+	/// publish them returned success from every handler, wrote every row durably, and delivered nothing —
+	/// with no error raised anywhere — so turning delivery off is now a positive declaration and a host
+	/// that neither declares it nor registers a mechanism is refused at start-up.
+	/// </para>
+	/// </remarks>
+	public bool UseOutboxDelivery { get; set; } = true;
+
+	/// <summary>
 	/// Gets or sets a value indicating whether to register saga services (default: <see langword="true"/>).
 	/// </summary>
 	public bool UseSaga { get; set; } = true;

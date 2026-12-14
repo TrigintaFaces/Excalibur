@@ -105,7 +105,7 @@ public sealed class ErasureOptionsIspSplitShould
 		var options = new ErasureOptions
 		{
 			DefaultGracePeriod = TimeSpan.FromHours(24),
-			EnableAutoDiscovery = false,
+			EnableDataInventoryLookup = false,
 			Retention =
 			{
 				CertificateRetentionPeriod = TimeSpan.FromDays(365 * 5),
@@ -118,7 +118,7 @@ public sealed class ErasureOptionsIspSplitShould
 		};
 
 		options.DefaultGracePeriod.ShouldBe(TimeSpan.FromHours(24));
-		options.EnableAutoDiscovery.ShouldBeFalse();
+		options.EnableDataInventoryLookup.ShouldBeFalse();
 		options.Retention.CertificateRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 5));
 		options.Execution.BatchSize.ShouldBe(50);
 		options.Execution.MaxRetryAttempts.ShouldBe(10);

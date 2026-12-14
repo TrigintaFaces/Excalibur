@@ -258,7 +258,7 @@ if ($all.ContainsKey('Confluent.Kafka')) {
 $adaptations = @(
   [pscustomobject]@{
     Heading = 'CloudEvents C# SDK v2.8.0'
-    Source  = 'src/Dispatch/Excalibur.Dispatch/CloudEvents/MetadataCloudEventFormatter.cs'
+    Source  = 'src/Dispatch/Excalibur.Dispatch.CloudEvents/CloudEvents/MetadataCloudEventFormatter.cs'
     Notice  = 'eng/notices/cloudevents-sdk-v2.8.0.md'
   }
 )

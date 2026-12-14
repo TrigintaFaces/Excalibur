@@ -49,6 +49,12 @@ namespace Excalibur.Dispatch.Tests.Configuration;
 [Trait("Component", "Configuration")]
 public sealed class ScopedMiddlewareIsNotCapturedBySingletonPipelineShould
 {
+	public ScopedMiddlewareIsNotCapturedBySingletonPipelineShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeCommand, ScopedDependencyRecordingHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeCommand, ProbeCommandHandler>();
+	}
+
 	/// <summary>
 	/// The scoped middleware AddDispatch registers compose under scope validation rather than being
 	/// skipped as unresolvable.

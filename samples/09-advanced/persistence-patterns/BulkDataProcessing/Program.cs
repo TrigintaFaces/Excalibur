@@ -140,7 +140,7 @@ internal sealed record AccountOpened : DomainEvent
     public required decimal InitialDeposit { get; init; }
 }
 
-[MessageName("Account")]
+[StreamName("Account")]
 internal sealed class Account : AggregateRoot
 {
     public Account() { }

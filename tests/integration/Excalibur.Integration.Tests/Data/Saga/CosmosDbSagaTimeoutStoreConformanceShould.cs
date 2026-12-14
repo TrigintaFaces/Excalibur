@@ -6,6 +6,7 @@ using System.Net;
 using Excalibur.Saga.Abstractions;
 using Excalibur.Saga.CosmosDb;
 using Excalibur.Saga.DependencyInjection;
+using Excalibur.Testing.Conformance;
 
 using Microsoft.Azure.Cosmos;
 
@@ -31,7 +32,8 @@ public sealed class CosmosDbSagaTimeoutStoreCollection : ICollectionFixture<Cosm
 [Trait("Infrastructure", "CosmosEmulator")]
 [Trait("Database", "CosmosDb")]
 [Trait("Pattern", "STORE")]
-public sealed class CosmosDbSagaTimeoutStoreConformanceShould(CosmosDbSagaStoreContainerFixture fixture) : SagaTimeoutStoreConformanceTestBase
+public sealed class CosmosDbSagaTimeoutStoreConformanceShould(CosmosDbSagaStoreContainerFixture fixture)
+	: SagaTimeoutStoreConformanceTestKit, IAsyncLifetime
 {
 	private ServiceProvider? _provider;
 
@@ -52,6 +54,64 @@ public sealed class CosmosDbSagaTimeoutStoreConformanceShould(CosmosDbSagaStoreC
 		if (_provider is not null) { await _provider.DisposeAsync().ConfigureAwait(false); }
 		await CosmosDbSagaTimeoutStoreDurableConformanceShould.ResetAsync(fixture).ConfigureAwait(false);
 	}
+
+	#region Kit arms — one attributed wrapper per arm; the kit itself carries no test attributes.
+
+	/// <summary>SAFETY: the store never returns more than the batch size it was given.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_ReturnsAtMostBatchSize_WhenMoreTimeoutsAreDue_Test() =>
+		ClaimDueTimeoutsAsync_ReturnsAtMostBatchSize_WhenMoreTimeoutsAreDue();
+
+	/// <summary>LIVENESS: the store fills the batch when at least that many timeouts are due.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_ReturnsExactlyBatchSize_WhenAtLeastThatManyAreDue_Test() =>
+		ClaimDueTimeoutsAsync_ReturnsExactlyBatchSize_WhenAtLeastThatManyAreDue();
+
+	/// <summary>A claim is a lease: a second claimer never receives an already-claimed timeout.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_DoesNotReturnAnAlreadyClaimedTimeout_Test() =>
+		ClaimDueTimeoutsAsync_DoesNotReturnAnAlreadyClaimedTimeout();
+
+	/// <summary>The lease holds under concurrency: each due timeout is claimed exactly once.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_UnderConcurrentClaimers_ClaimsEachDueTimeoutExactlyOnce_Test() =>
+		ClaimDueTimeoutsAsync_UnderConcurrentClaimers_ClaimsEachDueTimeoutExactlyOnce();
+
+	/// <summary>A non-positive batch size is refused, not read as an unbounded drain.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_RejectsNonPositiveBatchSize_Test() =>
+		ClaimDueTimeoutsAsync_RejectsNonPositiveBatchSize();
+
+	/// <summary>A timeout that is not yet due is never claimed.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_DoesNotClaimTimeoutsThatAreNotYetDue_Test() =>
+		ClaimDueTimeoutsAsync_DoesNotClaimTimeoutsThatAreNotYetDue();
+
+	/// <summary>A future timeout stays unclaimable whatever offset expressed it.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_DoesNotClaimAFutureTimeout_ExpressedInAWesternOffset_Test() =>
+		ClaimDueTimeoutsAsync_DoesNotClaimAFutureTimeout_ExpressedInAWesternOffset();
+
+	/// <summary>An overdue timeout stays claimable whatever offset expressed it.</summary>
+	[Fact]
+	public Task ClaimDueTimeoutsAsync_ClaimsAnOverdueTimeout_ExpressedInAnEasternOffset_Test() =>
+		ClaimDueTimeoutsAsync_ClaimsAnOverdueTimeout_ExpressedInAnEasternOffset();
+
+	/// <summary>Renewing the current claim leaves it leased and retirable by that same claim.</summary>
+	[Fact]
+	public Task TryRenewClaimAsync_RenewsTheCurrentClaim_AndLeavesItRetirable_Test() =>
+		TryRenewClaimAsync_RenewsTheCurrentClaim_AndLeavesItRetirable();
+
+	/// <summary>Renewal is conditional on the claim token, and refused once the timeout is retired.</summary>
+	[Fact]
+	public Task TryRenewClaimAsync_RefusesAClaimThatIsNotTheCurrentOne_Test() =>
+		TryRenewClaimAsync_RefusesAClaimThatIsNotTheCurrentOne();
+
+	/// <summary>Fails if this suite leaves a kit arm unwired, so an arm added later cannot silently never run.</summary>
+	[Fact]
+	public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
+
+	#endregion
 }
 
 /// <summary>

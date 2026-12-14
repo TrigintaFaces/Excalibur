@@ -39,7 +39,7 @@ public sealed class ReceivedCloudEventAccessShould
     [Fact]
     public async Task Report_neither_an_event_nor_an_error_for_ordinary_traffic()
     {
-        var message = new TransportReceivedMessage { Id = "m-1", Body = Encoding.UTF8.GetBytes("plain") };
+        var message = new TransportReceivedMessage { DeliveryId = "m-1", Body = Encoding.UTF8.GetBytes("plain") };
 
         _ = await Pull(message).ReceiveAsync(10, CancellationToken.None);
 
@@ -100,7 +100,7 @@ public sealed class ReceivedCloudEventAccessShould
     [Fact]
     public async Task Pass_ordinary_traffic_to_the_push_handler_unmarked()
     {
-        var message = new TransportReceivedMessage { Id = "m-1", Body = Encoding.UTF8.GetBytes("plain") };
+        var message = new TransportReceivedMessage { DeliveryId = "m-1", Body = Encoding.UTF8.GetBytes("plain") };
 
         _ = await Push(message, (_, _) => Task.FromResult(MessageAction.Acknowledge));
 
@@ -109,7 +109,7 @@ public sealed class ReceivedCloudEventAccessShould
 
     private static TransportReceivedMessage Structured(string body) => new()
     {
-        Id = "m-1",
+        DeliveryId = "m-1",
         ContentType = "application/cloudevents+json; charset=utf-8",
         Body = Encoding.UTF8.GetBytes(body),
     };

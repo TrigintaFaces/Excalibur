@@ -226,12 +226,28 @@ public static class ObservabilityServiceCollectionExtensions
 	{
 		_ = tracerProviderBuilder
 			.SetResourceBuilder(resourceBuilder)
+			// Each namespace needs BOTH its exact name and its wildcard: OpenTelemetry's "A.*" does not
+			// match "A" itself, so a source named exactly after its namespace is otherwise dropped.
+			// Excalibur.Dispatch already carried both; the siblings did not, and ElasticSearch -- which
+			// owns a measured meter and is NOT matched by Excalibur.Data.* -- was absent entirely.
 			.AddSource("Excalibur.Dispatch")
 			.AddSource("Excalibur.Dispatch.*")
 			.AddSource("Excalibur.Dispatch.BackgroundServices")
+			.AddSource("Excalibur.Data")
 			.AddSource("Excalibur.Data.*")
+			.AddSource("Excalibur.EventSourcing")
 			.AddSource("Excalibur.EventSourcing.*")
+			.AddSource("Excalibur.ElasticSearch.*")
 			.AddSource("Excalibur.LeaderElection")
+			.AddSource("Excalibur.LeaderElection.*")
+			// Subscribed BY NAME because it deliberately sits under the AUDIT concern root rather than
+			// under Excalibur.Dispatch -- an auditor filtering for audit telemetry should not need to know
+			// which subsystem emitted it. It therefore shares no prefix with any wildcard above and was
+			// dropped entirely until this line existed. Spelled as a literal rather than referencing
+			// DispatchTelemetryConstants.ActivitySources.AuditLoggingMiddleware because that type is
+			// internal to Excalibur.Dispatch; the constant's own remarks point back here, so a rename has
+			// a note on both sides.
+			.AddSource("Excalibur.AuditLoggingMiddleware")
 			.AddAspNetCoreInstrumentation(options =>
 			{
 				options.RecordException = true;
@@ -258,9 +274,25 @@ public static class ObservabilityServiceCollectionExtensions
 		ResourceBuilder resourceBuilder,
 		ContextObservabilityOptions options)
 	{
+		// THE METER LIST MUST MIRROR THE SOURCE LIST, and it did not. ConfigureTracing subscribes
+		// Excalibur.Data.*, Excalibur.EventSourcing.* and Excalibur.LeaderElection; this subscribed only
+		// Excalibur.Dispatch.*, so a subsystem's traces arrived and its metrics were silently dropped.
+		// Measured meters that fell outside the single pattern:
+		//   Excalibur.EventSourcing.ProjectionCapacity   (ProjectionCapacity.cs:64)
+		//   Excalibur.ElasticSearch.Projections          (ProjectionErrorHandler.cs:63)
+		// The second is not covered by Excalibur.Data.* either, so it is named here rather than assumed.
+		// OpenTelemetry's "A.*" does NOT match "A" itself, which is why the exact names appear alongside
+		// their wildcards -- the same reason ConfigureTracing carries both for Excalibur.Dispatch.
 		_ = meterProviderBuilder
 			.SetResourceBuilder(resourceBuilder)
+			.AddMeter("Excalibur.Dispatch")
 			.AddMeter("Excalibur.Dispatch.*")
+			.AddMeter("Excalibur.Data.*")
+			.AddMeter("Excalibur.EventSourcing")
+			.AddMeter("Excalibur.EventSourcing.*")
+			.AddMeter("Excalibur.ElasticSearch.*")
+			.AddMeter("Excalibur.LeaderElection")
+			.AddMeter("Excalibur.LeaderElection.*")
 			.AddRuntimeInstrumentation()
 			.AddProcessInstrumentation()
 			.AddAspNetCoreInstrumentation()

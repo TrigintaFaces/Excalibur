@@ -67,10 +67,8 @@ public sealed partial class ElasticsearchPersistenceProvider : IPersistenceProvi
 	/// reflects a connection this provider actually made rather than merely the fact that it was asked to
 	/// initialize.
 	/// </remarks>
-	public async Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	public async Task InitializeAsync(CancellationToken cancellationToken)
 	{
-		ArgumentNullException.ThrowIfNull(options);
-
 		if (!await TestConnectionAsync(cancellationToken).ConfigureAwait(false))
 		{
 			throw new InvalidOperationException(

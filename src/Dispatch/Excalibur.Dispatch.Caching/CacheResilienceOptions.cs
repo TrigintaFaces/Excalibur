@@ -46,38 +46,24 @@ public sealed class CacheCircuitBreakerOptions
 	/// <value><see langword="true"/> if the circuit breaker is enabled; otherwise, <see langword="false"/>.</value>
 	public bool Enabled { get; set; } = true;
 
-	/// <summary>
-	/// Gets or sets the number of consecutive failures before opening the circuit. Default is 5.
-	/// </summary>
-	/// <value>The number of consecutive failures before opening the circuit.</value>
-	[Range(1, 1000)]
-	public int FailureThreshold { get; set; } = 5;
-
-	/// <summary>
-	/// Gets or sets the time window for counting failures. Default is 1 minute.
-	/// </summary>
-	/// <value>The time window for counting failures.</value>
-	public TimeSpan FailureWindow { get; set; } = TimeSpan.FromMinutes(1);
-
-	/// <summary>
-	/// Gets or sets how long the circuit stays open before attempting recovery. Default is 30 seconds.
-	/// </summary>
-	/// <value>How long the circuit stays open before attempting recovery.</value>
-	public TimeSpan BreakDuration { get; set; } = TimeSpan.FromSeconds(30);
-
-	/// <summary>
-	/// Gets or sets the maximum number of test requests allowed in half-open state. Default is 3.
-	/// </summary>
-	/// <value>The maximum number of test requests allowed in half-open state.</value>
-	[Range(1, 100)]
-	public int HalfOpenTestLimit { get; set; } = 3;
-
-	/// <summary>
-	/// Gets or sets the number of successful requests needed to close the circuit from half-open. Default is 2.
-	/// </summary>
-	/// <value>The number of successful requests needed to close the circuit from half-open.</value>
-	[Range(1, 100)]
-	public int HalfOpenSuccessThreshold { get; set; } = 2;
+	// TUNING LIVES ON THE POLICY, NOT HERE, AND THIS TYPE USED TO CLAIM OTHERWISE.
+	//
+	// Five tuning properties were removed: FailureThreshold, FailureWindow, BreakDuration,
+	// HalfOpenTestLimit and HalfOpenSuccessThreshold. Nothing read any of them. The only members of this
+	// type the framework reads are Enabled -- at CachingMiddleware.cs:896 and
+	// TimeoutDistributedCache.cs:222 -- and the STATE of an injected ICircuitBreakerPolicy, which
+	// Excalibur.Dispatch.Resilience.Polly builds from the core Excalibur.Dispatch.Options.Resilience
+	// .CircuitBreakerOptions. So a consumer who set FailureThreshold here got the core policy's threshold
+	// instead, silently, and had no way to tell.
+	//
+	// They were also the only circuit-breaker vocabulary in the framework that diverged from Polly's
+	// (FailureWindow against SamplingDuration, which 16 files use to this one; FailureThreshold against
+	// ConsecutiveFailureThreshold, 8 files to 2). RENAMING them was considered and refused: it would have
+	// spent a breaking change on the spelling of a no-op, and a conforming-looking dead vocabulary is
+	// harder to notice than a divergent one. Removing them deletes the divergence instead of dressing it.
+	//
+	// To tune a cache circuit breaker, configure the core CircuitBreakerOptions that the policy actually
+	// reads. Enabled stays because it is read, and it is the one switch that belongs to the cache.
 }
 
 /// <summary>

@@ -1,6 +1,7 @@
 ﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+
 using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Dispatch;
@@ -85,8 +86,6 @@ public static class OutboxBuilderSqlServerExtensions
 	/// }));
 	/// </code>
 	/// </example>
-	[RequiresUnreferencedCode("Legacy outbox registration may select reflection serialization. Use the overload with explicit OutboxMetadataSerialization for generated metadata.")]
-	[RequiresDynamicCode("Legacy outbox registration may select runtime code generation. Use the overload with explicit OutboxMetadataSerialization.")]
 	[SuppressMessage("Maintainability", "CA1506:AvoidExcessiveClassCoupling",
 		Justification = "DI composition root wires many provider types by design; matches the store's existing suppression.")]
 	public static IOutboxBuilder UseSqlServer(

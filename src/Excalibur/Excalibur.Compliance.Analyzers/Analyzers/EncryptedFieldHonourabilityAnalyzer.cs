@@ -35,11 +35,12 @@ public sealed class EncryptedFieldHonourabilityAnalyzer : DiagnosticAnalyzer
 
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(
-			ComplianceDiagnosticDescriptors.UnsupportedPropertyType,
-			ComplianceDiagnosticDescriptors.MissingAccessor,
-			ComplianceDiagnosticDescriptors.NotInspected,
-			ComplianceDiagnosticDescriptors.ErasableAndSurvivingPurpose);
+	[
+		ComplianceDiagnosticDescriptors.UnsupportedPropertyType,
+		ComplianceDiagnosticDescriptors.MissingAccessor,
+		ComplianceDiagnosticDescriptors.NotInspected,
+		ComplianceDiagnosticDescriptors.ErasableAndSurvivingPurpose,
+	];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

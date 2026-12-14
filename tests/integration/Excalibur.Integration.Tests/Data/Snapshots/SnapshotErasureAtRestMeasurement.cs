@@ -461,7 +461,7 @@ public abstract class SnapshotErasureAtRestMeasurement
 	[MessageName("Test.SnapshotErasureAtRest.ProbeChanged")]
 	private sealed record ProbeChanged(string Value) : DomainEvent;
 
-	[MessageName("SnapshotErasureProbe")]
+	[StreamName("SnapshotErasureProbe")]
 	private sealed class ProbeAggregate : AggregateRoot<string>
 	{
 		public ProbeAggregate()

@@ -338,7 +338,6 @@ Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.GetByIdAsync
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.IndexAsync<TDocument>(string! indexName, string! documentId, TDocument! document, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
-Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.Name.get -> string!
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.OpenSearchPersistenceProvider(OpenSearch.Client.OpenSearchClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider!>! logger) -> void

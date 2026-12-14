@@ -868,14 +868,6 @@ public sealed partial class DynamoDbPersistenceProvider : ICloudNativePersistenc
 	public async Task<IDictionary<string, object>> GetMetricsAsync(CancellationToken cancellationToken) =>
 		await GetDocumentStoreStatisticsAsync(cancellationToken).ConfigureAwait(false);
 
-	/// <inheritdoc />
-	public async Task InitializeAsync(
-		IPersistenceOptions options,
-		CancellationToken cancellationToken)
-	{
-		await InitializeAsync(cancellationToken).ConfigureAwait(false);
-	}
-
 	/// <inheritdoc/>
 	public object? GetService(Type serviceType)
 	{

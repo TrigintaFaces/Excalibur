@@ -45,7 +45,7 @@ public sealed class DynamoDbOutboxStreamsSubscriptionKeyAttributesShould
 
 	private static readonly ChangeFeedOptions FeedOptions = new()
 	{
-		StartPosition = ChangeFeedStartPosition.Beginning,
+		Position = ChangeFeedPosition.Beginning,
 		MaxBatchSize = 100,
 		PollingInterval = TimeSpan.FromMilliseconds(250)
 	};

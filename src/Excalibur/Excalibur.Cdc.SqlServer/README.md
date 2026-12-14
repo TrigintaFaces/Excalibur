@@ -21,6 +21,33 @@ application. Validate the actual published application and the provider operatio
 
 `CdcRecoveryOptions.EnableStructuredLogging` controls the structured warning emitted after a stale checkpoint is successfully reset in memory. It defaults to `true`. Set it to `false` to suppress that reset warning; recovery strategy selection, the `OnPositionReset` callback, cancellation, and checkpoint persistence retain their behavior. Recovery failures and other diagnostic events are not disabled. A refused or canceled reset does not emit a successful-reset warning.
 
+## Shared CDC and backfill cutoff
+
+Use `SqlServerCdcCutoverCoordinator.GetOrCreateAsync` before starting either job. It commits an
+immutable `BackfillWindow` and inclusive CDC initial LSN to `dbo.CdcBackfillCutovers`. Pass its
+result to `DatabaseOptions.UseCutover(...)` and its `Window` to the DataProcessing backfill enqueue overload.
+Reuse the same operation ID and configuration on restart. A changed cutoff, historical lower bound,
+source, capture set, or source timezone is rejected. Install script `003` in the state database first.
+
+Backfill scans the consumer-selected historical population `FromUtc <= date < CutoffUtc`, newest
+first, with a unique-key tie breaker. CDC includes commits from the cutoff forward, including changes
+to older rows. SQL Server uses transaction commit time, not the consumer's date column: this is not a
+point-in-time snapshot or a promise that arbitrary future-dated historical records are covered.
+Supply the SQL Server commit-clock timezone explicitly. Ambiguous local cutoffs are rejected.
+Missing capture progress can be retried; expired history fails without substituting another position.
+
+Each operation uses `backfill/{OperationId:N}` for delivery checkpoints and idempotency. That prefix
+is reserved; legacy checkpoints are not adopted. A saved operation checkpoint takes precedence over
+its initial LSN, including after the initial LSN expires from retention. Coordinated processing always
+rejects a stale selected checkpoint, even if ordinary CDC recovery options request a reset.
+Keep the operation ID, state database, target identity, and consumer semantics stable during a run.
+
+Consumer `ExistsAsync` and optional batch existence checks only avoid redundant work. The final
+`InsertIfMissingAsync` must be atomic against CDC writes and return `Applied` or `AlreadyCovered`.
+Deletion markers count as coverage and must remain durable while historical work can replay.
+Failures must throw before acknowledgement. See the DataProcessing package for the opt-in contracts,
+and `samples/10-aot/CdcBackfillCutover` for an executable SQL/native example.
+
 ## License
 
 This project is multi-licensed under:
@@ -40,6 +67,7 @@ something a version upgrade did to you while you were not looking.
 |---|
 | `scripts/001_CreateCdcStateSchema.sql` |
 | `scripts/002_CreateCdcIdempotencySchema.sql` |
+| `scripts/003_CreateCdcBackfillCutoverSchema.sql` (coordinated backfill only) |
 
 Apply them in filename order before starting the application, and again — for any new ones — before
 starting a new version after an upgrade.

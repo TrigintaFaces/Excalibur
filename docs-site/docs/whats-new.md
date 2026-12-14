@@ -60,6 +60,58 @@ This release has identified defects, including tenant-isolation and coverage gap
 
 Everything on this page that requires you to change code, change a schema, or make a decision — collected in one place. Nothing else in this document needs action.
 
+### A change-feed start position is now one value, and a missing companion cannot be built (breaking)
+
+**If you set `StartPosition`, `ContinuationToken` or `StartTimestamp` on `ChangeFeedOptions`, replace all three with `Position`. The compiler will find every site.**
+
+<!-- The fence is `csharp ignore` deliberately. Its LEFT column is a counter-example by construction: it
+     shows the members this release REMOVED, so it cannot compile and must not -- that is the whole point
+     of a migration note's "before". Marking it is what the doc-example arm asks for in exactly this case,
+     and the arm caught it the moment the members went away, which is the arm working. The side-by-side
+     layout is not compilable C# either way, since each line carries two statements. -->
+
+```csharp ignore
+// Before                                              // After
+new ChangeFeedOptions {                                new ChangeFeedOptions {
+    StartPosition = ChangeFeedStartPosition.Beginning      Position = ChangeFeedPosition.Beginning
+};                                                     };
+
+new ChangeFeedOptions {                                new ChangeFeedOptions {
+    StartPosition = ChangeFeedStartPosition.Now            Position = ChangeFeedPosition.Now
+};                                                     };
+
+new ChangeFeedOptions {                                new ChangeFeedOptions {
+    StartPosition = ChangeFeedStartPosition.FromTimestamp, Position = ChangeFeedPosition.FromTimestamp(at)
+    StartTimestamp = at                                };
+};
+
+new ChangeFeedOptions {                                new ChangeFeedOptions {
+    StartPosition =                                        Position = ChangeFeedPosition.FromContinuation(token)
+        ChangeFeedStartPosition.FromContinuationToken, };
+    ContinuationToken = token
+};
+```
+
+`ChangeFeedOptions.FromContinuation(token)` and `ChangeFeedOptions.FromTimestamp(at)` are unchanged and remain the shortest way to write the last two. `ChangeFeedStartPosition` is gone; `ChangeFeedPositionKind` names the four kinds if you need to switch on one, and `ChangeFeedPosition.Kind` reports it.
+
+**Why, and it is a data-loss fix rather than a tidy-up.** A kind and the value it needed used to be three independently-assignable members, so `StartPosition = FromContinuationToken` with a null token was a legal object. Four providers then read that state through a total switch whose fallthrough arm meant "start at now" — so a consumer who reloaded a continuation token they had persisted, got back null because nothing had been saved, and passed it in the documented way, silently resumed at the present instant and lost every change written while they were down. No exception, no log, nothing downstream able to tell. The kind and its value are now one value reached only through a factory, so that state is not representable rather than guarded against, and the guard is what gets forgotten.
+
+**Two smaller changes travel with it.** `MaxBatchSize`, `PollingInterval` and `MaxConsecutiveCheckpointFailures` now reject a non-positive value at construction instead of only documenting that they must be positive — a zero used to reach the providers. And a provider that cannot honour a position you supply now throws `NotSupportedException` naming itself and the position, before it yields anything, instead of starting somewhere else: DynamoDB Streams has no instant-based iterator, so a timestamp position is refused there rather than quietly becoming the start or the end of the retained window.
+
+### CloudEvents moved to its own package (breaking)
+
+**If you use CloudEvents, add one package reference. If you do not, you now carry no CloudEvents dependency at all.**
+
+```bash
+dotnet add package Excalibur.Dispatch.CloudEvents
+```
+
+The CloudEvents encoding — `CloudEventEnvelopeConverter`, `CloudEventMiddleware`, `CloudEventSerializer`, `CloudEventOptions`, the schema registry, `AddCloudEvents()`, `UseCloudEvents()` and `UseCloudEventBatching()` — now ships in `Excalibur.Dispatch.CloudEvents` instead of `Excalibur.Dispatch`. The namespaces, the type names, the registration calls and the attribute names on the wire are all unchanged, so the only edit is the package reference; a project that referenced a transport package gets it transitively where that transport offers `UseCloudEvents()`.
+
+**Why.** `Excalibur.Dispatch` referenced the CloudEvents SDK unconditionally, and its default serializer composed the SDK's source-generated JSON metadata into the resolver chain every consumer gets. A source-generated context roots every type it covers, so the trimmer could not remove the SDK even from a build that never mentions a CloudEvent — and the rooted metadata is built on first use, which is startup cost. A consumer replacing MediatR with this framework paid both for an encoding they never touch, and that cost is heaviest exactly where it is least affordable: a serverless or edge instance pays startup on every scale-out.
+
+**One guarantee changed with it, and it is a timing change rather than a behaviour change.** The framework used to prove its CloudEvents envelope metadata resolvable while building that default serializer. It now proves the same thing in our own test suite, against both CloudEvents serialization paths, so a regression fails our build instead of your first publish. Nothing about what goes on the wire is affected.
+
 ### The message context accessor is opt-in, and a follow-up dispatch names its parent
 
 `AddDispatch()` no longer registers `IMessageContextAccessor`, and the dispatcher publishes an ambient
@@ -67,7 +119,7 @@ context only on a host that registered it. `UseContextEnrichment()` and `UseAllF
 it either. This is the model ASP.NET Core uses for `IHttpContextAccessor`. A handler does not need the
 accessor: it receives its context as the `context` parameter of `HandleAsync`.
 
-**What you gain.** On a default host a dispatch publishes nothing. Measured in a Release build under the
+**What you gain.** On a default host a dispatch publishes nothing. Measured in November 2026 in a Release build under the
 unit-test host, with singleton handlers that complete synchronously, a command and a typed query each
 allocate 0 B per dispatch, both on a context the caller supplies and with no context passed. With the
 accessor registered the same dispatches allocate 160 B (on a caller's context) or 184 B (no context passed). Tenant and authorization middleware and
@@ -180,8 +232,12 @@ retention, or the table grows without bound. See the inbox pattern page for the 
 ### Integration events from an event-sourced aggregate need a SQL Server or in-memory outbox store
 
 Saving an aggregate that raised an integration event stages it through a capability (`IOutboxPreparer`) that
-only the SQL Server and in-memory outbox stores offer, and only when generated `OutboxMetadataSerialization` is
-registered. Over a store that does not offer it the save throws `InvalidOperationException` before anything is
+only the SQL Server and in-memory outbox stores offer. Both offer it with no serialization registration — the
+framework supplies default header metadata, and you register `OutboxMetadataSerialization` only to replace it
+when your headers carry your own object types. Staging still needs your own `IPayloadSerializer`, because the
+payload is your event type; a host that would stage without one is refused at start-up, naming the line to
+add. Over a store that does not offer it the save throws
+`InvalidOperationException` before anything is
 appended, including under the default staging strategy; beside a Cosmos DB, DynamoDB or Firestore outbox, which
 gives the repository no store at all, the save throws for the same reason unless the repository states
 `OutboxStagingStrategy.Deferred`. Nothing is saved and nothing is lost. Earlier 10.x prereleases staged through
@@ -254,6 +310,26 @@ by the next call.
 
 Affected by the silent loss: every 10.x prerelease of `Excalibur.Cdc.CosmosDb` and `Excalibur.Cdc.MongoDB`;
 stated inclusively, not narrowed per version.
+
+### Access reviews: `RevokeUnreviewed` revokes the undecided items, if your store reports them
+
+`RevokeUnreviewed` previously had one path: it revoked the campaign's whole scope, and only while no item
+had been decided — because revoking the scope of a partly reviewed campaign would also revoke the grants
+reviewers had approved. A partly reviewed campaign therefore revoked nothing and stayed open.
+
+It now takes a per-item path when one is available: it revokes **exactly the items nobody decided** and
+leaves approved grants in place, so a partly reviewed campaign is handled correctly.
+
+**Which path runs is decided by your store, not by configuration.** If your `IAccessReviewStore` populates
+the campaign summary's per-item collection, you get the per-item path. If it reports only counts, the old
+scope-wide fallback applies unchanged, a partly reviewed campaign still revokes nothing, and the sweep logs
+a warning on every pass — that warning is the only signal, so read it as a prompt to report per-item
+decisions. Either path also needs your grant store to offer grant querying; without it nothing is revoked
+and the sweep logs that instead.
+
+Are you affected? Only if you implement `IAccessReviewStore` yourself. Nothing you must change: the
+count-only behaviour is identical to before. To get precise revocation, report per-item decisions. See
+[Authorization](security/authorization.md#access-review-campaigns) for the full behaviour.
 
 ### Security: a message marked sensitive could be sent in plaintext by an exclusion or a context flag
 
@@ -444,6 +520,38 @@ handlers saw repeats. The beginning position is now refused once a real position
 admitted when nothing is stored.
 
 Affected: every 10.x prerelease of `Excalibur.Cdc.Firestore`, stated inclusively.
+
+### A CDC checkpoint save reports whether it actually advanced (breaking)
+
+The provider-typed `SavePositionAsync` on `ICosmosDbCdcStateStore`, `IDynamoDbCdcStateStore`,
+`IFirestoreCdcStateStore` and `IMongoDbCdcStateStore` returned plain `Task`. Every one of these stores can
+decline a checkpoint — the DynamoDB and MongoDB stores carry a monotonic guard that refuses a position the
+stored one is already at or beyond, and all four can lose the write to a concurrent writer — so "it refused"
+and "it wrote" were the same observation, and each processor recorded the position it offered either way.
+On MongoDB that position is the resume token the change stream is reopened from, so a reconnect could
+resume past changes no stored checkpoint covered.
+
+All four now return `Task<CdcPositionSaveOutcome>`, the same vocabulary `ICdcStateStore.SavePositionAsync`
+has always answered with: `Advanced`, `RefusedAsStale`, `Contended`, `Unknown`. Each processor's
+`ConfirmPositionAsync` advances its in-memory position only on `Advanced`; anything else leaves it where it
+was, logs a warning, and the changes are redelivered, which at-least-once already requires your handler to
+tolerate.
+
+**What you must do:** nothing, if you only `await` the call — `Task<T>` awaits as before. If you implement
+one of these interfaces, change the return type and report an outcome: `Advanced` when your store wrote the
+position offered, `RefusedAsStale` when it holds one at or beyond it, `Contended` when a concurrent writer
+kept the write from applying. If you call it and act on the result, test for `Advanced` **by name** rather
+than excluding the refusals — `Unknown` is the value a `default` produces, and excluding refusals would
+treat it, and every outcome added later, as success.
+
+Two refusals still arrive as exceptions from the provider-typed overload, deliberately:
+`CdcLeadershipSupersededException` on Cosmos DB (a superseded instance must stop, not continue) and
+`FirestoreStalePositionException` on Firestore (its message names both positions, which an enum cannot).
+The `ICdcStateStore` overload reports those as `Contended` and `RefusedAsStale`, so code written against
+the shared contract needs neither provider package to handle them.
+
+Affected: every 10.x prerelease of `Excalibur.Cdc.CosmosDb`, `Excalibur.Cdc.DynamoDb`,
+`Excalibur.Cdc.Firestore` and `Excalibur.Cdc.MongoDB`, stated inclusively.
 
 ### A key version number is an identity, not a count; Azure Key Vault keys name their operations (breaking)
 
@@ -1554,19 +1662,54 @@ public sealed partial class ShipmentBookingSaga(
 }
 ```
 
-When a step throws, the steps that completed are compensated in reverse order and the call returns
-`SagaStepsOutcome.Compensated`. The attributes are read by the source generator only, so this works
+When a step throws, that step **and** the steps that completed before it are compensated in reverse order
+and the call returns `SagaStepsOutcome.Compensated`. The thrown step is included because its exception
+says the step's code failed; it does not say the step committed nothing outside the saga, and nothing in
+the framework can establish that it did not — an abandoned local socket after the server committed looks
+exactly like a step that did nothing. A step whose failure is observed before anything outside the saga
+is committed may declare `FailureEffect = SagaStepFailureEffect.None` and is then retried instead, when
+nothing else is owed. The attributes are read by the source generator only, so this works
 trimmed and under Native AOT. The saga state is saved before each step, so a step that ran in a process
 that then stopped is compensated after the restart; a compensation must be idempotent and must tolerate
 a step whose work never happened. Declared steps are refused under the atomic SQL profile. See
 [Declaring steps and compensation by attribute](./sagas/index.md#declaring-steps-and-compensation-by-attribute)
 for what is stored, what a restart repeats, and the compile-time diagnostics.
 
-Three things change for existing code. A project that used `[SagaStep]` did not compile, because the
-generated registration code was invalid; it compiles now. A saga that calls `CompensateAsync` now has its
-state saved before the first compensation runs, which is one more save for that delivery. And a saga
-state class that declares its own `CompensationStarted`, `DeclaredStepsCompleted` or
-`DeclaredStepStarted` member now hides a base member and needs renaming.
+Six things change for existing code, and two of them will stop your build or throw at run time.
+
+- **`SagaStepDeclarations.Add` takes a fifth argument** and the four-argument form is gone, so a saga that
+  overrides `DeclareSteps` by hand **no longer compiles**. Pass `SagaStepFailureEffect.Unknown` to keep
+  today's safe behaviour; pass `SagaStepFailureEffect.None` for a step whose failure is observed before
+  anything outside the saga is committed. Sagas that declare steps with `[SagaStep]` need no change — the
+  generator supplies it, and the attribute's new `FailureEffect` property is how you set it there.
+- **`MarkCompleted()` and `MarkCompletedAsync()` now throw `InvalidOperationException`** instead of always
+  succeeding. They refuse while a compensation pass is running, while a pass that began has not
+  discharged every obligation, and while the saga has stopped at a step it could neither resume nor undo.
+  A completed saga is never loaded again, so completing one in any of those states retires an outstanding
+  obligation in silence. **Ask `CanMarkCompleted` rather than catching the exception**, which cannot be
+  told apart from any other invalid operation. A handler that calls `MarkCompleted()` unconditionally
+  after `RunStepsAsync` — the shape the sample previously showed — is the case that now throws.
+- **`SagaStepsOutcome` has a third member, `Unresumable`.** A run that stopped with a step in flight
+  leaves that step recorded as started; if it declares no compensating action and nothing else is owed,
+  there is nothing to undo and nothing safe to re-run, so the saga stops there. It previously reported
+  `Compensated` and froze, which was indistinguishable from a clean compensation. **A `switch` written
+  before this member existed falls through to its default**, so the saga coordinator also declines every
+  delivery to such a saga rather than relying on your handler noticing: the event stays deliverable and
+  reaches your dead-letter path. An operator records what the stopped step actually did with
+  `RecordStepEffectEstablished(stepName, establishedBy)`, which is written to the saga state, and the saga
+  can then be completed. That grants completion, not resumption.
+- A project that used `[SagaStep]` did not compile, because the generated registration code was invalid;
+  it compiles now.
+- A saga that calls `CompensateAsync` now has its state saved before the first compensation runs, which is
+  one more save for that delivery, and a failed compensating action is reported to an overridable
+  `OnCompensationFailedAsync(stepName, error, cancellationToken)` before the aggregate is thrown.
+- A saga state class that declares its own `CompensationStarted`, `DeclaredStepsCompleted`,
+  `DeclaredStepStarted`, `UnresumableStep`, `UnresumableStepEffectEstablishedBy` or
+  `UnresumableStepEffectEstablishedAt` member now hides a base member and needs renaming.
+
+Two new instruments: `dispatch.saga.unresumable_total` counts sagas that stop this way, once each, and
+the `dispatch.saga.stopped` gauge reports how many this process has seen stop and not seen released. The
+counter tells you it happened; the gauge is the one that is still true tomorrow.
 
 ### `AddElasticSearchProjectionManagement` works without a separate index-management registration
 
@@ -1608,6 +1751,32 @@ replacement, where there is one, is named beside it.
   context validation, which can contain field values, are not written. Default true.
 - `DispatchTelemetryOptions.GlobalTags`: attached to every `ActivitySource` and `Meter` that
   `IDispatchTelemetryProvider` creates, so a telemetry SDK reports them as instrumentation scope attributes.
+- <a id="elasticsearch-metrics-honour-metricsoptions"></a>`MetricsOptions.Enabled`, `IncludeDuration`,
+  `IncludeSuccessFailureRates`, `IncludeCircuitBreakerState`, `IncludeRetryAttempts` and
+  `IncludeDocumentCounts` under `ElasticSearch:Monitoring:Metrics`: each flag now decides whether the
+  instrument it names is created at all, so one left off costs nothing at startup and nothing per
+  operation. With `Enabled` false the package creates no meter and no instrument; it previously emitted
+  every Elasticsearch metric whatever these were set to, so a consumer could not turn Elasticsearch
+  metrics off or narrow them. **Behaviour change at the defaults:** `IncludeDocumentCounts` defaults to
+  false and `elasticsearch_documents_processed` was recorded anyway, so that instrument is no longer
+  published unless you set the flag. The duration bucket array moved from a loose `double[]` constructor
+  parameter on `ElasticsearchMetrics` to `MetricsOptions.DurationHistogramBuckets`.
+- `SchemaEvolutionOptions.AutoBackup` under `ElasticSearch:ProjectionManagement:SchemaEvolution`: a
+  migration plan now leads with a critical step that reindexes the source index into
+  `{sourceIndex}-backup-{planId}`, and a backup Elasticsearch does not accept stops the migration.
+  **Behaviour change at the defaults:** this option defaults to true and took no backup at all, so a
+  migration now costs a full reindex of the source index in storage and time and leaves the backup index
+  in place for you to delete. Set it to false to decline the copy. A migration plan step whose
+  `OperationType` is `Backup`, `Transform`, `Validate` or `DeleteIndex` previously reported success
+  without doing anything; `Backup` now performs the copy and the other three throw
+  `NotSupportedException` naming the step.
+- `SchemaEvolutionOptions.Enabled` under `ElasticSearch:ProjectionManagement:SchemaEvolution`: set false,
+  neither schema-tracking index is created and a completed migration's result is not recorded. Comparing,
+  planning, dry-running and executing a migration are unaffected — tracking is the two history indices,
+  not the ability to migrate. `RegisterSchemaVersionAsync` and `GetSchemaHistoryAsync` now throw
+  `InvalidOperationException` naming the option instead of answering empty, because an empty history
+  cannot be told apart from one in which nothing was ever registered. The option previously did nothing,
+  so schema evolution could not be turned off.
 
 **Added**
 
@@ -1622,6 +1791,17 @@ replacement, where there is one, is named beside it.
   batching and export timeouts are set on the OpenTelemetry SDK (`ConfigureResource`, `SetSampler`, the
   exporter's options). Call `AddDispatchTelemetry()` in place of the two profile registrations.
 - `AwsObservabilityOptions.Region`. Nothing replaces it: this package creates no AWS client.
+- The whole ElasticSearch index-management configuration tree: `IndexManagementOptions`,
+  `DefaultTemplateOptions`, `LifecycleManagementOptions`, `OptimizationOptions`, `EnvironmentOptions` and
+  the `ElasticSearch:IndexManagement` section they bound. **`AddElasticsearchIndexManagement` now takes no
+  `IConfiguration`** — call `AddElasticsearchIndexManagement()`. Every member of that tree was validated
+  at startup and then read by nothing but its own validator: a consumer who set `DefaultShards` got a
+  startup check that the value was a legal shard count and an index created with the cluster default.
+  Nothing replaces the tree, because nothing needs to: each of the four managers is configured per call
+  through the parameter it already accepts — `IndexTemplateConfiguration`, `IndexLifecyclePolicy`,
+  `RolloverConditions` and `IndexOptimizationOptions`. If you were setting that section, move the values
+  to the call that uses them. Note that `IndexTemplateConfiguration` carries index settings as
+  `SettingsJson`, so a shard or replica count goes there.
 - `InboxOptions.DuplicateBehavior` and the `SkipBehavior` enum. A duplicate is always suppressed without
   running the handler, logged at Information and counted on `dispatch.inbox.deduplicated`.
 - `InboxOptions.Deduplication`. Configure `DeduplicationOptions` itself.
@@ -1656,6 +1836,12 @@ and the member. To keep storing one type that way on purpose:
 ```csharp
 services.StorePersonalDataUnencrypted<CustomerNoteAdded>();
 ```
+
+**Our own encryption documentation previously showed the first of those shapes.** The `[PersonalData]`
+example on the field-level encryption page declared no `[DataSubjectId]` member, so a record copied from
+it is one of the types now refused. If you built on that example, add `[DataSubjectId]` to the member that
+identifies the data subject — that is the fix, and it is also what makes the field encrypt, which the old
+example did not. The page now shows the annotation and states the scope limits.
 
 Snapshots are now encrypted whole under the configured key. That key is not a data subject's: an erasure
 removes a subject's state from the snapshot store by deleting the snapshot. Register the snapshot store
@@ -2187,7 +2373,7 @@ If you construct these types yourself, pass the factory:
 | `new UnifiedBatchingMiddleware(options, logger, loggerFactory)` | `new UnifiedBatchingMiddleware(options, logger, loggerFactory, meterFactory)` |
 | `new InMemoryCacheTagTracker()` | `new InMemoryCacheTagTracker(meterFactory)` |
 | `new ContextFlowMetrics(options)` | `new ContextFlowMetrics(meterFactory, options)` |
-| `new ElasticsearchMetrics(meterName, version, buckets)` | `new ElasticsearchMetrics(meterFactory, meterName, version, buckets)` |
+| `new ElasticsearchMetrics(meterName, version, buckets)`, `new ElasticsearchMetrics(meterFactory, meterName, version, buckets)` | `new ElasticsearchMetrics(meterFactory, meterName, version, metricsOptions)` — the bucket array is now `MetricsOptions.DurationHistogramBuckets` on the options object, which also carries the flags described under [Elasticsearch metrics are configurable](#elasticsearch-metrics-honour-metricsoptions) |
 | `new SqlServerPersistenceMetrics(options)` | `new SqlServerPersistenceMetrics(meterFactory, options)` |
 
 The retry, circuit-breaker, context-validation, inbox, metrics-logging and poison-message middleware, `AdaptiveTtlCache` and `ProjectionCacheInvalidator` take an optional `IMeterFactory? meterFactory` as their last constructor parameter. The container supplies it; when you construct one yourself without a factory it records no metrics.
@@ -3167,6 +3353,17 @@ Each of these fails your build where it applies, and the fix is the line named.
 
 
 
+**`.Inline()` is back, and the table row above is history rather than current state.** A later
+pre-release restored `.Inline()` on both projection builders, with the ordered, durable behaviour it
+had always advertised: events commit first, then the save waits within a configured bound for the
+read model to reach the committed position. The reasons the row gives for removing the old path are
+still the reasons that path was wrong — it was a second uncoordinated writer with no global position
+— and they are exactly what the restored one fixes. **If you migrated to `.Async()` plus hand-written
+drains because `.Inline()` was unavailable, you can undo that work.** See
+[Inline projection migration](migration/projections-are-applied-by-the-host.md) for what it now
+guarantees, the two registrations it refuses to start without, and why the host must be disposed
+asynchronously.
+
 **About those six renames.** Estate-wide operations here are reached by *name*, never by passing a wildcard tenant value — a name cannot be arrived at accidentally from a value that flowed in from somewhere else, and a wildcard can. These six did not follow that rule, so code holding one tenant's context could call them and reach every tenant with nothing at the call site to say so. **The scope did not change in this release; only the name did.** Renaming the call is the entire migration — no signature, argument, return type, or behaviour changed, and the compiler finds every site.
 
 
@@ -3372,13 +3569,19 @@ Each of these changes behaviour without changing an API, so a build that still c
 
 - **`ISagaTimeout<TMessage>`** declares strongly-typed timeout handlers, routed directly to `HandleTimeoutAsync`. A saga may implement several for different timeout types.
 
+- **A declared step that throws is compensated, and a saga that can neither resume nor undo says so.** A thrown step was previously treated as having done nothing, so an abandoned request that the server had already committed went un-undone; its own compensating action now runs unless the step declares `FailureEffect = SagaStepFailureEffect.None`. A run that stopped inside a step owing no undo previously latched as compensated and answered `Compensated` to every later event forever; it now returns the new `SagaStepsOutcome.Unresumable`, the coordinator declines deliveries to it so a handler cannot hide it, and an operator releases it with `RecordStepEffectEstablished`. **`MarkCompleted` now refuses** a saga that owes an undischarged obligation — ask `CanMarkCompleted` first. See [what `RunStepsAsync` does](./sagas/index.md#what-runstepsasync-does) and [declaring steps and compensation by attribute](./sagas/index.md#declaring-steps-and-compensation-by-attribute) for the migration details.
+
 
 
 ### Projections
 
 
 
-- **BREAKING: `SaveAsync` no longer writes read models, and `.Inline()` is removed.** A stored projection is applied by `AsyncProjectionProcessingHost`, which reads the global stream in order using positioned conditional writes; `SaveAsync` returns a `SaveResult` carrying the global position of the last event it wrote, and `IProjectionSessionReader.ReadAsync(id, saveResult, ct)` waits — bounded by `ProjectionSessionOptions.Bound`, 5 seconds by default — until the projection has applied that position. It returns a `ProjectionRead<T>` whose `Freshness` is `Fresh`, `BoundExpired`, or `NotRequested` for a caller that supplied no token; it never throws for staleness and never returns a bare `bool`, because *"no consistency was asked for"* and *"consistency was asked for and could not be confirmed"* mean opposite things to a caller. **The write does not wait; the read does, and only if you ask it to** — the shape Azure Cosmos DB uses for session consistency, and for the same reason: a save that waited for every read model would put that latency on the saves nobody reads back. **What this gives up is synchronous visibility; what it closes is a silent lost fold.** Read [Projections are applied by the projection host](./migration/projections-are-applied-by-the-host.md) before upgrading — the step that fails silently is the host registration, not the compile error.
+- **BREAKING: `SaveAsync` no longer writes read models.** *(`.Inline()` was removed in this release
+  and has since been restored with ordered, durable behaviour — see
+  [Inline projection migration](./migration/projections-are-applied-by-the-host.md). Everything else
+  in this entry still holds; what follows describes the `Async()` path, which remains the default.)*
+  A stored projection is applied by `AsyncProjectionProcessingHost`, which reads the global stream in order using positioned conditional writes; `SaveAsync` returns a `SaveResult` carrying the global position of the last event it wrote, and `IProjectionSessionReader.ReadAsync(id, saveResult, ct)` waits — bounded by `ProjectionSessionOptions.Bound`, 5 seconds by default — until the projection has applied that position. It returns a `ProjectionRead<T>` whose `Freshness` is `Fresh`, `BoundExpired`, or `NotRequested` for a caller that supplied no token; it never throws for staleness and never returns a bare `bool`, because *"no consistency was asked for"* and *"consistency was asked for and could not be confirmed"* mean opposite things to a caller. **The write does not wait; the read does, and only if you ask it to** — the shape Azure Cosmos DB uses for session consistency, and for the same reason: a save that waited for every read model would put that latency on the saves nobody reads back. **What this gives up is synchronous visibility; what it closes is a silent lost fold.** Read [Projections are applied by the projection host](./migration/projections-are-applied-by-the-host.md) before upgrading — the step that fails silently is the host registration, not the compile error.
 
 - **Manual and background projection processing cooperate.** API and Jobs share a stable subscription name, an explicit `SubscriptionScope`, a consumer `SubscriptionRevision` (default `"1"`), and an identical projection set. Definition binding refuses mismatches before effects. A fair local page gate lets manual drives progress alongside the worker; positioned row writes and checkpoint CAS reconcile different processes. Each page is checkpointed. External effects remain at-least-once. Pull outcomes distinguish `CaughtUp`, `Halted` and `Cancelled`; the built-in processor reconciles contention internally and does not inherit ambient leader election.
 

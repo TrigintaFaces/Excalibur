@@ -58,6 +58,8 @@ BEGIN
         LastAttemptAt      DATETIMEOFFSET   NULL,
         NextAttemptAt      DATETIMEOFFSET   NULL,
         LeaseExpiresAtUtc  DATETIMEOFFSET   NULL,
+        LeaseToken        VARCHAR(32) COLLATE Latin1_General_BIN2 NULL,
+        RecoveryDisposition INT NOT NULL DEFAULT (0),
         CorrelationId      NVARCHAR(255)    NULL,
         TenantId           NVARCHAR(64) COLLATE Latin1_General_BIN2    NOT NULL,
         Source             NVARCHAR(255)    NULL,

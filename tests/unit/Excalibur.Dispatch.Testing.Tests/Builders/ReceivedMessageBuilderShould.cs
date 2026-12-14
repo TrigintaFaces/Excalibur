@@ -16,7 +16,7 @@ public sealed class ReceivedMessageBuilderShould
 	{
 		var msg = new ReceivedMessageBuilder().Build();
 		msg.ShouldNotBeNull();
-		msg.Id.ShouldNotBeNullOrEmpty();
+		msg.DeliveryId.ShouldNotBeNullOrEmpty();
 		msg.DeliveryCount.ShouldBe(1);
 		msg.EnqueuedAt.ShouldNotBe(default);
 	}
@@ -28,7 +28,7 @@ public sealed class ReceivedMessageBuilderShould
 			.WithId("recv-123")
 			.Build();
 
-		msg.Id.ShouldBe("recv-123");
+		msg.DeliveryId.ShouldBe("recv-123");
 	}
 
 	[Fact]
@@ -203,7 +203,7 @@ public sealed class ReceivedMessageBuilderShould
 			.WithProviderData("pk", "pv")
 			.Build();
 
-		msg.Id.ShouldBe("msg-1");
+		msg.DeliveryId.ShouldBe("msg-1");
 		msg.MessageType.ShouldBe("Test");
 		msg.DeliveryCount.ShouldBe(2);
 	}
@@ -217,7 +217,7 @@ public sealed class ReceivedMessageBuilderShould
 			.BuildMany(5);
 
 		messages.Count.ShouldBe(5);
-		messages.Select(m => m.Id).Distinct().Count().ShouldBe(5);
+		messages.Select(m => m.DeliveryId).Distinct().Count().ShouldBe(5);
 	}
 
 	[Fact]

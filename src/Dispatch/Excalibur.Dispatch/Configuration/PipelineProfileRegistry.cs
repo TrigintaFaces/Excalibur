@@ -71,8 +71,8 @@ internal sealed class PipelineProfileRegistry : IPipelineProfileRegistry
 			{
 				return false;
 			}
-			Volatile.Write(ref _profileSnapshot, _profileSnapshot.Where(profile =>
-				!StringComparer.Ordinal.Equals(profile.Name, profileName)).ToArray());
+			Volatile.Write(ref _profileSnapshot, [.. _profileSnapshot.Where(profile =>
+				!StringComparer.Ordinal.Equals(profile.Name, profileName))]);
 			if (StringComparer.Ordinal.Equals(_defaultProfileName, profileName))
 			{
 				_defaultProfileName = null;

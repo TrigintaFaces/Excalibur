@@ -31,8 +31,24 @@ public interface IFirestoreCdcStateStore : ICdcStateStore, IAsyncDisposable, IDi
 	/// <param name="processorName">The unique processor name.</param>
 	/// <param name="position">The position to save.</param>
 	/// <param name="cancellationToken">A token to observe for cancellation requests.</param>
-	/// <returns>A task representing the asynchronous operation.</returns>
-	Task SavePositionAsync(
+	/// <returns>
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/> when the stored position now is <paramref name="position"/>,
+	/// or <see cref="CdcPositionSaveOutcome.Contended"/> when the transaction was aborted by a concurrent writer,
+	/// so nothing was decided and the stored position did not move.
+	/// </returns>
+	/// <remarks>
+	/// <b>A caller MUST treat anything other than <see cref="CdcPositionSaveOutcome.Advanced"/> as not saved</b>,
+	/// testing for that member by name rather than by excluding the refusals. Deciding success by exclusion makes
+	/// every member added later a success, and <see cref="CdcPositionSaveOutcome.Unknown"/> — the value an
+	/// unassigned field or a <c>default</c> produces — would then assert a checkpoint that was never written.
+	/// </remarks>
+	/// <exception cref="FirestoreStalePositionException">
+	/// The stored watermark is later than <paramref name="position"/>, so the monotonic guard refused the write.
+	/// The exception carries this store's reading of both positions, which a returned value cannot; the
+	/// <see cref="ICdcStateStore"/> overload reports the same case as
+	/// <see cref="CdcPositionSaveOutcome.RefusedAsStale"/>.
+	/// </exception>
+	Task<CdcPositionSaveOutcome> SavePositionAsync(
 		string processorName,
 		FirestoreCdcPosition position,
 		CancellationToken cancellationToken);

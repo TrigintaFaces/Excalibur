@@ -154,7 +154,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 			if (!await SettleReceiptAsync(receiptHandle, entry,
 				() => _consumer.Acknowledge(entry.MessageId, cancellationToken), cancellationToken).ConfigureAwait(false))
 			{
-				throw CreateSettlementException("acknowledge", message.Id,
+				throw CreateSettlementException("acknowledge", message.DeliveryId,
 					new InvalidOperationException($"Receipt '{receiptHandle}' has already been settled."), SettlementRetryability.Permanent);
 			}
 			LogMessageAcknowledged(receiptHandle, Source);
@@ -169,8 +169,8 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogAcknowledgeError(message.Id, Source, ex);
-			throw CreateSettlementException("acknowledge", message.Id, ex, SettlementRetryability.Unspecified);
+			LogAcknowledgeError(message.DeliveryId, Source, ex);
+			throw CreateSettlementException("acknowledge", message.DeliveryId, ex, SettlementRetryability.Unspecified);
 		}
 	}
 
@@ -188,7 +188,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 			{
 				// Acknowledging would remove the only copy of a message that must not be redelivered. Refused,
 				// so it stays unacknowledged and its owner can requeue or acknowledge it instead.
-				throw CreateSettlementException("reject", message.Id,
+				throw CreateSettlementException("reject", message.DeliveryId,
 					new InvalidOperationException("No dead-letter topic is configured, so a reject without requeue would discard the message."),
 					SettlementRetryability.Permanent);
 			}
@@ -198,7 +198,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 					? _consumer.RedeliverUnacknowledgedMessages([entry.MessageId], cancellationToken)
 					: DeadLetterThenAcknowledgeAsync(message, entry, reason, cancellationToken), cancellationToken).ConfigureAwait(false))
 			{
-				throw CreateSettlementException("reject", message.Id,
+				throw CreateSettlementException("reject", message.DeliveryId,
 					new InvalidOperationException($"Receipt '{receiptHandle}' has already been settled."), SettlementRetryability.Permanent);
 			}
 
@@ -223,7 +223,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			throw CreateSettlementException("reject", message.Id, ex, SettlementRetryability.Unspecified);
+			throw CreateSettlementException("reject", message.DeliveryId, ex, SettlementRetryability.Unspecified);
 		}
 	}
 
@@ -359,7 +359,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 
 		return new TransportReceivedMessage
 		{
-			Id = messageId ?? receiptHandle,
+			DeliveryId = messageId ?? receiptHandle,
 			// The Pulsar message id names the same message on every redelivery.
 			MessageId = messageId ?? receiptHandle,
 			Body = pulsarMessage.Value() ?? [],
@@ -388,7 +388,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 		{
 			return receiptEntry;
 		}
-		throw CreateSettlementException("settle", message.Id,
+		throw CreateSettlementException("settle", message.DeliveryId,
 			new InvalidOperationException("Message does not contain its original Pulsar receipt entry in ProviderData."),
 			SettlementRetryability.Permanent);
 	}
@@ -399,7 +399,7 @@ internal sealed partial class PulsarTransportReceiver : ITransportReceiver
 		{
 			return handleStr;
 		}
-		throw CreateSettlementException("settle", message.Id,
+		throw CreateSettlementException("settle", message.DeliveryId,
 			new InvalidOperationException("Message does not contain a Pulsar receipt handle in ProviderData."),
 			SettlementRetryability.Permanent);
 	}

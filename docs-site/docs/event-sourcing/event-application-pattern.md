@@ -1,4 +1,4 @@
-﻿---
+---
 sidebar_position: 2
 title: Event Application Pattern
 description: Understanding the RaiseEvent/Apply pattern for event-sourced aggregates
@@ -22,7 +22,7 @@ Excalibur uses a specific naming convention for applying events in event-sourced
 Excalibur uses the **RaiseEvent/Apply** pattern:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public OrderStatus Status { get; private set; }
@@ -223,7 +223,7 @@ Here's a complete aggregate showing all aspects of the pattern:
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 
-[MessageName("ShoppingCart")]
+[StreamName("ShoppingCart")]
 public class ShoppingCart : AggregateRoot<Guid>
 {
     private readonly List<CartItem> _items = new();

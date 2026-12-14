@@ -50,12 +50,6 @@ public sealed class InMemorySagaStoreConformanceTests : SagaStoreConformanceTest
 
 	#region Save Tests
 
-	// Restored. This derives from the SHIPPED kit, whose SupportsOptimisticConcurrency still defaults to
-	// false and whose concurrency arms SkipArm when it does. Removing the flag from the INTERNAL
-	// conformance base and stripping this override together silently turned those arms off here -- and a
-	// recorded skip does not fail, so nothing reported it. This store does enforce optimistic concurrency.
-	protected override bool SupportsOptimisticConcurrency => true;
-
 	[Fact]
 	public Task SaveAsync_NewSaga_ShouldSucceed_Test() =>
 		SaveAsync_NewSaga_ShouldSucceed();
@@ -161,6 +155,30 @@ public sealed class InMemorySagaStoreConformanceTests : SagaStoreConformanceTest
 		UntenantedPartition_MustRoundTripItsOwnSaga();
 
 	#endregion Tenant Confinement Tests
+
+	#region Retention Tests
+
+	// InMemorySagaStore implements both purges, so these run against a real implementation rather than
+	// recording a capability skip. The kit gates on the store's own behaviour: a store that does not
+	// implement a purge throws, which is how the contract says an optional capability is declined.
+
+	[Fact]
+	public Task PurgeCompletedBeforeAsync_DoesNotPurgeASagaCompletedAfterTheThreshold_ExpressedInAWesternOffset_Test() =>
+		PurgeCompletedBeforeAsync_DoesNotPurgeASagaCompletedAfterTheThreshold_ExpressedInAWesternOffset();
+
+	[Fact]
+	public Task PurgeCompletedBeforeAsync_PurgesASagaCompletedBeforeTheThreshold_ExpressedInAnEasternOffset_Test() =>
+		PurgeCompletedBeforeAsync_PurgesASagaCompletedBeforeTheThreshold_ExpressedInAnEasternOffset();
+
+	[Fact]
+	public Task PurgeCompletedBeforeAsync_PurgesOnlyTheCallingTenantsSagas_Test() =>
+		PurgeCompletedBeforeAsync_PurgesOnlyTheCallingTenantsSagas();
+
+	[Fact]
+	public Task PurgeAllTenantsCompletedBeforeAsync_PurgesEveryPartition_Test() =>
+		PurgeAllTenantsCompletedBeforeAsync_PurgesEveryPartition();
+
+	#endregion Retention Tests
 
 	#region Suite Wiring
 

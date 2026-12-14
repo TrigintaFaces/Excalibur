@@ -20,10 +20,4 @@ public sealed class TemplateMigrationOptions
 	/// </summary>
 	/// <value> True to create a backup, false otherwise. Defaults to true. </value>
 	public bool CreateBackup { get; init; } = true;
-
-	/// <summary>
-	/// Gets the maximum time to wait for migration completion.
-	/// </summary>
-	/// <value> The migration timeout. Defaults to 5 minutes. </value>
-	public TimeSpan MigrationTimeout { get; init; } = TimeSpan.FromMinutes(5);
 }

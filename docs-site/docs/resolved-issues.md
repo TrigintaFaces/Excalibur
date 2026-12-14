@@ -88,6 +88,86 @@ dated against publication timestamps.
 
 ## Fixed in a published release
 
+### The in-memory and cron transports gave every delivery a new identity, so a redelivery looked like a new message
+
+**Fixed in `10.0.0-alpha.23`. Affected: every published version through `10.0.0-alpha.21`.** There is no
+`10.0.0-alpha.22` on nuget.org, so no published version sits between the last affected one and the fix.
+
+`InMemoryTransportAdapter` and `CronTimerTransportAdapter` minted a fresh message identity on every
+receive. Anything that keys off that identity to recognise a repeat delivery — an inbox, a deduplication
+store, your own idempotency guard — therefore saw two deliveries of one message as two different
+messages.
+
+**If you used the in-memory transport to check that your own handler is safe to run twice, that check
+could not fail.** It delivered the same message, watched your handler run twice, and reported success,
+because the second delivery carried an identity the first had never used. The test you wrote to protect
+yourself is the one place this defect was most likely to hide, and it is the reason this entry exists
+rather than a quiet fix: a passing test is not a neutral outcome, it is an active assurance you acted on.
+
+Both adapters now accept a supplied identity, and a supplied identity wins:
+
+```csharp
+// A redelivery: pass the identity the first delivery used, and the framework treats it as the same
+// message. This is what makes an idempotency test meaningful against the in-memory transport.
+await adapter.ReceiveAsync(message, dispatcher, messageId, cancellationToken);
+
+// No identity supplied: one is generated, as before. Correct for a genuinely new message.
+await adapter.ReceiveAsync(message, dispatcher, cancellationToken);
+```
+
+**What to do.** Upgrade to `10.0.0-alpha.23` or later, then **re-run any idempotency or
+duplicate-suppression test you wrote against the in-memory transport**, supplying the same identity for
+the deliveries you intend to be duplicates. If such a test passed on an affected version, it established
+less than you were entitled to believe. Production transports — the broker adapters — were never
+affected: they take their identity from the broker's own message, so a redelivery always arrived with the
+identity it had the first time.
+
+### Publishing a CloudEvent was not compatible with Native AOT or trimming
+
+**Fixed in `10.0.0-alpha.23`. Affected: every published version through `10.0.0-alpha.21`.** There is no
+`10.0.0-alpha.22` on nuget.org, so no published version sits between the last affected one and the fix.
+
+Every CloudEvents adapter serialized the **payload** through a reflection-based JSON path. Publishing with
+`PublishAot=true` produced `IL2026` and `IL3050` against the serialization call, and under a trimmed or
+AOT runtime the payload serialization could fail at run time for types the trimmer had removed metadata
+for. This was the default configuration of every transport that supports outbound CloudEvents.
+
+The CloudEvents **envelope** — the event and its context attributes — was always handled without
+reflection on both the read and the write side. Only the payload was affected, because the payload is your
+type and no metadata we generate can describe a type we have never seen. Closing it meant giving you a
+seam to supply a source-generated resolver for your own payload types:
+
+```csharp
+// Reflection-free: your source-generated context covers the types you publish as CloudEvent data.
+builder.AddCloudEvents(MyPayloadContext.Default);
+
+// The parameterless overload is the reflective path, and it is annotated so your own build tells you.
+builder.AddCloudEvents();
+```
+
+The two overloads are deliberately separate rather than one method that picks a strategy from whether a
+resolver happens to be configured. That way the warning reaches the consumer who chose reflection and
+nobody else, and an ahead-of-time build fails at *your* compile step instead of on your users' machines.
+If nothing configured serialization at all, the transport reports it at startup and names what to call.
+
+**Three limits still apply, so plan against them rather than around them.** First, two transport packages
+remain unsuitable for an ahead-of-time publish for reasons unrelated to CloudEvents:
+`Excalibur.Dispatch.Transport.GooglePubSub`, because the Google Cloud SDK reflects, and
+`Excalibur.Dispatch.Transport.Kafka`, because Confluent's schema registry uses `Activator.CreateInstance`.
+The resolver does not change either. Second, MQTT supports outbound binary and structured CloudEvents
+through the named transport sender; the NativeAOT sample verifies both modes against a real local broker
+with generated payload metadata and reflection-based JSON disabled, which verifies that send path and not
+every MQTT operation. Third, the resolver registration selects the framework's metadata-aware formatter;
+direct consumers select it with
+`CloudEventSerializer.CreateWithMetadata(CloudEventPayloadSerialization.CreateOptions(MyPayloadContext.Default))`,
+and the legacy constructor retains the SDK formatter. **Your generated resolver must cover every payload
+type you publish.**
+
+Earlier member-specific `IL2026`/`IL3050` diagnostics recorded against
+`CloudNative.CloudEvents.SystemTextJson.JsonEventFormatter.EncodeStructuredModeData` describe that earlier
+SDK-formatter path and remain historical evidence; they are not a limitation of the metadata-aware
+formatter the resolver selects.
+
 ### FluentValidation validators were resolved from the root container, so validation either threw on every dispatch or leaked a validator for the life of the process
 
 **Fixed in `10.0.0-alpha.21`. Affected: `10.0.0-alpha.4` through `10.0.0-alpha.20`.**

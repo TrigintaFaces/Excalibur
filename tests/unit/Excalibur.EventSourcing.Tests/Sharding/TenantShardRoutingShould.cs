@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Data;
+
 using Excalibur.Data.Sharding;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.EventSourcing;
+using Excalibur.EventSourcing.InMemory;
 using Excalibur.EventSourcing.Sharding;
 
 namespace Excalibur.EventSourcing.Tests.Sharding;
@@ -199,6 +202,214 @@ public sealed class TenantShardRoutingShould
 	#endregion
 
 	#region TenantRoutingEventStore
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RejectDuplicateBatchIdentitiesBeforeResolvingShard(bool transactional, bool sameInstance)
+    {
+        var fixture = new EventAppendFixture(transactional);
+        var first = new EventData("event", "OrderCreated", DateTimeOffset.UnixEpoch, new byte[] { 1 }, null);
+        var second = sameInstance ? first
+            : new EventData("event", "OrderCreated", DateTimeOffset.UnixEpoch, new byte[] { 2 }, null);
+
+        var error = await Should.ThrowAsync<ArgumentException>(() => fixture.Append([first, second], CancellationToken.None));
+
+        error.ParamName.ShouldBe("events");
+        A.CallTo(() => fixture.Resolver.Resolve(A<string>._)).MustNotHaveHappened();
+        Fake.GetCalls(fixture.Store).ShouldNotContain(call => call.Method.Name.StartsWith("Append", StringComparison.Ordinal));
+        Fake.GetCalls(fixture.Transactional).ShouldNotContain(call => call.Method.Name.StartsWith("Append", StringComparison.Ordinal));
+        fixture.Captured.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnumerateAppendOnceAndRouteCaseDistinctIdentities(bool transactional)
+    {
+        var fixture = new EventAppendFixture(transactional);
+        var first = new EventData("event", "OrderCreated", DateTimeOffset.UnixEpoch, new byte[] { 1 }, null);
+        var second = new EventData("EVENT", "OrderCreated", DateTimeOffset.UnixEpoch, new byte[] { 2 }, null);
+        var enumerations = 0;
+        using var cancellation = new CancellationTokenSource();
+
+        IEnumerable<EventData> Events()
+        {
+            enumerations++;
+            enumerations.ShouldBe(1);
+            yield return first;
+            yield return second;
+        }
+
+        var result = await fixture.Append(Events(), cancellation.Token);
+
+        result.Success.ShouldBeTrue();
+        enumerations.ShouldBe(1);
+        fixture.Captured.ShouldNotBeNull().ShouldBe(new[] { first, second });
+        A.CallTo(() => fixture.Resolver.Resolve("tenant-a")).MustHaveHappenedOnceExactly();
+        var target = transactional ? (object)fixture.Transactional : fixture.Store;
+        var append = Fake.GetCalls(target).Single(call => call.Method.Name.StartsWith("Append", StringComparison.Ordinal));
+        append.Arguments[0].ShouldBe("aggregate");
+        append.Arguments[1].ShouldBe("Order");
+        append.Arguments[3].ShouldBe(-1L);
+        append.Arguments[transactional ? 5 : 4].ShouldBe(cancellation.Token);
+        if (transactional)
+        {
+            append.Arguments[4].ShouldBeSameAs(fixture.Stage);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopBeforeResolvingShardWhenProducerCancels(bool transactional)
+    {
+        var fixture = new EventAppendFixture(transactional);
+        using var cancellation = new CancellationTokenSource();
+        IEnumerable<EventData> Events()
+        {
+            yield return new EventData("event", "OrderCreated", DateTimeOffset.UnixEpoch, new byte[] { 1 }, null);
+            cancellation.Cancel();
+        }
+
+        var error = await Should.ThrowAsync<OperationCanceledException>(() => fixture.Append(Events(), cancellation.Token));
+
+        error.CancellationToken.ShouldBe(cancellation.Token);
+        A.CallTo(() => fixture.Resolver.Resolve(A<string>._)).MustNotHaveHappened();
+        fixture.Captured.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(false, "producer")]
+    [InlineData(true, "producer")]
+    [InlineData(false, "resolver")]
+    [InlineData(true, "resolver")]
+    [InlineData(true, "capability")]
+    [InlineData(false, "none")]
+    [InlineData(true, "none")]
+    public async Task RefuseCallbackTenantDriftBeforeAppending(bool transactional, string driftAt)
+    {
+        using var originalScope = TenantContextHolder.BeginScope("tenant-a");
+        IDisposable? changedScope = null;
+        var persisted = new InMemoryEventStore(TenantContextHolder.AmbientContext);
+        var resolver = A.Fake<ITenantStoreResolver<IEventStore>>();
+        var shard = A.Fake<IEventStore>();
+        var transaction = A.Fake<ITransactionalEventStore>();
+        var armed = false;
+        var appendCalls = 0;
+        var eventData = new EventData("event", "OrderCreated", DateTimeOffset.UnixEpoch, new byte[] { 1 }, null);
+
+        void ChangeTenantAt(string callback)
+        {
+            if (armed && driftAt == callback)
+            {
+                changedScope = TenantContextHolder.BeginScope("tenant-b");
+            }
+        }
+
+        A.CallTo(() => resolver.Resolve("tenant-a"))
+            .Invokes(() => ChangeTenantAt("resolver")).Returns(shard);
+        A.CallTo(() => shard.GetService(typeof(ITransactionalEventStore)))
+            .Invokes(() => ChangeTenantAt("capability")).Returns(transaction);
+        A.CallTo(() => shard.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
+            .Invokes(() => appendCalls++)
+            .ReturnsLazily((string id, string type, IEnumerable<EventData> events, long version, CancellationToken token) =>
+                persisted.AppendAsync(id, type, events, version, token));
+        A.CallTo(() => transaction.AppendWithOutboxStagingAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._,
+                A<long>._, A<Func<IDbTransaction, CancellationToken, ValueTask>>._, A<CancellationToken>._))
+            .Invokes(() => appendCalls++)
+            .ReturnsLazily((string id, string type, IEnumerable<EventData> events, long version,
+                Func<IDbTransaction, CancellationToken, ValueTask> stage, CancellationToken token) =>
+                persisted.AppendAsync(id, type, events, version, token));
+        var router = new TenantRoutingEventStore(resolver, TenantContextHolder.AmbientContext);
+        var view = transactional ? (ITransactionalEventStore)router.GetService(typeof(ITransactionalEventStore))! : null;
+        Fake.ClearRecordedCalls(resolver);
+        armed = true;
+
+        IEnumerable<EventData> Events()
+        {
+            ChangeTenantAt("producer");
+            yield return eventData;
+        }
+
+        ValueTask<AppendResult> Append() => view is null
+            ? router.AppendAsync("aggregate", "Order", Events(), -1, CancellationToken.None)
+            : view.AppendWithOutboxStagingAsync("aggregate", "Order", Events(), -1,
+                static (_, _) => ValueTask.CompletedTask, CancellationToken.None);
+
+        try
+        {
+            if (driftAt == "none")
+            {
+                (await Append()).Success.ShouldBeTrue();
+                appendCalls.ShouldBe(1);
+            }
+            else
+            {
+                await Should.ThrowAsync<InvalidOperationException>(() => Append().AsTask());
+                appendCalls.ShouldBe(0);
+                if (driftAt == "producer")
+                {
+                    A.CallTo(() => resolver.Resolve(A<string>._)).MustNotHaveHappened();
+                }
+            }
+
+            using (TenantContextHolder.BeginScope("tenant-a"))
+            {
+                var rows = await persisted.LoadAsync("aggregate", "Order", CancellationToken.None);
+                rows.Count.ShouldBe(driftAt == "none" ? 1 : 0);
+            }
+            using (TenantContextHolder.BeginScope("tenant-b"))
+            {
+                (await persisted.LoadAsync("aggregate", "Order", CancellationToken.None)).ShouldBeEmpty();
+            }
+        }
+        finally
+        {
+            changedScope?.Dispose();
+        }
+    }
+
+    private sealed class EventAppendFixture
+    {
+        internal readonly ITenantStoreResolver<IEventStore> Resolver = A.Fake<ITenantStoreResolver<IEventStore>>();
+        internal readonly IEventStore Store = A.Fake<IEventStore>();
+        internal readonly ITransactionalEventStore Transactional = A.Fake<ITransactionalEventStore>();
+        internal readonly Func<IDbTransaction, CancellationToken, ValueTask> Stage = static (_, _) => ValueTask.CompletedTask;
+        internal EventData[]? Captured;
+        private readonly TenantRoutingEventStore _router;
+        private readonly ITransactionalEventStore? _transactionalView;
+
+        internal EventAppendFixture(bool transactional)
+        {
+            A.CallTo(() => Resolver.Resolve("tenant-a")).Returns(Store);
+            A.CallTo(() => Store.GetService(typeof(ITransactionalEventStore))).Returns(Transactional);
+            A.CallTo(() => Store.AppendAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._, A<long>._, A<CancellationToken>._))
+                .Invokes(call => Captured = ((IEnumerable<EventData>)call.Arguments[2]!).ToArray())
+                .Returns(AppendResult.CreateSuccess(1, 1, 2));
+            A.CallTo(() => Transactional.AppendWithOutboxStagingAsync(A<string>._, A<string>._, A<IEnumerable<EventData>>._,
+                A<long>._, A<Func<IDbTransaction, CancellationToken, ValueTask>>._, A<CancellationToken>._))
+                .Invokes(call => Captured = ((IEnumerable<EventData>)call.Arguments[2]!).ToArray())
+                .Returns(AppendResult.CreateSuccess(1, 1, 2));
+            _router = new TenantRoutingEventStore(Resolver, new MutableTenantContext { TenantId = "tenant-a" });
+            _transactionalView = transactional ? (ITransactionalEventStore)_router.GetService(typeof(ITransactionalEventStore))! : null;
+            Fake.ClearRecordedCalls(Resolver);
+            Fake.ClearRecordedCalls(Store);
+        }
+
+        internal async Task<AppendResult> Append(IEnumerable<EventData> events, CancellationToken cancellationToken)
+        {
+            if (_transactionalView is null)
+            {
+                return await _router.AppendAsync("aggregate", "Order", events, -1, cancellationToken);
+            }
+
+            return await _transactionalView.AppendWithOutboxStagingAsync(
+                "aggregate", "Order", events, -1, Stage, cancellationToken);
+        }
+    }
 
 	[Fact]
 	public async Task RouteAppendToCorrectShardStore()

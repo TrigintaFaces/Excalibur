@@ -102,6 +102,6 @@ public sealed class OutboundCloudEventAttributesShould
 
 	private static Task<CloudNative.CloudEvents.CloudEvent?> Decode(CloudEventBinding binding, Dictionary<string, object> properties, string? contentType) =>
 		new TransportReceivedMessageCloudEventDecoder(binding).TryDecodeAsync(
-			new TransportReceivedMessage { Id = "m-1", Body = Encoding.UTF8.GetBytes("{}"), ContentType = contentType, Properties = properties },
+			new TransportReceivedMessage { DeliveryId = "m-1", Body = Encoding.UTF8.GetBytes("{}"), ContentType = contentType, Properties = properties },
 			CancellationToken.None);
 }

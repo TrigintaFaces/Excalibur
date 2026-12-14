@@ -101,7 +101,7 @@ internal sealed class EventSubscriptionManager : IEventSubscriptionManager
 			}
 			if (_disposeTask is not null) { return new ValueTask(_disposeTask); }
 			_disposed = true;
-			subscriptions = _subscriptions.Values.ToArray();
+			subscriptions = [.. _subscriptions.Values];
 			completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 			_disposeTask = completion.Task;
 		}

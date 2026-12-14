@@ -274,6 +274,17 @@ public static class DispatchConfigurationServiceCollectionExtensions
 		services.TryAddScoped<TransportRouterMiddleware>();
 
 		// Register Inbox middleware and its dependencies (R4)
+		// InboxMiddleware takes ITenantContext and IOptions<TenantContextOptions> as REQUIRED
+		// parameters, so both must resolve here. AddDefaultTenantContext contributes the single-tenant
+		// default mode and seats the fail-closed context/mode consistency validator; it uses TryAdd
+		// semantics throughout, so a consumer who has already registered their own resolving context or
+		// called AddMultiTenancy() keeps theirs and this adds nothing.
+		//
+		// The parameters are required rather than optional because the framework ALWAYS registers a
+		// tenant context, so "is one present" cannot distinguish a single-tenant deployment from a
+		// multi-tenant one -- presence would report every deployment as multi-tenant. The deployment MODE
+		// is TenantContextOptions.RequireTenant, which is what the middleware reads.
+		_ = services.AddDefaultTenantContext();
 		services.TryAddScoped<InboxMiddleware>();
 		_ = services.AddMetrics();
 		services.TryAddSingleton<IInMemoryDeduplicator, InMemoryDeduplicator>();

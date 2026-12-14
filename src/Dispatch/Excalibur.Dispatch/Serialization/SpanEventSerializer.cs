@@ -182,6 +182,16 @@ public sealed class SpanEventSerializer : IEventSerializer
 			return type;
 		}
 
+		// An empty registry rejects every name whatever the type, so naming the type sends the reader to
+		// investigate their event instead of their startup wiring.
+		if (!TypeResolution.TypeResolverRegistry.HasResolvers)
+		{
+			throw new UnknownEventTypeException(
+				"Cannot resolve event types: no type resolver has been registered, so every event type name " +
+				"is rejected regardless of the type. Call AddDispatch() during startup, which registers the " +
+				$"built-in resolver. (The name being resolved was '{typeName}'.)");
+		}
+
 		throw new UnknownEventTypeException(
 			$"Cannot resolve event type '{typeName}': it is not registered. Register the type with the " +
 			"event type map / source generator (the allow-list) so it can be resolved safely.");

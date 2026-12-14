@@ -88,7 +88,7 @@ public sealed class KafkaTransportReceiverIntegrationShould
 		for (var i = 0; i < messageCount; i++)
 		{
 			var msg = received[i];
-			msg.Id.ShouldBe($"msg-{i}");
+			msg.DeliveryId.ShouldBe($"msg-{i}");
 			msg.ContentType.ShouldBe("application/json");
 			msg.MessageType.ShouldBe("TestEvent");
 			msg.CorrelationId.ShouldBe($"corr-{i}");

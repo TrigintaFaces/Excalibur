@@ -91,7 +91,7 @@ public sealed class MqttReceiverSettlementConformanceShould
         }
 
         public Task VerifyUnknownAsync(MessageAction action) => VerifySettlementRefusal(action,
-            _ => Task.FromResult(new TransportReceivedMessage { Id = "never-issued" }),
+            _ => Task.FromResult(new TransportReceivedMessage { DeliveryId = "never-issued" }),
             TransportRedeliveryExpectation.Unspecified, SettlementRetryability.Permanent,
             (_, _) => ObserveAsync([]), (_, _) => ObserveAsync([1]));
 

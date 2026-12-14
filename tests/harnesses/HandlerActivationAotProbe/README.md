@@ -25,19 +25,27 @@ context factory; no pool-return claim is made.
 
 The full-dispatch check selects the default native activator and registers handlers
 through `AddActionHandler` (with and without a response), `AddEventHandler` and
-`AddDocumentHandler`. Each singleton receives three different contexts; each
-handler must execute and bind context exactly once per dispatch. Two event
-handlers verify fan-out, and the typed action must return42. Registrations on both
+`AddDocumentHandler`. Context-receiving handlers are transient, and three dispatches
+use different contexts. Each executing handler must bind context exactly once. Two event
+handlers verify fan-out, and the typed action must return 42. Registrations on both
 sides of `AddDispatch` verify deferred discovery. Closed invokers are explicitly
 registered; generated context setters and extra `IHandlerRegistry.Register` calls
 are absent, with explicit registry-absence assertions for all five handlers.
+Separate Singleton and Scoped composition controls must refuse the context-receiving
+shape known at registry construction, before activating its handler. They do not establish
+refusal when the first context setter is registered after that check. The standalone activator checks retain their explicitly
+shared plain service instances; they do not claim that those lifetimes are valid for dispatch.
 The executable prints the number of checks it actually completed.
 
 The earlier ordinary-descriptor native failure (`native-run-r4.log` under the
 October benchmark refresh artifacts) and explicit annotated registry positive
 control (`native-run-r5.log`) remain preserved. Ordinary DI descriptors alone do
 not guarantee preservation of reflective context properties; use the typed helpers or generated
-registration. The late-registration dispatch control warms a singleton plan with no registered setter, then verifies first registration and replacement through the actual native dispatcher using the caller's context. This does not establish managed-only fast-delegate coverage; those paths have separate unit controls.
+registration. The late-registration dispatch control warms a dispatcher plan for a transient handler
+with no registered setter, then verifies first registration and replacement through the actual native
+dispatcher using the caller's context. It checks zero bindings before registration and one binding per
+dispatch afterward. This does not establish managed-only fast-delegate coverage; those paths have
+separate unit controls.
 
 Expected successful output includes `dynamicCodeSupported=False`. This is a
 functional probe, not a performance benchmark or certification of every Dispatch

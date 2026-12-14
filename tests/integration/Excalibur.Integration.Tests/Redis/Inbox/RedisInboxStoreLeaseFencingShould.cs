@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Globalization;
-
 using Excalibur.Dispatch;
 using Excalibur.Inbox.Redis;
 
@@ -27,13 +25,9 @@ namespace Excalibur.Integration.Tests.Redis.Inbox;
 /// the fence is about whether the one who was told <i>keeps</i> it.
 /// </para>
 /// <para>
-/// <b>Why real infrastructure.</b> The term is the expiry the SERVER resolved from <c>redis.call('TIME')</c>
-/// inside the claim script, returned from that same script and compared inside the finalize script's own
-/// atomic step. A mocked multiplexer returns whatever it was told and can certify neither half — nor the
-/// round trip, which here is a Lua number formatted with <c>string.format('%.0f', ...)</c> on both sides.
-/// Lua numbers are IEEE doubles, so a formatting divergence between the mint and the compare would make
-/// every finalization by the legitimate holder silently fail closed and look exactly like an early expiry —
-/// which is what <see cref="CompleteUnderALiveTerm"/> exists to catch.
+/// <b>Why real infrastructure.</b> A fresh opaque term is written with the server-clock expiry inside
+/// the claim script, then compared inside failure's atomic step. A mocked multiplexer can certify
+/// neither admission nor refusal against the persisted successor's actual identity.
 /// </para>
 /// <para>
 /// <b>Determinism:</b> a short lease and real elapsed time, polled past expiry with a bounded wait. Every
@@ -43,8 +37,8 @@ namespace Excalibur.Integration.Tests.Redis.Inbox;
 /// <para>
 /// <b>Non-vacuity:</b> the SAFETY arms go RED against a finalization that carries no term. The LIVENESS arms
 /// fail a store that simply refuses everything, which would otherwise satisfy every safety arm by doing
-/// nothing. The MONOTONICITY arm goes RED against the one-token mutant that relaxes the reclaim comparison
-/// from <c>&lt;</c> to <c>&lt;=</c>, which is the only way to make two terms compare equal.
+/// nothing. The identity arm requires different opaque terms; the companion epoch suite constructs
+/// equal deadlines to prove that deadline equality cannot authorize a predecessor's failure.
 /// </para>
 /// </remarks>
 [Collection(RedisTestCollection.CollectionName)]
@@ -190,13 +184,9 @@ public sealed class RedisInboxStoreLeaseFencingShould
 		(await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldBeTrue();
 	}
 
-	// MONOTONICITY, measured on the server clock rather than inspected.
-	//
-	// Reclaim admits only when the recorded expiry is STRICTLY less than the server's TIME, and the
-	// replacement is that same instant plus a non-negative duration. Relaxing that one comparison to <=
-	// would let a reclaim reissue the same term and the fence would stop discriminating without failing.
+	// Ownership is opaque. Reclaim must replace the identity even when deadlines are not used as terms.
 	[Fact]
-	public async Task IssueAStrictlyGreaterTermToTheReclaimingCaller()
+	public async Task IssueADistinctOpaqueTermToTheReclaimingCaller()
 	{
 		await using var connection = await ConnectionMultiplexer.ConnectAsync(_fixture.ConnectionString).ConfigureAwait(false);
 		var store = CreateStore(connection);
@@ -204,12 +194,6 @@ public sealed class RedisInboxStoreLeaseFencingShould
 
 		termB.ShouldNotBe(termA, "a reclaim that reissued the same term would fence nothing");
 
-		var a = long.Parse(termA.Value, CultureInfo.InvariantCulture);
-		var b = long.Parse(termB.Value, CultureInfo.InvariantCulture);
-
-		b.ShouldBeGreaterThan(a,
-			"the reclaimed term must be STRICTLY greater than the one it displaced — that is what makes the "
-			+ "value an identity rather than merely a deadline");
 	}
 
 	private RedisInboxStore CreateStore(ConnectionMultiplexer connection)

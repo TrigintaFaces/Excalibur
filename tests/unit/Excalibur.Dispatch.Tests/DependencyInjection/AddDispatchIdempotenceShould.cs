@@ -10,18 +10,25 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Excalibur.Dispatch.Tests.DependencyInjection;
 
 /// <summary>
-/// Consumer-override regression tests for Sprint 794 Workstream D1
-/// (<c>bd-ffecs4</c>): proves that (a) consumer pre-registrations of core
-/// Dispatch singletons survive a subsequent <c>AddDispatch</c> call
-/// (<c>TryAdd</c> first-wins semantics) and (b) a second
-/// <c>AddDispatch(configure)</c> invocation is a no-op and does NOT invoke the
-/// second configure lambda.
+/// Consumer-override regression tests: a consumer's pre-registration of a core Dispatch singleton
+/// survives a subsequent <c>AddDispatch</c> call (<c>TryAdd</c> first-wins), and a second
+/// <c>AddDispatch(configure)</c> is accepted, invokes its configure lambda, and registers no
+/// non-benign descriptor.
 /// </summary>
 /// <remarks>
-/// Complements the <c>AddDispatchBridgeMinimalWiringConformanceTests</c>
-/// idempotence pin — that test proves the descriptor-count invariant; these
-/// tests prove the consumer-override invariant. Both properties must hold per
-/// COMPASS msg 1480 §Consumer-override test surface.
+/// <para>
+/// Complements the minimal-wiring conformance idempotence pin — that proves the descriptor-count
+/// invariant; these prove the consumer-override invariant.
+/// </para>
+/// <para>
+/// Superseded wording, quoted so anyone who absorbed it recognises it: "a second
+/// <c>AddDispatch(configure)</c> invocation is a no-op and does NOT invoke the second configure
+/// lambda." That is the opposite of the contract this file's own
+/// <c>SecondAddDispatchConfigure_IsAcceptedRatherThanRefused</c> asserts, and it had sat above that
+/// arm since the contract changed. The second lambda RUNS, and both configures' effects reach one
+/// materialised pipeline — pinned by the two-caller and replayed-action arms in
+/// <c>DispatchCompositionIsContinuableShould</c>.
+/// </para>
 /// </remarks>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
@@ -150,10 +157,17 @@ public sealed class AddDispatchIdempotenceShould
 			"the second configure lambda must be invoked, not skipped -- a call that is accepted and " +
 			"then ignored is the silent drop this contract exists to prevent");
 
-		// NOT asserted here, deliberately: that both configures' EFFECTS survive into one materialised
-		// pipeline. AddDispatch(configure) still calls Build() per call, so that does not yet hold. The
-		// accumulate-into-one-builder-state fix is tracked on bd Excalibur_Dispatch-7b881q; asserting it
-		// now would encode a guarantee the code does not keep.
+		// Not asserted HERE, but it does hold and it is asserted elsewhere: both configures' EFFECTS
+		// survive into one materialised pipeline. DispatchCompositionIsContinuableShould pins it on the
+		// observable that matters -- the middleware count the dispatcher actually composed -- which this
+		// arm's invocation counters cannot see.
+		//
+		// Superseded wording, quoted so anyone who absorbed it recognises it: "AddDispatch(configure)
+		// still calls Build() per call, so that does not yet hold ... asserting it now would encode a
+		// guarantee the code does not keep." Build() does still run per call, but it is the
+		// materialisation that is guarded, not the accumulation: every builder over one collection shares
+		// one DispatchBuilderState, so the second configure accumulates into the state the registered
+		// pipeline reads at resolution time.
 	}
 
 	[Fact]

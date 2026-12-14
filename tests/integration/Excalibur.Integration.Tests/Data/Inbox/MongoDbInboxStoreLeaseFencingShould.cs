@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Globalization;
-
 using Excalibur.Dispatch;
 using Excalibur.Inbox.MongoDB;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+
+using MongoDB.Bson;
+using MongoDB.Driver;
 
 using Tests.Shared.Infrastructure;
 
@@ -18,45 +19,14 @@ namespace Excalibur.Integration.Tests.Data.Inbox;
 /// not be able to finalize the record of the caller that replaced it.
 /// </summary>
 /// <remarks>
-/// <para>
-/// The sibling suite (<see cref="MongoDbInboxStoreLeaseReclaimShould"/>) binds <i>admission</i> — who gets
-/// the lease. This one binds <i>finalization</i> — who is still allowed to write once they have it. Passing
-/// admission arms are not evidence for this: admission proves at most one caller is <i>told</i> it holds the
-/// message; the fence is about whether the one who was told <i>keeps</i> it.
-/// </para>
-/// <para>
-/// <b>Why real infrastructure.</b> The term is the expiry the SERVER resolved from <c>$$NOW</c> inside the
-/// claim pipeline, read back off the post-image and compared inside the write predicate as a BSON date. A
-/// mocked driver returns whatever it was told and can certify neither half — nor the round trip, where the
-/// term is encoded as Unix milliseconds against a millisecond-precision BSON date. If that encoding lost or
-/// gained a single millisecond anywhere, every finalization by the legitimate holder would silently fail
-/// closed and look exactly like an early expiry — which is what <see cref="CompleteUnderALiveTerm"/> exists
-/// to catch.
-/// </para>
-/// <para>
-/// <b>The transaction caveat is a code fact here, not a comment.</b> <c>$$NOW</c> is documented constant for
-/// one pipeline, which is stronger than the relational case, but its behaviour inside a shared transaction is
-/// undocumented — so if an acquisition and its finalization ever shared a session, two terms could compare
-/// equal and the fence would stop discriminating without failing. The store's lease seam issues every
-/// operation session-less; the only session-bearing path is the non-lease transactional one, which does not
-/// call these methods. These arms exercise the seam as shipped.
-/// </para>
-/// <para>
-/// <b>Determinism:</b> a short lease and real elapsed time, polled past expiry with a bounded wait. Every
-/// assertion is an eventual truth or a lower bound, so load can only lengthen the poll — never flip an
-/// outcome. No wall-clock upper bounds.
-/// </para>
-/// <para>
-/// <b>Non-vacuity:</b> the SAFETY arms go RED against a finalization that carries no term. The LIVENESS arms
-/// fail a store that simply refuses everything, which would otherwise satisfy every safety arm by doing
-/// nothing. The MONOTONICITY arm goes RED against the one-token mutant that relaxes the reclaim comparison
-/// from <c>$lt</c> to <c>$lte</c>, which is the only way to make two terms compare equal.
-/// </para>
+/// Exercises real document writes: the server owns lease deadlines, while a separate random term fences
+/// failure. Equal deadlines, re-admission and deletion/recreation must never revive a prior owner's authority.
 /// </remarks>
 [Collection(MongoDbInboxStoreTestCollection.CollectionName)]
 [Trait("Category", "Integration")]
 [Trait("Database", "MongoDb")]
 [Trait("Component", "Inbox")]
+[Trait("Pattern", "Integration")]
 public sealed class MongoDbInboxStoreLeaseFencingShould : IClassFixture<MongoDbInboxStoreContainerFixture>
 {
 	private static readonly TimeSpan ShortLease = TimeSpan.FromMilliseconds(750);
@@ -190,25 +160,68 @@ public sealed class MongoDbInboxStoreLeaseFencingShould : IClassFixture<MongoDbI
 		(await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldBeTrue();
 	}
 
-	// MONOTONICITY, measured on the server clock rather than inspected.
-	//
-	// Reclaim admits only when the recorded expiry is STRICTLY less than $$NOW, and the replacement is that
-	// same $$NOW plus a non-negative duration. Relaxing that one comparison to $lte would let a reclaim
-	// reissue the same term and the fence would stop discriminating without failing.
 	[Fact]
-	public async Task IssueAStrictlyGreaterTermToTheReclaimingCaller()
+	public async Task IssueADifferentTermToTheReclaimingCaller()
 	{
 		var (_, _, _, termA, termB) = await LapsedReclaimAsync().ConfigureAwait(false);
-
-		termB.ShouldNotBe(termA, "a reclaim that reissued the same term would fence nothing");
-
-		var a = long.Parse(termA.Value, CultureInfo.InvariantCulture);
-		var b = long.Parse(termB.Value, CultureInfo.InvariantCulture);
-
-		b.ShouldBeGreaterThan(a,
-			"the reclaimed term must be STRICTLY greater than the one it displaced — that is what makes the "
-			+ "value an identity rather than merely a deadline");
+		termB.ShouldNotBe(termA, "a successor must never reuse its predecessor's ownership identity");
 	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task RejectOldOwnerWhenARecreatedOrReadmittedEntryHasTheSameDeadline(bool recreate)
+	{
+		var store = CreateStore();
+		var messageId = $"same-deadline-{Guid.NewGuid():N}";
+		const string handlerType = "handler";
+		var ct = CancellationToken.None;
+		var first = (await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		var collection = RawCollection();
+		var filter = Builders<BsonDocument>.Filter.Eq("messageId", messageId);
+		var original = await collection.Find(filter).SingleAsync(ct).ConfigureAwait(false);
+		if (recreate)
+		{
+			_ = await collection.DeleteOneAsync(filter, ct).ConfigureAwait(false);
+		}
+		else
+		{
+			(await store.FailAsync(messageId, handlerType, first, "first failure", ct).ConfigureAwait(false)).ShouldBeTrue();
+		}
+
+		var second = (await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		// Hold the durable deadline equal across ownership generations, as clock rollback or a shorter
+		// replacement duration can do. The fence must depend on identity even with this equal deadline.
+		_ = await collection.UpdateOneAsync(filter,
+			Builders<BsonDocument>.Update.Set("leaseExpiresAt", original["leaseExpiresAt"]), cancellationToken: ct).ConfigureAwait(false);
+		(await store.FailAsync(messageId, handlerType, first, "stale failure", ct).ConfigureAwait(false)).ShouldBeFalse();
+		(await store.FailAsync(messageId, handlerType, second, "current failure", ct).ConfigureAwait(false)).ShouldBeTrue();
+		(await store.GetEntryAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldNotBeNull().RetryCount.ShouldBe(recreate ? 1 : 2);
+	}
+
+	[Fact]
+	public async Task HonorLegacyDeadlineWithoutAllowingItToAuthorizeFailure()
+	{
+		var store = CreateStore();
+		var messageId = $"legacy-term-{Guid.NewGuid():N}";
+		const string handlerType = "handler";
+		var ct = CancellationToken.None;
+		var first = (await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		var collection = RawCollection();
+		var filter = Builders<BsonDocument>.Filter.Eq("messageId", messageId);
+		_ = await collection.UpdateOneAsync(filter, Builders<BsonDocument>.Update.Unset("leaseToken"), cancellationToken: ct).ConfigureAwait(false);
+		(await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldBeNull();
+		(await store.FailAsync(messageId, handlerType, first, "missing identity", ct).ConfigureAwait(false)).ShouldBeFalse();
+		(await store.FailRetryAsync(messageId, handlerType, new InboxRetryLease(default, 0), "default identity", null, ct)
+			.ConfigureAwait(false)).ShouldBeFalse("a missing durable token is not ownership by default(LeaseToken)");
+		_ = await collection.UpdateOneAsync(filter,
+			Builders<BsonDocument>.Update.Set("leaseExpiresAt", new BsonDateTime(DateTime.UtcNow.AddMinutes(-1))), cancellationToken: ct).ConfigureAwait(false);
+		var next = (await store.TryAcquireRetryLeaseAsync(messageId, handlerType, LongLease, 3, DateTimeOffset.UtcNow, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		(await store.FailRetryAsync(messageId, handlerType, next, "new identity", null, ct).ConfigureAwait(false)).ShouldBeTrue();
+	}
+
+	private IMongoCollection<BsonDocument> RawCollection() => new MongoClient(_fixture.ConnectionString)
+		.GetDatabase(_fixture.DatabaseName).GetCollection<BsonDocument>("inbox_lease_fencing_test");
 
 	private MongoDbInboxStore CreateStore()
 	{

@@ -90,6 +90,30 @@ public sealed class InMemoryErasureStoreConformanceTests : ErasureStoreConforman
 	public Task GetStatusAsync_NonExistent_ShouldReturnNull_Test() =>
 		GetStatusAsync_NonExistent_ShouldReturnNull();
 
+	/// <summary>
+	/// Wraps the kit's tenant-partition round-trip arm. In-memory cannot prove a column round-trip, but it
+	/// does prove the in-box store assigns a usable partition and does not recompute it per read — and it
+	/// is the arm a consumer runs first.
+	/// </summary>
+	[Fact]
+	public Task SaveRequestAsync_ShouldRoundTripTheTenantPartitionUnchanged_Test() =>
+		SaveRequestAsync_ShouldRoundTripTheTenantPartitionUnchanged();
+
+	/// <summary>
+	/// Wraps the kit's arm binding that a store refuses a request naming an unresolved tenant.
+	/// </summary>
+	[Fact]
+	public Task SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve_Test() =>
+		SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve();
+
+	/// <summary>
+	/// Wraps the kit's arm rejecting a constant partition. This suite overrides CreateTenantRequiringStore,
+	/// so the arm runs here rather than skipping.
+	/// </summary>
+	[Fact]
+	public Task SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner_Test() =>
+		SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner();
+
 	#endregion Request Lifecycle Tests
 
 	#region Status Update Tests
@@ -103,8 +127,8 @@ public sealed class InMemoryErasureStoreConformanceTests : ErasureStoreConforman
 		ClaimForExecutionAsync_ShouldSetExecutedAt();
 
 	[Fact]
-	public Task UpdateStatusAsync_NonExistent_ShouldReturnFalse_Test() =>
-		UpdateStatusAsync_NonExistent_ShouldReturnFalse();
+	public Task UpdateStatusAsync_NonExistent_ShouldReportNotFound_Test() =>
+		UpdateStatusAsync_NonExistent_ShouldReportNotFound();
 
 	[Fact]
 	public Task RecordCompletionAsync_PresentingASupersededClaim_ShouldBeRefused_Test() =>
@@ -315,6 +339,14 @@ public sealed class InMemoryErasureStoreConformanceTests : ErasureStoreConforman
 	[Fact]
 	public Task ListRequestsAsync_WithDateRange_ShouldFilterByDates_Test() =>
 		ListRequestsAsync_WithDateRange_ShouldFilterByDates();
+
+	[Fact]
+	public Task ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet_Test() =>
+		ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet();
+
+	[Fact]
+	public Task RecordCompletionAsync_AfterAMidRunLegalHold_ShouldReportTheRequestLeftTheRun_Test() =>
+		RecordCompletionAsync_AfterAMidRunLegalHold_ShouldReportTheRequestLeftTheRun();
 
 	#endregion List Query Tests
 

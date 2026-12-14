@@ -355,7 +355,7 @@ public sealed class CrtpAggregateRootShould
     /// <summary>
     /// CRTP aggregate with Guid key — the primary test subject.
     /// </summary>
-    [MessageName("TestCrtpGuidAggregate")]
+    [StreamName("TestCrtpGuidAggregate")]
     private sealed class TestCrtpGuidAggregate : AggregateRoot<TestCrtpGuidAggregate, Guid>
     {
         public string? LastValue { get; private set; }
@@ -381,7 +381,7 @@ public sealed class CrtpAggregateRootShould
     /// <summary>
     /// CRTP aggregate with string key.
     /// </summary>
-    [MessageName("TestCrtpStringAggregate")]
+    [StreamName("TestCrtpStringAggregate")]
     private sealed class TestCrtpStringAggregate : AggregateRoot<TestCrtpStringAggregate, string>
     {
         protected override bool ApplyEventInternal(IDomainEvent @event)
@@ -394,7 +394,7 @@ public sealed class CrtpAggregateRootShould
     /// <summary>
     /// CRTP aggregate with int key.
     /// </summary>
-    [MessageName("TestCrtpIntAggregate")]
+    [StreamName("TestCrtpIntAggregate")]
     private sealed class TestCrtpIntAggregate : AggregateRoot<TestCrtpIntAggregate, int>
     {
         protected override bool ApplyEventInternal(IDomainEvent @event)
@@ -407,7 +407,7 @@ public sealed class CrtpAggregateRootShould
     /// <summary>
     /// CRTP aggregate with snapshot support.
     /// </summary>
-    [MessageName("TestCrtpSnapshotAggregate")]
+    [StreamName("TestCrtpSnapshotAggregate")]
     private sealed class TestCrtpSnapshotAggregate : AggregateRoot<TestCrtpSnapshotAggregate, Guid>
     {
         public string? SnapshotData { get; private set; }
@@ -434,7 +434,7 @@ public sealed class CrtpAggregateRootShould
     /// <summary>
     /// CRTP aggregate that overrides Create to verify custom factory behavior.
     /// </summary>
-    [MessageName("TestCrtpOverriddenAggregate")]
+    [StreamName("TestCrtpOverriddenAggregate")]
     private sealed class TestCrtpOverriddenAggregate : AggregateRoot<TestCrtpOverriddenAggregate, Guid>
     {
         public bool WasCustomCreated { get; private set; }
@@ -455,7 +455,7 @@ public sealed class CrtpAggregateRootShould
     /// <summary>
     /// Non-CRTP aggregate for regression testing — uses plain AggregateRoot&lt;Guid&gt;.
     /// </summary>
-    [MessageName("TestNonCrtpGuidAggregate")]
+    [StreamName("TestNonCrtpGuidAggregate")]
     private sealed class TestNonCrtpGuidAggregate : AggregateRoot<Guid>
     {
         public string? LastValue { get; private set; }

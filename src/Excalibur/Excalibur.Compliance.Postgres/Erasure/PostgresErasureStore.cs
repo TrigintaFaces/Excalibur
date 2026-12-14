@@ -1165,7 +1165,6 @@ public sealed partial class PostgresErasureStore
 
 		var tenant = AmbientScope;
 		var tenantPredicate = _requireTenant ? " AND tenant_id = @AmbientTenantId" : string.Empty;
-		var inRun = $"({(int)ErasureRequestStatus.Scheduled}, {(int)ErasureRequestStatus.InProgress}, {(int)ErasureRequestStatus.AwaitingKeyDestruction})";
 
 		// THE COMPLETION REQUIRES THE SEAL AT THE CALLER'S EPOCH, and releases that seal and no other. The
 		// release runs first and takes the seal row's lock, so its predicate is judged against the row as it
@@ -1186,7 +1185,7 @@ public sealed partial class PostgresErasureStore
 				  AND EXISTS (
 					SELECT 1 FROM {_options.FullRequestsTableName}
 					WHERE request_id = @RequestId{tenantPredicate}
-					  AND status IN {inRun} AND claim_identity = @ClaimIdentity)
+					  AND status IN ({InRunStatusList}) AND claim_identity = @ClaimIdentity)
 				RETURNING 1
 			), done AS (
 				UPDATE {_options.FullRequestsTableName}
@@ -1197,7 +1196,7 @@ public sealed partial class PostgresErasureStore
 					completed_at = @Now,
 					updated_at = @Now
 				WHERE request_id = @RequestId{tenantPredicate}
-				  AND status IN {inRun}
+				  AND status IN ({InRunStatusList})
 				  AND claim_identity = @ClaimIdentity
 				  AND EXISTS (SELECT 1 FROM released)
 				RETURNING 1
@@ -1209,7 +1208,10 @@ public sealed partial class PostgresErasureStore
 				(SELECT count(*) FROM {_options.FullRequestsTableName}
 				 WHERE request_id = @RequestId{tenantPredicate}) AS RequestExists,
 				(SELECT count(*) FROM {_options.FullRequestsTableName}
-				 WHERE request_id = @RequestId{tenantPredicate} AND claim_identity = @ClaimIdentity) AS ClaimHeld";
+				 WHERE request_id = @RequestId{tenantPredicate} AND claim_identity = @ClaimIdentity) AS ClaimHeld,
+				(SELECT count(*) FROM {_options.FullRequestsTableName}
+				 WHERE request_id = @RequestId{tenantPredicate}
+				   AND status IN ({InRunStatusList})) AS InRun";
 
 		await using var connection = new NpgsqlConnection(_options.ConnectionString);
 		await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -1253,7 +1255,9 @@ public sealed partial class PostgresErasureStore
 
 		if (verdict.RequestExists > 0 && verdict.ClaimHeld == 0)
 		{
-			return ErasureWriteOutcome.ClaimLost;
+			return verdict.InRun > 0
+				? ErasureWriteOutcome.ClaimLost
+				: ErasureWriteOutcome.NoLongerInRun;
 		}
 
 		if (verdict.Pending > 0)
@@ -1262,10 +1266,9 @@ public sealed partial class PostgresErasureStore
 		}
 
 		throw new KeyNotFoundException(
-			$"No erasure request with id '{requestId}' is in a state from which a completion can be "
-			+ "recorded: it does not exist, it belongs to another tenant, or its status changed while "
-			+ "the run was executing. A legal hold or a cancellation recorded mid-run takes the request "
-			+ "out of the run deliberately, and a completion must not overwrite it.");
+			$"No erasure request with id '{requestId}' exists in the ambient tenant, so no completion can "
+			+ "be recorded against it. The two conditions are deliberately indistinguishable: telling a "
+			+ "caller which one applied would let it probe another tenant's requests by id.");
 	}
 
 	/// <summary>What a sealed completion reports, read from one snapshot.</summary>
@@ -1281,6 +1284,12 @@ public sealed partial class PostgresErasureStore
 		public long RequestExists { get; init; }
 
 		public long ClaimHeld { get; init; }
+
+		/// <summary>
+		/// One when the request's status still admits a completion. A hold does not touch the seal, so
+		/// without this term a held request is reported as one a successor took over.
+		/// </summary>
+		public long InRun { get; init; }
 	}
 
 	/// <inheritdoc />
@@ -1722,7 +1731,26 @@ public sealed partial class PostgresErasureStore
 
 		/// <summary>One when the request still carries the identity this caller presented.</summary>
 		public long ClaimHeld { get; init; }
+
+		/// <summary>
+		/// One when the request's status is still one a completion may be recorded over, zero when a hold
+		/// or a cancellation has taken it out of the run.
+		/// </summary>
+		public long InRun { get; init; }
 	}
+
+	/// <summary>
+	/// The statuses a completion may be recorded over, as a SQL <c>IN</c> list.
+	/// </summary>
+	/// <remarks>
+	/// One copy, because the completion UPDATE and the diagnostic query that explains its refusal must ask
+	/// the same question. Two literals would be free to drift, and a drift here is silent: the UPDATE
+	/// would refuse a status the diagnostic still counted as in-run, so the refusal would be reported as a
+	/// lost claim and the caller would wait for a successor that does not exist.
+	/// </remarks>
+	private static readonly string InRunStatusList =
+		$"{(int)ErasureRequestStatus.Scheduled}, {(int)ErasureRequestStatus.InProgress}, "
+		+ $"{(int)ErasureRequestStatus.AwaitingKeyDestruction}";
 
 	/// <summary>The three counts a status write reports, read from one snapshot.</summary>
 	private sealed class StatusWriteVerdict
@@ -1780,7 +1808,7 @@ public sealed partial class PostgresErasureStore
 				completed_at = @Now,
 				updated_at = @Now
 			WHERE request_id = @RequestId{tenantPredicate}
-			  AND status IN ({(int)ErasureRequestStatus.Scheduled}, {(int)ErasureRequestStatus.InProgress}, {(int)ErasureRequestStatus.AwaitingKeyDestruction})
+			  AND status IN ({InRunStatusList})
 			  AND claim_identity = @ClaimIdentity";
 
 		// THE FENCE, and it compares the identity and ONLY the identity. No expiry term: a lapse does not
@@ -1816,32 +1844,42 @@ public sealed partial class PostgresErasureStore
 			return ErasureWriteOutcome.Applied;
 		}
 
-		// ABSENCE AND SUPERSESSION BOTH YIELD ZERO FROM A SINGLE QUERY THAT FILTERS ON BOTH COLUMNS, and
-		// they oblige OPPOSITE things of the caller, so they are asked separately. A superseded claim is
-		// an ordinary race the caller stands down from silently. An ABSENT request is the anomaly this
-		// member has always thrown for, and its contract still states that. Asking one combined question
-		// reported every absent request as a lost claim, so a caller swallowed it as a race -- and a
-		// completion for a request that does not exist is a defect in the caller, not a race.
+		// ABSENCE, SUPERSESSION AND LEAVING THE RUN ALL YIELD ZERO FROM A SINGLE QUERY THAT FILTERS ON ALL
+		// THREE COLUMNS, and they oblige DIFFERENT things of the caller, so they are asked separately. A
+		// superseded claim is an ordinary race the caller stands down from silently, expecting the
+		// successor to finish. An ABSENT request is the anomaly this member has always thrown for, and a
+		// completion for a request that does not exist is a defect in the caller. A request that LEFT THE
+		// RUN -- a legal hold or a cancellation recorded mid-run, which releases custody as it writes --
+		// is also stood down from, but no successor exists, so reporting it as a lost claim tells an
+		// operator the request is in hand when it is parked until a human acts.
+		//
+		// THE IN-RUN TERM IS WHY THIS QUERY SELECTS THE STATUS COLUMN AT ALL. Without it the second and
+		// third cases are structurally indistinguishable here, and an outcome naming the third would have
+		// no information to be produced from.
 		var presence = await connection.QuerySingleAsync<CompletionPresence>(new CommandDefinition(
 			$@"SELECT
 				(SELECT count(*) FROM {_options.FullRequestsTableName}
 				 WHERE request_id = @RequestId{tenantPredicate}) AS RequestExists,
 				(SELECT count(*) FROM {_options.FullRequestsTableName}
 				 WHERE request_id = @RequestId{tenantPredicate}
-				   AND claim_identity = @ClaimIdentity) AS ClaimHeld",
+				   AND claim_identity = @ClaimIdentity) AS ClaimHeld,
+				(SELECT count(*) FROM {_options.FullRequestsTableName}
+				 WHERE request_id = @RequestId{tenantPredicate}
+				   AND status IN ({InRunStatusList})) AS InRun",
 			new { RequestId = requestId, ClaimIdentity = claimIdentity, AmbientTenantId = tenant.TenantId },
 			cancellationToken: cancellationToken, commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
 
 		if (presence.RequestExists > 0 && presence.ClaimHeld == 0)
 		{
-			return ErasureWriteOutcome.ClaimLost;
+			return presence.InRun > 0
+				? ErasureWriteOutcome.ClaimLost
+				: ErasureWriteOutcome.NoLongerInRun;
 		}
 
 		throw new KeyNotFoundException(
-			$"No erasure request with id '{requestId}' is in a state from which a completion can be "
-			+ "recorded: it does not exist, it belongs to another tenant, or its status changed while "
-			+ "the run was executing. A legal hold or a cancellation recorded mid-run takes the request "
-			+ "out of the run deliberately, and a completion must not overwrite it.");
+			$"No erasure request with id '{requestId}' exists in the ambient tenant, so no completion can "
+			+ "be recorded against it. The two conditions are deliberately indistinguishable: telling a "
+			+ "caller which one applied would let it probe another tenant's requests by id.");
 	}
 
 	/// <inheritdoc />
@@ -2616,7 +2654,11 @@ public sealed partial class PostgresErasureStore
 				request_id UUID NOT NULL PRIMARY KEY,
 				data_subject_id_hash VARCHAR(128) NOT NULL,
 				id_type INT NOT NULL,
-				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL,
+				-- The DEFAULT matches the shipped script for this table. Both provisioning paths guard on
+				-- table existence, so whichever runs first silently wins and the other no-ops: a
+				-- disagreement here hands two consumers of the same package different schemas, where one
+				-- gets a not-null violation and the other gets the sentinel.
+				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL DEFAULT '{TenantScope.UntenantedSentinel}',
 				tenant_partition VARCHAR(64) COLLATE ""C"" NOT NULL,
 				scope INT NOT NULL,
 				legal_basis_v2 INT NOT NULL,
@@ -3051,10 +3093,17 @@ public sealed partial class PostgresErasureStore
 			RequestId = request_id,
 			DataSubjectIdHash = data_subject_id_hash,
 			IdType = (DataSubjectIdType)id_type,
-			TenantId = tenant_id,
+			TenantId = tenant_id is { Length: > 0 } storedOwner
+				? storedOwner
+				: throw new ErasureStoreNotProvisionedException(
+					"The erasure request row carries no TenantId. The column is NOT NULL in the shipped "
+					+ "schema and every query selects it, so an absent value means this row predates it or "
+					+ "the query was narrowed. Refusing rather than assuming an owner: the owner is the term "
+					+ "the per-subject key handle is composed from, so a substituted one names a different "
+					+ "key and the erasure would destroy nothing while attesting completion."),
 			TenantPartition = tenant_partition is { Length: > 0 } storedPartition
 				? KeyedTenantPartition.FromStoredValue(storedPartition)
-				: throw new InvalidOperationException(
+				: throw new ErasureStoreNotProvisionedException(
 					"The erasure request row carries no TenantPartition. The column exists in the shipped "
 					+ "schema and every query selects it, so an absent value means this row predates it or "
 					+ "the query was narrowed. Refusing rather than assuming a partition: the wrong answer "

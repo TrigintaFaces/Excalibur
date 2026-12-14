@@ -87,6 +87,7 @@ internal static class Program
         });
         VerifyPooledMetadata();
         await VerifyFullDispatchAsync().ConfigureAwait(false);
+        VerifySharedContextCompositionRefusal();
         await VerifyLateDispatchRegistrationAsync().ConfigureAwait(false);
         await ConfiguredPipelineProbe.VerifyAsync(Check).ConfigureAwait(false);
         Console.WriteLine($"NativeAOT handler activation passed: checks={_checks}, dynamicCodeSupported={RuntimeFeature.IsDynamicCodeSupported}");
@@ -151,26 +152,25 @@ internal static class Program
             static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddActionHandler<DispatchCommand, DispatchPropertyHandler>(ServiceLifetime.Singleton);
+        services.AddActionHandler<DispatchCommand, DispatchPropertyHandler>(ServiceLifetime.Transient);
         services.AddAotEventSerializer(ProbeJsonContext.Default);
         services.AddDispatch(static _ => { });
         // The deferred descriptor census must also see typed registrations after AddDispatch.
-        services.AddActionHandler<DispatchQuery, int, DispatchQueryHandler>(ServiceLifetime.Singleton);
-        services.AddEventHandler<DispatchEvent, DispatchEventHandler>(ServiceLifetime.Singleton);
-        services.AddEventHandler<DispatchEvent, SecondDispatchEventHandler>(ServiceLifetime.Singleton);
-        services.AddDocumentHandler<DispatchDocument, DispatchDocumentHandler>(ServiceLifetime.Singleton);
+        services.AddActionHandler<DispatchQuery, int, DispatchQueryHandler>(ServiceLifetime.Transient);
+        services.AddEventHandler<DispatchEvent, DispatchEventHandler>(ServiceLifetime.Transient);
+        services.AddEventHandler<DispatchEvent, SecondDispatchEventHandler>(ServiceLifetime.Transient);
+        services.AddDocumentHandler<DispatchDocument, DispatchDocumentHandler>(ServiceLifetime.Transient);
         await using var provider = services.BuildServiceProvider();
         Check(provider.GetRequiredService<IHandlerActivator>() is AotHandlerActivator, "Native default activator selection");
         var dispatcher = provider.GetRequiredService<IDispatcher>();
-        var handler = provider.GetRequiredService<DispatchPropertyHandler>();
         for (var index = 0; index < 3; index++)
         {
             var command = new DispatchCommand();
             var context = new MessageContext(command, provider);
             command.ExpectedContext = context;
             var result = await dispatcher.DispatchAsync(command, context, CancellationToken.None).ConfigureAwait(false);
-            Check(result.Succeeded && command.Calls == 1 && ReferenceEquals(handler.Context, context),
-                "Full dispatch binds fresh context on a singleton property handler");
+            Check(result.Succeeded && command.Calls == 1,
+                "Full dispatch invokes a transient property handler exactly once");
             var query = new DispatchQuery();
             var queryContext = new MessageContext(query, provider);
             query.ExpectedContext = queryContext;
@@ -187,11 +187,33 @@ internal static class Program
             var documentResult = await dispatcher.DispatchAsync(document, documentContext, CancellationToken.None).ConfigureAwait(false);
             Check(documentResult.Succeeded && document.Calls == 1, "Document context and invocation");
         }
-        Check(handler.SetterCalls == 3, "Singleton dispatch never bypasses context binding");
-        Check(provider.GetRequiredService<DispatchQueryHandler>().SetterCalls == 3, "Query setter once per dispatch");
-        Check(provider.GetRequiredService<DispatchEventHandler>().SetterCalls == 3 && provider.GetRequiredService<SecondDispatchEventHandler>().SetterCalls == 3,
-            "Event setters once per handler per dispatch");
-        Check(provider.GetRequiredService<DispatchDocumentHandler>().SetterCalls == 3, "Document setter once per dispatch");
+    }
+
+    private static void VerifySharedContextCompositionRefusal()
+    {
+        foreach (var lifetime in new[] { ServiceLifetime.Singleton, ServiceLifetime.Scoped })
+        {
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddActionHandler<DispatchCommand, DispatchPropertyHandler>(lifetime);
+            services.AddAotEventSerializer(ProbeJsonContext.Default);
+            services.AddDispatch(static _ => { });
+            using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+            var before = DispatchPropertyHandler.Constructions;
+            var refused = false;
+            try
+            {
+                _ = provider.GetRequiredService<IHandlerRegistry>();
+            }
+            catch (InvalidOperationException exception) when (
+                exception.Message.Contains(nameof(DispatchPropertyHandler), StringComparison.Ordinal)
+                && exception.Message.Contains("Register the handler Transient", StringComparison.Ordinal))
+            {
+                refused = true;
+            }
+            Check(refused && DispatchPropertyHandler.Constructions == before,
+                "Shared context-receiving composition refused before activation: " + lifetime);
+        }
     }
 
     private static async Task VerifyLateDispatchRegistrationAsync()
@@ -199,20 +221,23 @@ internal static class Program
         Check(!HandlerActivatorRegistry.HasContextSetter(typeof(LateDispatchHandler)), "Late dispatch starts without a registered setter");
         HandlerInvokerRegistry.RegisterInvoker<LateDispatchHandler, LateDispatchCommand>(
             static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+        PrecompiledDirectDispatchRegistry.RegisterActionHandler<LateDispatchQuery, LateDispatchQueryHandler, int>();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddActionHandler<LateDispatchCommand, LateDispatchHandler>(ServiceLifetime.Singleton);
+        services.AddActionHandler<LateDispatchCommand, LateDispatchHandler>(ServiceLifetime.Transient);
+        services.AddActionHandler<LateDispatchQuery, int, LateDispatchQueryHandler>(ServiceLifetime.Transient);
         services.AddAotEventSerializer(ProbeJsonContext.Default);
         services.AddDispatch(static _ => { });
         await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         var dispatcher = provider.GetRequiredService<IDispatcher>();
-        var handler = provider.GetRequiredService<LateDispatchHandler>();
+        var bindingCalls = 0;
         for (var version = 0; version <= 2; version++)
         {
             if (version > 0)
             {
                 var publishedVersion = version;
                 HandlerActivatorRegistry.RegisterContextSetter<LateDispatchHandler>((instance, context) => instance.Bind(context, publishedVersion));
+                HandlerActivatorRegistry.RegisterContextSetter<LateDispatchQueryHandler>((instance, context) => instance.Bind(context, publishedVersion));
             }
             var message = new LateDispatchCommand();
             var context = new MessageContext(message, provider);
@@ -220,8 +245,28 @@ internal static class Program
             message.ExpectedVersion = version;
             var result = await dispatcher.DispatchAsync(message, context, CancellationToken.None).ConfigureAwait(false);
             Check(result.Succeeded && message.Calls == 1, "Late registration dispatch executes exactly once");
+            Check(message.BindingCalls == (version == 0 ? 0 : 1), "Late setter binds each transient invocation exactly once");
+            bindingCalls += message.BindingCalls;
+            for (var typed = 0; typed <= 1; typed++)
+            {
+                var query = new LateDispatchQuery { ExpectedVersion = version };
+                var queryContext = new MessageContext(query, provider);
+                query.ExpectedContext = version == 0 ? null : queryContext;
+                if (typed == 1)
+                {
+                    var answer = await dispatcher.DispatchAsync<LateDispatchQuery, int>(query, queryContext, CancellationToken.None).ConfigureAwait(false);
+                    Check(answer.Succeeded && answer.ReturnValue == 42, "Late setter typed query result");
+                }
+                else
+                {
+                    var answer = await dispatcher.DispatchAsync((IDispatchMessage)query, queryContext, CancellationToken.None).ConfigureAwait(false);
+                    Check(answer.Succeeded && answer.UntypedReturnValue is 42, "Late setter erased query result");
+                }
+                Check(query.Calls == 1 && query.BindingCalls == (version == 0 ? 0 : 1),
+                    "Each late-setter query independently executes and binds once");
+            }
         }
-        Check(handler.SetterCalls == 2, "First and replacement native dispatch setters execute once each");
+        Check(bindingCalls == 2, "First and replacement native dispatch setters execute once each");
     }
 
     public sealed class LateDispatchCommand : IDispatchAction
@@ -229,6 +274,31 @@ internal static class Program
         public IMessageContext? ExpectedContext { get; set; }
         public int ExpectedVersion { get; set; }
         public int Calls { get; set; }
+        public int BindingCalls { get; set; }
+    }
+
+    public sealed class LateDispatchQuery : IDispatchAction<int>
+    {
+        public IMessageContext? ExpectedContext { get; set; }
+        public int ExpectedVersion { get; set; }
+        public int Calls { get; set; }
+        public int BindingCalls { get; set; }
+    }
+
+    public sealed class LateDispatchQueryHandler : IActionHandler<LateDispatchQuery, int>
+    {
+        private IMessageContext? _bound;
+        private int _version;
+        private int _setterCalls;
+        public void Bind(IMessageContext context, int version) { _bound = context; _version = version; _setterCalls++; }
+        public ValueTask<int> HandleAsync(LateDispatchQuery message, IMessageContext context, CancellationToken cancellationToken)
+        {
+            Check(ReferenceEquals(_bound, message.ExpectedContext) && _version == message.ExpectedVersion,
+                "Each warmed native query path observes first and replacement setter with its caller context");
+            message.BindingCalls = _setterCalls;
+            message.Calls++;
+            return ValueTask.FromResult(42);
+        }
     }
 
     public sealed class LateDispatchHandler : IActionHandler<LateDispatchCommand>
@@ -241,6 +311,7 @@ internal static class Program
         {
             Check(ReferenceEquals(_bound, message.ExpectedContext) && _version == message.ExpectedVersion,
                 "Warmed native dispatcher observes first and replacement setter with the caller context");
+            message.BindingCalls = SetterCalls;
             message.Calls++;
             return ValueTask.CompletedTask;
         }
@@ -270,6 +341,7 @@ internal static class Program
         public ValueTask<int> HandleAsync(DispatchQuery message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
+            Check(SetterCalls == 1, "Transient query property bound exactly once");
             message.Calls++;
             return ValueTask.FromResult(42);
         }
@@ -282,6 +354,7 @@ internal static class Program
         public ValueTask HandleAsync(DispatchEvent message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
+            Check(SetterCalls == 1, "First transient event property bound exactly once");
             message.FirstCalls++;
             return ValueTask.CompletedTask;
         }
@@ -294,6 +367,7 @@ internal static class Program
         public ValueTask HandleAsync(DispatchEvent message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
+            Check(SetterCalls == 1, "Second transient event property bound exactly once");
             message.SecondCalls++;
             return ValueTask.CompletedTask;
         }
@@ -306,6 +380,7 @@ internal static class Program
         public Task HandleAsync(DispatchDocument message, IMessageContext context, CancellationToken cancellationToken)
         {
             VerifyDispatchContext(Context, message.ExpectedContext);
+            Check(SetterCalls == 1, "Transient document property bound exactly once");
             message.Calls++;
             return Task.CompletedTask;
         }
@@ -320,6 +395,8 @@ internal static class Program
     public sealed class DispatchPropertyHandler : IActionHandler<DispatchCommand>
     {
         private IMessageContext? _context;
+        public static int Constructions { get; private set; }
+        public DispatchPropertyHandler() => Constructions++;
         public int SetterCalls { get; private set; }
         public IMessageContext? Context { get => _context; set { _context = value; SetterCalls++; } }
 
@@ -329,6 +406,7 @@ internal static class Program
             {
                 throw new InvalidOperationException("Full dispatch omitted or reused the handler context.");
             }
+            Check(SetterCalls == 1, "Transient action property bound exactly once");
             message.Calls++;
             return ValueTask.CompletedTask;
         }

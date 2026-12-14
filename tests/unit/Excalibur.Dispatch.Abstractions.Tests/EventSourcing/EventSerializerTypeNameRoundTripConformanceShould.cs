@@ -4,102 +4,44 @@
 using System.Text.Json.Serialization;
 
 using Excalibur.Dispatch;
+using Excalibur.Dispatch.Delivery.Registry;
+using Excalibur.Dispatch.Serialization;
+using Excalibur.Testing.Conformance;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Excalibur.Dispatch.Tests.EventSourcing;
 
 /// <summary>
-/// Liskov L9 (uo90tv) — the load-bearing behavioural-subtype postcondition for the
-/// <see cref="IEventSerializer"/> type-resolution seam: for any type the serializer can resolve, the name
-/// produced by <see cref="IEventSerializer.GetTypeName"/> MUST resolve back to the SAME type via
-/// <see cref="IEventSerializer.ResolveType"/> — <c>ResolveType(GetTypeName(t)) == t</c> (round-trip
-/// identity). This is the substitutability contract every <see cref="IEventSerializer"/> implementor
-/// (Json / Aot / Span) must honour; a store that persists an event under the name from GetTypeName and
-/// later reads it back through ResolveType relies on this identity holding, or event replay resolves the
-/// WRONG type (or fails).
+/// The representative event types every deriver below binds the round-trip identity over. Two distinct
+/// <see cref="IDomainEvent"/> types rather than one: a serializer that collapses two types onto a single
+/// name cannot invert both, and the second type is what detects it.
 /// </summary>
-/// <remarks>
-/// <para>
-/// <b>Postcondition, not mechanism (testing-patterns §3).</b> The base asserts the <i>property</i>
-/// (the name round-trips to the same CLR type), never a particular naming scheme — an implementor is free
-/// to use an assembly-qualified name, a registry short-name, or any stable token, as long as its own
-/// ResolveType inverts its own GetTypeName. Wire-parity across implementors is a separate concern; here we
-/// pin the per-implementor identity that Liskov substitutability requires.
-/// </para>
-/// <para>
-/// <b>Non-vacuity is proven two ways.</b> (1) A real implementor deriver (AotJsonEventSerializer) runs the
-/// postcondition GREEN against the shipped code. (2) The sibling
-/// <see cref="EventSerializerTypeNameRoundTripNonVacuityShould"/> proves the assertion is <i>discriminating</i>
-/// — it RED-fails against a hand-written, direct-<see cref="IEventSerializer"/> fixture whose GetTypeName and
-/// ResolveType disagree (an AOT-casing corruption), and GREEN-passes against a correct hand-written fixture.
-/// The direct fixtures implement the interface from scratch (only <see cref="IEventSerializer"/> in the base
-/// list), so the lock binds the <i>interface's</i> requirement, not an inherited base's convenience
-/// (fixture-shape corollary).
-/// </para>
-/// </remarks>
-[Trait("Category", "Unit")]
-[Trait("Component", "Abstractions")]
-public abstract class EventSerializerTypeNameRoundTripConformanceTestBase
+internal static class EventSerializerConformanceTypes
 {
-	/// <summary>
-	/// The representative event types the round-trip identity postcondition must hold for. Each is a distinct
-	/// <see cref="IDomainEvent"/> CLR type; an implementor that collapses or corrupts names would fail to
-	/// invert at least one of them.
-	/// </summary>
-	protected static IReadOnlyList<Type> RoundTripTypes { get; } =
+	public static IReadOnlyList<Type> RoundTrip { get; } =
 	[
 		typeof(ConformanceOrderPlaced),
 		typeof(ConformancePaymentReceived),
 	];
-
-	/// <summary>
-	/// Creates the <see cref="IEventSerializer"/> under test, configured so that every type in
-	/// <paramref name="resolvableTypes"/> is resolvable through its <see cref="IEventSerializer.ResolveType"/>
-	/// path (registered in the type map / allow-list). A serializer that cannot resolve a type it just named
-	/// is exactly the Liskov violation this postcondition forbids.
-	/// </summary>
-	protected abstract IEventSerializer CreateSerializer(IReadOnlyList<Type> resolvableTypes);
-
-	[Fact]
-	public void ResolveType_OfGetTypeName_ReturnsTheSameType_RoundTripIdentity()
-	{
-		// Arrange
-		var serializer = CreateSerializer(RoundTripTypes);
-
-		foreach (var type in RoundTripTypes)
-		{
-			// Act — name the type, then resolve the name back.
-			var name = serializer.GetTypeName(type);
-
-			// LIVENESS: the serializer actually produces a usable name (not null/empty) AND resolves it back to
-			// a real type — a serializer that returned nothing / refused everything would fail HERE, not pass
-			// vacuously.
-			name.ShouldNotBeNullOrEmpty(
-				$"GetTypeName must produce a persistable name for '{type.FullName}'");
-
-			var resolved = serializer.ResolveType(name);
-
-			// SAFETY + identity: the resolved type is the SAME type — never a different type, never a silent
-			// mismatch. This is the behavioural-subtype postcondition.
-			resolved.ShouldBe(
-				type,
-				$"ResolveType(GetTypeName(t)) must round-trip to the same type — expected '{type.FullName}', " +
-				$"got '{resolved.FullName}' via name '{name}'");
-		}
-	}
 }
 
 /// <summary>
-/// L9 real-implementor deriver: the shipped <see cref="AotJsonEventSerializer"/> honours the round-trip
-/// identity for registered types (GetTypeName → registry name, ResolveType → registry lookup).
+/// Binds the shipped <see cref="AotJsonEventSerializer"/> to the published type-name round-trip conformance
+/// kit: GetTypeName writes the registry name, ResolveType looks it up.
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "Abstractions")]
-public sealed class AotJsonEventSerializerTypeNameRoundTripShould : EventSerializerTypeNameRoundTripConformanceTestBase
+public sealed class AotJsonEventSerializerTypeNameRoundTripShould : EventSerializerTypeNameRoundTripConformanceTestKit
 {
-	protected override IEventSerializer CreateSerializer(IReadOnlyList<Type> resolvableTypes)
+	/// <inheritdoc/>
+	protected override IReadOnlyList<Type> ResolvableTypes => EventSerializerConformanceTypes.RoundTrip;
+
+	/// <inheritdoc/>
+	protected override IEventSerializer CreateSerializer()
 	{
 		var registry = new ConformanceTypeRegistry();
-		foreach (var type in resolvableTypes)
+		foreach (var type in ResolvableTypes)
 		{
 			// Register under the canonical persisted name so GetTypeName and ResolveType agree. That name
 			// is the type's DECLARED name, not its CLR full name -- the whole point of declared identity
@@ -109,6 +51,89 @@ public sealed class AotJsonEventSerializerTypeNameRoundTripShould : EventSeriali
 
 		return new AotJsonEventSerializer(registry, ConformanceJsonContext.Default);
 	}
+
+	/// <summary>The stored name inverts to the type that produced it.</summary>
+	[Fact]
+	public void ResolveType_OfGetTypeName_ReturnsTheSameType_Test() => ResolveType_OfGetTypeName_ReturnsTheSameType();
+
+	/// <summary>Fails if this suite leaves a kit arm unwired, so an arm added later cannot silently never run.</summary>
+	[Fact]
+	public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
+}
+
+/// <summary>
+/// Binds the shipped <see cref="JsonEventSerializer"/> to the same kit. Its resolution path is a
+/// per-instance allow-list consulted ahead of the opt-in assembly scan, so the scan stays off here and the
+/// registry alone has to carry the identity.
+/// </summary>
+[Trait("Category", "Unit")]
+[Trait("Component", "Abstractions")]
+public sealed class JsonEventSerializerTypeNameRoundTripShould : EventSerializerTypeNameRoundTripConformanceTestKit
+{
+	/// <inheritdoc/>
+	protected override IReadOnlyList<Type> ResolvableTypes => EventSerializerConformanceTypes.RoundTrip;
+
+	/// <inheritdoc/>
+	protected override IEventSerializer CreateSerializer()
+	{
+		var registry = new ConformanceTypeRegistry();
+		foreach (var type in ResolvableTypes)
+		{
+			registry.Register(MessageNameHelper.GetName(type), type);
+		}
+
+		// allowAssemblyScan stays false: the scan matches CLR type names, so a declared name that resolved
+		// only through it would prove nothing about the registry path a secure deployment actually uses.
+		return new JsonEventSerializer(registry, options: null, allowAssemblyScan: false);
+	}
+
+	/// <summary>The stored name inverts to the type that produced it.</summary>
+	[Fact]
+	public void ResolveType_OfGetTypeName_ReturnsTheSameType_Test() => ResolveType_OfGetTypeName_ReturnsTheSameType();
+
+	/// <summary>Fails if this suite leaves a kit arm unwired, so an arm added later cannot silently never run.</summary>
+	[Fact]
+	public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
+}
+
+/// <summary>
+/// Binds the shipped <see cref="SpanEventSerializer"/> to the same kit. Unlike its two siblings this one
+/// resolves through a process-wide message-type registry rather than an instance the caller hands it, so
+/// the registration here is a process-global act and the identity has to hold across it.
+/// </summary>
+[Trait("Category", "Unit")]
+[Trait("Component", "Abstractions")]
+public sealed class SpanEventSerializerTypeNameRoundTripShould : EventSerializerTypeNameRoundTripConformanceTestKit
+{
+	/// <inheritdoc/>
+	protected override IReadOnlyList<Type> ResolvableTypes => EventSerializerConformanceTypes.RoundTrip;
+
+	/// <inheritdoc/>
+	protected override IEventSerializer CreateSerializer()
+	{
+		// Registering the types is necessary and NOT sufficient. This serializer reads the process-wide
+		// resolver list, and the only public API that populates that list is the dispatcher registration
+		// below -- so a serializer built by hand in a process that never called it resolves nothing at all,
+		// however completely the types are registered. Measured: without this registration the arm fails on
+		// the first name. The ServiceCollection is discarded; it is called for that process-wide effect.
+		_ = new ServiceCollection().AddDispatch();
+
+		// Additive, and keyed on names unique to this suite, so it disturbs no type already claimed here.
+		foreach (var type in ResolvableTypes)
+		{
+			MessageTypeRegistry.RegisterType(type);
+		}
+
+		return new SpanEventSerializer(new SystemTextJsonSerializer());
+	}
+
+	/// <summary>The stored name inverts to the type that produced it.</summary>
+	[Fact]
+	public void ResolveType_OfGetTypeName_ReturnsTheSameType_Test() => ResolveType_OfGetTypeName_ReturnsTheSameType();
+
+	/// <summary>Fails if this suite leaves a kit arm unwired, so an arm added later cannot silently never run.</summary>
+	[Fact]
+	public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
 }
 
 /// <summary>

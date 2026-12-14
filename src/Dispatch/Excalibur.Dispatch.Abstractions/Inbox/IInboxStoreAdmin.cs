@@ -22,12 +22,62 @@ namespace Excalibur.Dispatch;
 /// <strong>Interface split:</strong>
 /// <list type="bullet">
 /// <item><see cref="IInboxStore"/> -- Core: create, check, mark processed/failed, get entry (6 methods, hot path)</item>
-/// <item><see cref="IInboxStoreAdmin"/> -- Admin: bulk queries, statistics, cleanup, retry-processor mark-failed (5 methods, operational)</item>
+/// <item><see cref="IInboxStoreAdmin"/> -- Admin: bulk queries, statistics, cleanup and recovery outcomes (7 methods, operational)</item>
 /// </list>
 /// </para>
 /// </remarks>
 public interface IInboxStoreAdmin
 {
+	/// <summary>Finds unfinished background recovery work across every tenant, without a failure-count ceiling.</summary>
+	/// <remarks>
+	/// Returns existing Failed entries and, on leased stores, Processing entries with an expired recorded
+	/// lease, whose recovery disposition is None. Missing legacy dispositions mean None. Received,
+	/// Processed, live leases and Processing entries without a lease are excluded. Honor any supported
+	/// persisted retry schedule and the exclusive last-attempt floor; a null LastAttemptAt passes that
+	/// floor. This read takes no ownership;
+	/// leased callers must use <see cref="ILeasedInboxStore.TryAcquireRecoveryLeaseAsync"/> before acting.
+	/// Re-establish each returned entry's own tenant before mutation. Existing max-filtered inventory
+	/// retains its separate semantics and does not apply the recovery-disposition filter.
+	/// </remarks>
+	/// <param name="olderThan">Exclusive last-attempt bound, or null for no additional age filter.</param>
+	/// <param name="batchSize">Positive maximum number of returned entries.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>Unfinished recovery candidates, across all tenants.</returns>
+	ValueTask<IEnumerable<InboxEntry>> GetAllTenantsRecoveryEntriesAsync(
+		DateTimeOffset? olderThan, int batchSize, CancellationToken cancellationToken);
+
+	/// <summary>Records an acknowledged recovery outcome under exclusive caller-controlled entry access.</summary>
+	/// <remarks>
+	/// The caller must exclude every competing operation on this entry's entire lifecycle, including
+	/// inbound admission, administration and deletion/recreation. One background processor alone does
+	/// not satisfy this precondition. Leased callers must use the ownership-fenced overload instead.
+	/// Atomically require an existing Failed or Processing entry, the expected failure count, and a None
+	/// recovery disposition. Otherwise return false without mutation. On success set Failed, the supplied
+	/// disposition and error, and clear ownership and the retry schedule. When recordFailure is true,
+	/// increment the count once with overflow checking and update LastAttemptAt using the provider clock;
+	/// otherwise preserve both. Preserve payload, metadata, identity, tenant and reception time.
+	/// The caller records an outcome only after acknowledgement or an explicit discard decision. An
+	/// acknowledgement promises the selected queue's retention contract, not universal durable custody.
+	/// A false result after an ambiguous exception does not establish whether the earlier write committed.
+	/// This introduces no new retention or cleanup policy. Ordinary successful admission, MarkProcessing,
+	/// MarkFailed and successful completion clear the disposition as part of their atomic transition.
+	/// </remarks>
+	/// <param name="tenant">The entry's explicit tenant partition.</param>
+	/// <param name="messageId">Stored message identity.</param>
+	/// <param name="handlerType">Stored handler identity.</param>
+	/// <param name="expectedRetryCount">Nonnegative failure count observed by the exclusive caller.</param>
+	/// <param name="disposition">DeadLetterAcknowledged or Discarded; None and undefined values are rejected.</param>
+	/// <param name="recordFailure">Whether this outcome also records one just-failed handler invocation.</param>
+	/// <param name="errorMessage">Non-null outcome description.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>True when applied; false without mutation when the current entry does not match.</returns>
+	/// <exception cref="ArgumentException">An identity is empty.</exception>
+	/// <exception cref="ArgumentNullException">The outcome description is null.</exception>
+	/// <exception cref="ArgumentOutOfRangeException">The count is negative, the disposition is invalid, or recording a failure would overflow.</exception>
+	ValueTask<bool> RecordRecoveryDispositionAsync(
+		KeyedTenantPartition tenant, string messageId, string handlerType, int expectedRetryCount,
+		InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken);
+
 	/// <summary>
 	/// Retrieves message entries eligible for retry, across <b>every</b> tenant.
 	/// </summary>
@@ -98,9 +148,9 @@ public interface IInboxStoreAdmin
 	/// <see cref="IOutboxStore.MarkFailedAsync(string, string, int, CancellationToken)"/>.
 	/// </para>
 	/// <para>
-	/// <b>Scope: exactly one tenant, and the caller names it.</b> This is the only member on this interface
-	/// that writes, and it is therefore the only one whose scope is a parameter rather than a word in its
-	/// name. The estate-wide readers above announce their breadth by being called "AllTenants"; this one
+	/// <b>Scope: exactly one tenant, and the caller names it.</b> Like recovery disposition recording,
+	/// this mutation takes an explicit tenant parameter. Estate-wide readers announce their breadth
+	/// by being called "AllTenants"; this one
 	/// announces its narrowness by making the caller construct the partition it means. There is no inhabitant
 	/// of <see cref="KeyedTenantPartition"/> that means "whatever tenant happens to be ambient", so a caller
 	/// cannot reach a partition it did not choose — which is what an operator listing failed entries

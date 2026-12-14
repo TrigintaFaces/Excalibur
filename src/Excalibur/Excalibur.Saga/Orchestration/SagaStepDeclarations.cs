@@ -34,17 +34,31 @@ public sealed class SagaStepDeclarations
 	/// How long the step may run before it is cancelled and treated as failed, or
 	/// <see cref="TimeSpan.Zero"/> for no per-step limit.
 	/// </param>
+	/// <param name="failureEffect">
+	/// What an exception from this step says about work it performs outside the saga. Pass
+	/// <see cref="SagaStepFailureEffect.Unknown"/> unless the step's failure is observed before anything
+	/// outside the saga is committed.
+	/// </param>
 	/// <exception cref="ArgumentException">A step with this name was already declared.</exception>
-	/// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is negative.</exception>
+	/// <exception cref="ArgumentOutOfRangeException">
+	/// <paramref name="timeout"/> is negative, or <paramref name="failureEffect"/> is not a declared value.
+	/// </exception>
 	public void Add(
 		string stepName,
 		Func<CancellationToken, Task> execute,
 		Func<CancellationToken, Task>? compensate,
-		TimeSpan timeout)
+		TimeSpan timeout,
+		SagaStepFailureEffect failureEffect)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(stepName);
 		ArgumentNullException.ThrowIfNull(execute);
 		ArgumentOutOfRangeException.ThrowIfLessThan(timeout, TimeSpan.Zero);
+
+		if (failureEffect is not (SagaStepFailureEffect.Unknown or SagaStepFailureEffect.None))
+		{
+			throw new ArgumentOutOfRangeException(nameof(failureEffect), failureEffect,
+				"The step's failure effect must be a declared SagaStepFailureEffect value.");
+		}
 
 		foreach (var step in _steps)
 		{
@@ -54,12 +68,13 @@ public sealed class SagaStepDeclarations
 			}
 		}
 
-		_steps.Add(new Step(stepName, execute, compensate, timeout));
+		_steps.Add(new Step(stepName, execute, compensate, timeout, failureEffect));
 	}
 
 	internal readonly record struct Step(
 		string Name,
 		Func<CancellationToken, Task> Execute,
 		Func<CancellationToken, Task>? Compensate,
-		TimeSpan Timeout);
+		TimeSpan Timeout,
+		SagaStepFailureEffect FailureEffect);
 }

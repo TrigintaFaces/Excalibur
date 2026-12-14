@@ -123,7 +123,7 @@ public sealed class KafkaMessageBusShould : UnitTestBase
 
 		var received = new TransportReceivedMessage
 		{
-			Id = "r",
+			DeliveryId = "r",
 			Body = message.Value,
 			Properties = message.Headers.ToDictionary(h => h.Key, h => (object)System.Text.Encoding.UTF8.GetString(h.GetValueBytes())),
 		};

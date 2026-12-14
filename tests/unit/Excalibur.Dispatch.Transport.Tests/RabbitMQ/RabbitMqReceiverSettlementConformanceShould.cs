@@ -150,7 +150,7 @@ public sealed class RabbitMqReceiverSettlementConformanceShould
 		public Task VerifyUnknownAsync(MessageAction action) => VerifySettlementRefusal(action,
 			_ => Task.FromResult(new TransportReceivedMessage
 			{
-				Id = "same-public-id",
+				DeliveryId = "same-public-id",
 				ProviderData = new Dictionary<string, object> { ["rabbitmq.receipt_handle"] = "rabbitmq:unknown" },
 			}), TransportRedeliveryExpectation.Unspecified, SettlementRetryability.Permanent,
 			(_, _) => ObserveNoNativeEffectAsync(),
@@ -185,7 +185,7 @@ public sealed class RabbitMqReceiverSettlementConformanceShould
 			(_, message) => ObserveSingleEffectAsync(message, failedAction),
 			(_, messages) =>
 			{
-				messages[0].Id.ShouldBe(messages[1].Id);
+				messages[0].DeliveryId.ShouldBe(messages[1].DeliveryId);
 				AssertPublishedTag(messages[0], 42);
 				AssertPublishedTag(messages[1], 43);
 				AssertNativeEffect(42, failedAction);

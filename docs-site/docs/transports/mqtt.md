@@ -173,22 +173,26 @@ connection it opens.
 Returning normally means the native acknowledgement callback completed without an observed failure.
 It does not prove durable broker acceptance. If the connection fails before the broker processes the
 packet, the message may remain outstanding and arrive again when the retained session resumes.
-**Deduplicate in your dead-letter handler**, on `TransportReceivedMessage.Id`.
+**Deduplicate in your dead-letter handler**, on `TransportReceivedMessage.MessageId`.
 :::
 
 ### Message identity
 
 MQTT has no message-identity field of its own, so the sender writes `TransportMessage.Id` as an MQTT 5 user
 property named `message-id`. The broker retransmits user properties with the message, and the receiver
-reports that value as `TransportReceivedMessage.Id` — so **a redelivery carries the same `Id` as the original
-delivery**, and a consumer can deduplicate on it. `DeliveryCount` is `2` on a redelivery.
+reports that value as `TransportReceivedMessage.MessageId` — so **a redelivery carries the same `MessageId`
+as the original delivery**, and that is the member to deduplicate on. `DeliveryCount` is `2` on a redelivery.
+
+Deduplicate on `MessageId`, never on `DeliveryId`. `DeliveryId` identifies one delivery: it falls back to a
+per-delivery value when the producer sent no `message-id`, so keying an idempotency store on it admits both
+duplicate execution and suppression of a message you have never seen.
 
 Two limits apply:
 
-- **A message published without a `message-id` user property gets an `Id` generated per delivery.** That is
-  any message from a producer that is not this transport's sender and does not set the property itself. Such
-  an `Id` differs on every redelivery, so deduplicate those on a property the producer does control, read
-  from `TransportReceivedMessage.Properties`.
+- **A message published without a `message-id` user property reports `MessageId` as `null`.** That is any
+  message from a producer that is not this transport's sender and does not set the property itself. `null`
+  means the message has no identity that survives redelivery, so no deduplication can apply to it — key
+  those on a property the producer does control, read from `TransportReceivedMessage.Properties`.
 - **Settle the message object the receiver gave you.** Settlement is tracked per delivery, separately from
   `Id`, so that two outstanding deliveries of one message never settle against each other. A
   `TransportReceivedMessage` you construct yourself with the same `Id` is refused with a

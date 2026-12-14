@@ -20,6 +20,11 @@ namespace Excalibur.Dispatch.Tests.Delivery.Scheduling;
 [Trait("Pattern", "Regression")]
 public sealed class ScheduledMessageOutcomeShould
 {
+	public ScheduledMessageOutcomeShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<OutcomeDocument, DocumentHandler>();
+	}
+
     public enum MessageKind { Action, Event, Document }
     private static readonly MessageKind[] MessageCases = Enum.GetValues<MessageKind>();
     private static readonly MissedExecutionBehavior[] CatchUpCases =

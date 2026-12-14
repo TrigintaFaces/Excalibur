@@ -23,4 +23,15 @@ public sealed class TransactionAttribute : Attribute
 	/// </summary>
 	/// <value>The current <see cref="TimeoutSeconds"/> value.</value>
 	public int TimeoutSeconds { get; set; } = 30;
+
+	/// <summary>
+	/// Gets or sets how this message's transaction relates to one already in progress.
+	/// </summary>
+	/// <value>
+	/// Defaults to <see cref="TransactionScopeOption.Required"/>, which ENLISTS in an ambient transaction
+	/// when one exists — so a consumer-owned scope around several dispatches commits as a single unit.
+	/// <see cref="TransactionScopeOption.RequiresNew"/> starts an independent transaction;
+	/// <see cref="TransactionScopeOption.Suppress"/> runs with no ambient transaction at all.
+	/// </value>
+	public TransactionScopeOption ScopeOption { get; set; } = TransactionScopeOption.Required;
 }

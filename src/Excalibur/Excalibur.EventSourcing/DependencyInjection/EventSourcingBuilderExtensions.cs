@@ -403,6 +403,12 @@ public static class EventSourcingBuilderExtensions
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IHostedService, AsyncProjectionProcessingHostedService>());
 
+		// THE BACKGROUND-CURSOR MARKER, emitted by the same call that registers the worker and by no
+		// other. It is what tells an inline cursor in this host to run rather than stand down, and the
+		// pairing is the point: a host cannot advertise that it polls without actually registering a
+		// poller, because one statement does both.
+		builder.Services.TryAddSingleton<BackgroundProjectionCursorRegistered>();
+
 		return builder;
 	}
 
@@ -474,6 +480,13 @@ public static class EventSourcingBuilderExtensions
 
 		_ = optionsBuilder.ValidateOnStart();
 
+		// THE PULL MARKER, emitted by the same call that registers the pull processor. On its own it
+		// means only "this host can drive projections itself"; combined with the ABSENCE of the
+		// background marker it means "and it intends to", which is what stands an inline cursor down.
+		// EnableProjectionProcessing routes through here too and then adds the background marker, so
+		// calling it leaves the cursor running -- see ProjectionCursorBearer.
+		builder.Services.TryAddSingleton<PullProjectionProcessorRegistered>();
+
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<GlobalStreamProjectionOptions>, GlobalStreamProjectionOptionsValidator>());
 
@@ -515,9 +528,7 @@ public static class EventSourcingBuilderExtensions
 			// this process to initialize the registered projections as a side effect.
 			foreach (var configuration in sp.GetServices<EventNotificationServiceCollectionExtensions.IConfigureProjection>())
 			{
-#pragma warning disable IL2026, IL3050 // Configuration builds registered apply delegates; processing already requires projection serialization metadata.
 				configuration.Configure();
-#pragma warning restore IL2026, IL3050
 			}
 
 			return ActivatorUtilities.CreateInstance<AsyncProjectionProcessingHost>(sp);
@@ -633,6 +644,57 @@ public static class EventSourcingBuilderExtensions
 	{
 		ArgumentNullException.ThrowIfNull(builder);
 
+		builder.Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IHostedService, PositionedProjectionWriteValidator>());
+		builder.Services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, PositionedProjectionWriteValidator>());
+
+		return builder;
+	}
+
+	/// <summary>
+	/// Declares that registered projections must establish read visibility before a processed page is
+	/// acknowledged.
+	/// </summary>
+	/// <param name="builder">The event sourcing builder.</param>
+	/// <returns>The builder for fluent configuration.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>Call this when the store behind a projection has an asynchronous read path</b> — a
+	/// search-backed store that makes a write searchable only after a refresh. Without the declaration a
+	/// processor that cannot establish visibility acknowledges the page anyway, so the checkpoint advances
+	/// past folds a reader cannot yet see and nothing reports the difference. With it, a store presenting
+	/// no barrier is refused: at startup for every registered projection at once, and again per apply for
+	/// a sharded store whose capabilities are resolved per call.
+	/// </para>
+	/// <para>
+	/// <b>Most hosts neither need this nor should call it.</b> A relational, document or in-memory store
+	/// already satisfies read-your-writes for the primary-key read the apply path performs — there is no
+	/// window to close, and declaring a requirement against such a store only adds a startup check that
+	/// can never fail. Not calling it leaves behaviour exactly as it was.
+	/// </para>
+	/// <para>
+	/// <b>Not calling it is a statement too.</b> It accepts that a reader may lag the acknowledged
+	/// checkpoint. That is correct where the store is immediately consistent and a real, if usually
+	/// small, exposure where it is not — which is the reason this is a registration a consumer makes
+	/// rather than a default inferred from a store's options. A store's options say what the store can
+	/// do; only the registration says what this projection path requires.
+	/// </para>
+	/// </remarks>
+	/// <example>
+	/// <code>
+	/// services.AddExcalibur(x => x.AddEventSourcing(es =>
+	/// {
+	///     es.AddProjection&lt;OrderSummary&gt;(p => p.Async().When&lt;OrderCreated&gt;((proj, e) => proj.Total++));
+	///     es.RequireProjectionVisibilityBarrier();
+	/// }));
+	/// </code>
+	/// </example>
+	public static IEventSourcingBuilder RequireProjectionVisibilityBarrier(this IEventSourcingBuilder builder)
+	{
+		ArgumentNullException.ThrowIfNull(builder);
+
+		builder.Services.TryAddSingleton<ProjectionVisibilityRequirement>();
 		builder.Services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IHostedService, PositionedProjectionWriteValidator>());
 		builder.Services.TryAddEnumerable(

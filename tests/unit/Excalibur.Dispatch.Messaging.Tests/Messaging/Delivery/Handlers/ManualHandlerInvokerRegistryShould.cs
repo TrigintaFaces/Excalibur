@@ -13,6 +13,7 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait("Component", "Handlers")]
 [Trait("Priority", "0")]
+[Trait("Pattern", "Handler")]
 public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 {
 	public ManualHandlerInvokerRegistryShould()
@@ -189,15 +190,13 @@ public sealed class ManualHandlerInvokerRegistryShould : IDisposable
 	}
 
 	[Fact]
-	public void GetInvoker_ForUnregisteredHandler_CreatesInvokerViaReflection()
+	public void GetInvoker_ForUnregisteredHandler_RequiresCompiledRegistration()
 	{
 		// Arrange - Don't register the handler explicitly
 
 		// Act
-		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(TestHandler));
-
-		// Assert - Should create an invoker via reflection
-		_ = invoker.ShouldNotBeNull();
+		var error = Should.Throw<InvalidOperationException>(() => HandlerInvokerRegistry.GetInvoker(typeof(TestHandler)));
+		error.Message.ShouldContain("RegisterInvoker");
 	}
 
 	[Fact]

@@ -271,7 +271,7 @@ public sealed class AggregateRootExtendedCoverageShould
         aggregate.Version.ShouldBe(4);
     }
 
-    [MessageName("TestAggregate")]
+    [StreamName("TestAggregate")]
     private sealed class TestAggregate : AggregateRoot
     {
     	// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.

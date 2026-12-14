@@ -26,6 +26,12 @@ namespace Excalibur.Dispatch.SourceGenerators.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HandlerDiscoverabilityAnalyzer : DiagnosticAnalyzer
 {
+	/// <summary>
+	/// The marker a handler implements to declare that it is invoked through an explicitly supplied
+	/// plan rather than through discovery. A type carrying it is exempt from DISP001.
+	/// </summary>
+	private const string InvocableHandlerMetadataName = "Excalibur.Dispatch.IInvocableHandler";
+
 	private static readonly string[] HandlerInterfaceMetadataNames =
 	[
 		"Excalibur.Dispatch.IActionHandler`1",
@@ -42,7 +48,7 @@ public sealed class HandlerDiscoverabilityAnalyzer : DiagnosticAnalyzer
 	/// Gets the supported diagnostics for this analyzer.
 	/// </summary>
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DiagnosticDescriptors.HandlerNotDiscoverable);
+		[DiagnosticDescriptors.HandlerNotDiscoverable];
 
 	/// <summary>
 	/// Initializes the analyzer context.
@@ -70,15 +76,34 @@ public sealed class HandlerDiscoverabilityAnalyzer : DiagnosticAnalyzer
 			}
 
 			var known = handlerInterfaces.ToImmutable();
-			start.RegisterSymbolAction(symbolContext => AnalyzeNamedType(symbolContext, known), SymbolKind.NamedType);
+
+			// A handler that implements IInvocableHandler has already taken the framework's own
+			// documented remedy: it supplies its invocation plan explicitly instead of relying on
+			// discovery. Warning it that discovery cannot find it is advice it has already acted on,
+			// and the only way to silence it would be a per-site suppression repeated forever.
+			// Null when the escape hatch is not referenced, in which case no type can implement it.
+			var invocable = start.Compilation.GetTypeByMetadataName(InvocableHandlerMetadataName);
+
+			start.RegisterSymbolAction(
+				symbolContext => AnalyzeNamedType(symbolContext, known, invocable),
+				SymbolKind.NamedType);
 		});
 	}
 
-	private static void AnalyzeNamedType(SymbolAnalysisContext context, ImmutableHashSet<INamedTypeSymbol> handlerInterfaces)
+	private static void AnalyzeNamedType(
+		SymbolAnalysisContext context,
+		ImmutableHashSet<INamedTypeSymbol> handlerInterfaces,
+		INamedTypeSymbol? invocableHandler)
 	{
 		var namedType = (INamedTypeSymbol)context.Symbol;
 
 		if (namedType.TypeKind != TypeKind.Class || namedType.IsAbstract || namedType.IsStatic || !IsOpenGeneric(namedType))
+		{
+			return;
+		}
+
+		// Already invocable without discovery, so the diagnostic has nothing to tell it.
+		if (invocableHandler is not null && ImplementsInvocableHandler(namedType, invocableHandler))
 		{
 			return;
 		}
@@ -95,6 +120,19 @@ public sealed class HandlerDiscoverabilityAnalyzer : DiagnosticAnalyzer
 				return;
 			}
 		}
+	}
+
+	private static bool ImplementsInvocableHandler(INamedTypeSymbol type, INamedTypeSymbol invocableHandler)
+	{
+		foreach (var iface in type.AllInterfaces)
+		{
+			if (SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, invocableHandler))
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private static bool IsOpenGeneric(INamedTypeSymbol type)

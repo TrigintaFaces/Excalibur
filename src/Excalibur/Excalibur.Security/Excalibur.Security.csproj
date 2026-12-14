@@ -38,6 +38,9 @@
     <ProjectReference Include="..\Excalibur.Compliance.Abstractions\Excalibur.Compliance.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The signing middleware type-tests a context item for a CloudEvent before it signs. It used to
+         reach the type transitively through the core messaging package, which no longer carries it. -->
+    <PackageReference Include="CloudNative.CloudEvents" />
     <!-- Argon2id password hashing -->
     <PackageReference Include="Konscious.Security.Cryptography.Argon2" />
     <!-- Validation -->

@@ -28,6 +28,7 @@ Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.Dispose() -> void
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.GetAllTenantsEntriesAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IEnumerable<Excalibur.Dispatch.InboxEntry!>!>
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.GetAllTenantsFailedEntriesAsync(int maxRetries, System.DateTimeOffset? olderThan, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IEnumerable<Excalibur.Dispatch.InboxEntry!>!>
+Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.GetAllTenantsRecoveryEntriesAsync(System.DateTimeOffset? olderThan, int batchSize, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IEnumerable<Excalibur.Dispatch.InboxEntry!>!>
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.GetAllTenantsStatisticsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.InboxStatistics!>
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.GetEntryAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.InboxEntry?>
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -36,6 +37,7 @@ Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.MarkFailedAsync(Excalibur.Dispatch.K
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.MarkFailedAsync(string! messageId, string! handlerType, string! errorMessage, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.InboxMarkFailedOutcome>
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.MarkProcessedAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.MarkProcessingAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
+Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.RecordRecoveryDispositionAsync(Excalibur.Dispatch.KeyedTenantPartition! tenant, string! messageId, string! handlerType, int expectedRetryCount, Excalibur.Dispatch.InboxRecoveryDisposition disposition, bool recordFailure, string! errorMessage, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<bool>
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.ReleaseAsync(string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.SupportsBackoffScheduling.get -> bool
 Excalibur.Inbox.CosmosDb.CosmosDbInboxStore.SupportsClaim.get -> bool

@@ -267,7 +267,7 @@ public sealed record PipelineOrderSubmitted(Guid OrderId) : DomainEvent
 /// <summary>
 /// Aggregate for pipeline scenario tests.
 /// </summary>
-[MessageName("PipelineOrder")]
+[StreamName("PipelineOrder")]
 public sealed class PipelineOrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<PipelineOrderLineItem> _lines = [];

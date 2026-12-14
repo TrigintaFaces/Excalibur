@@ -373,9 +373,19 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
-		await _stateStore
+		var outcome = await _stateStore
 			.SavePositionAsync(_options.ProcessorId, _options.ReplicationSlotName, position, cancellationToken)
 			.ConfigureAwait(false);
+
+		if (!CheckpointCovers(outcome))
+		{
+			// The store did not take this position and did not report one at or beyond it, so the WAL
+			// below this LSN is still the only copy of everything the stored position does not cover.
+			// Leaving the published position where it was means the next confirm offers a later LSN and
+			// supersedes this one; the changes are redelivered, which is what at-least-once promises.
+			LogCheckpointNotDurableSoWalRetained(position.LsnString, outcome.ToString());
+			return;
+		}
 
 		_confirmedPosition = position;
 
@@ -387,6 +397,34 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 
 		LogConfirmed(position.LsnString);
 	}
+
+	/// <summary>
+	/// Whether the durable checkpoint is known to COVER the position about to be released.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The durable checkpoint and the server's WAL retention are two independent durable facts, and
+	/// only one of them destroys data.</b> <c>SetReplicationStatus</c> lets the server discard WAL below
+	/// the acknowledged LSN, and that WAL is the only remaining copy of every change the stored
+	/// checkpoint does not already cover. So the acknowledgement may only advance on an answer that
+	/// establishes coverage.
+	/// </para>
+	/// <para>
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/> and <see cref="CdcPositionSaveOutcome.RefusedAsStale"/>
+	/// both establish it, for opposite reasons: the first wrote the position, the second declined because
+	/// something at or beyond it is already stored. <see cref="CdcPositionSaveOutcome.Contended"/> and
+	/// <see cref="CdcPositionSaveOutcome.Unknown"/> establish nothing — the contract states each must be
+	/// treated as not applied — so acknowledging on either releases the last copy of changes that would
+	/// then be skipped on the next restart, with the stored position still looking healthy.
+	/// </para>
+	/// <para>
+	/// Testing only for <see cref="CdcPositionSaveOutcome.Advanced"/> would be wrong in the other
+	/// direction: a second writer ahead on this consumer id makes every save a stale refusal, and WAL
+	/// would then be held indefinitely, which on PostgreSQL is a disk-space failure.
+	/// </para>
+	/// </remarks>
+	private static bool CheckpointCovers(CdcPositionSaveOutcome outcome)
+		=> outcome is CdcPositionSaveOutcome.Advanced or CdcPositionSaveOutcome.RefusedAsStale;
 
 	/// <summary>
 	/// Marks this processor as disposed.
@@ -804,9 +842,19 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 	{
 		var confirmed = new PostgresCdcPosition(commit.TransactionEndLsn);
 
-		await _stateStore
+		var outcome = await _stateStore
 			.SavePositionAsync(_options.ProcessorId, _options.ReplicationSlotName, confirmed, cancellationToken)
 			.ConfigureAwait(false);
+
+		// See CheckpointCovers: the acknowledgement below releases server WAL, and that WAL is the only
+		// remaining copy of whatever the stored checkpoint does not cover. An answer that establishes no
+		// coverage leaves both the published position and the WAL where they are, and the next commit
+		// boundary offers a later LSN that supersedes this one.
+		if (!CheckpointCovers(outcome))
+		{
+			LogCheckpointNotDurableSoWalRetained(confirmed.LsnString, outcome.ToString());
+			return;
+		}
 
 		_confirmedPosition = confirmed;
 		_replicationConnection!.SetReplicationStatus(commit.TransactionEndLsn);
@@ -1006,6 +1054,12 @@ public sealed partial class PostgresCdcProcessor : IPostgresCdcProcessor
 
 	[LoggerMessage(CdcPostgresEventId.CdcConfirmedPosition, LogLevel.Debug, "Confirmed position {Position}")]
 	private partial void LogConfirmed(string position);
+
+	[LoggerMessage(CdcPostgresEventId.CdcCheckpointNotDurableSoWalRetained, LogLevel.Warning,
+		"The checkpoint store did not confirm position {Position} (outcome {Outcome}), so the replication "
+		+ "slot was not acknowledged and the write-ahead log below that position is retained. The changes "
+		+ "will be redelivered. Repeated occurrences accumulate WAL on the server.")]
+	private partial void LogCheckpointNotDurableSoWalRetained(string position, string outcome);
 
 	[LoggerMessage(CdcPostgresEventId.CdcProcessorStopping, LogLevel.Information, "Stopping Postgres CDC processor")]
 	private partial void LogStopping();

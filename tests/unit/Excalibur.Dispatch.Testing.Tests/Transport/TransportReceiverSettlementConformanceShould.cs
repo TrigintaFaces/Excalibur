@@ -309,7 +309,7 @@ public sealed class TransportReceiverSettlementConformanceShould : TransportRece
 	{
 		if (!expired)
 		{
-			return new TransportReceivedMessage { Id = "invalid" };
+			return new TransportReceivedMessage { DeliveryId ="invalid" };
 		}
 		var seeded = CreateTestMessage("expired");
 		await SeedMessagesAsync(receiver, new[] { seeded });
@@ -371,7 +371,7 @@ public sealed class TransportReceiverSettlementConformanceShould : TransportRece
 		{
 			messages.Count.ShouldBe(2);
 			messages[0].ShouldNotBeSameAs(messages[1]);
-			messages[0].Id.ShouldBe(messages[1].Id, "delivery identity must not be inferred from public IDs");
+			messages[0].DeliveryId.ShouldBe(messages[1].DeliveryId, "delivery identity must not be inferred from public IDs");
 			_probe.FailureObservedBeforeHealthy.ShouldBeTrue();
 			_probe.Effects.Count(effect => ReferenceEquals(effect.Message, messages[1])).ShouldBe(1);
 			_probe.Effects.Count(effect => ReferenceEquals(effect.Message, messages[0])).ShouldBe(retry ? 1 : 0);
@@ -456,7 +456,7 @@ public sealed class TransportReceiverSettlementConformanceShould : TransportRece
 		{
 			foreach (var message in messages)
 			{
-				var delivery = CollapseIds ? new TransportReceivedMessage { Id = "same-public-id", Body = message.Body } : message;
+				var delivery = CollapseIds ? new TransportReceivedMessage { DeliveryId ="same-public-id", Body = message.Body } : message;
 				_incoming.Enqueue(delivery);
 				_valid.Add(delivery);
 			}

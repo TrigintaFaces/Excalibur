@@ -12,6 +12,47 @@ namespace Excalibur.Dispatch.Tests.Inbox;
 [Trait("Component", "Abstractions")]
 public sealed class InboxEntryShould
 {
+	[Theory]
+	[InlineData(InboxStatus.Processing, 7)]
+	[InlineData(InboxStatus.Processed, 7)]
+	[InlineData(InboxStatus.Failed, 8)]
+	[Trait("Pattern", "Inbox")]
+	public void ClearAnEarlierRecoveryOutcomeWhenAnOrdinaryTransitionStartsOrCompletesWork(
+		InboxStatus target, int expectedFailures)
+	{
+		var entry = new InboxEntry
+		{
+			MessageId = "retained-key",
+			HandlerType = "retained-handler",
+			Status = InboxStatus.Failed,
+			RetryCount = 7,
+			RecoveryDisposition = InboxRecoveryDisposition.DeadLetterAcknowledged,
+			Payload = [42, 13],
+		};
+
+		switch (target)
+		{
+			case InboxStatus.Processing:
+				entry.MarkProcessing();
+				break;
+			case InboxStatus.Processed:
+				entry.MarkProcessed();
+				break;
+			case InboxStatus.Failed:
+				entry.MarkFailed("new failure");
+				break;
+			default:
+				throw new ArgumentOutOfRangeException(nameof(target));
+		}
+
+		entry.Status.ShouldBe(target);
+		entry.RecoveryDisposition.ShouldBe(InboxRecoveryDisposition.None);
+		entry.RetryCount.ShouldBe(expectedFailures);
+		entry.MessageId.ShouldBe("retained-key");
+		entry.HandlerType.ShouldBe("retained-handler");
+		entry.Payload.ShouldBe([42, 13]);
+	}
+
 	/// <remarks>
 	/// Every inbox store persists a dedicated correlation field alongside the metadata bag, and every store
 	/// builds its entry from this constructor. The writers that produce the bag put the correlation id in

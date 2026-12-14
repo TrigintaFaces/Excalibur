@@ -71,9 +71,33 @@ public sealed class N00ucuLiveTenantBridgeProof
 	// produced a "succeeded, zero handlers invoked" no-op). IEventHandler<T> has no context parameter,
 	// so the handler reads the context it is handed as a parameter, which is what a handler on the
 	// default container does: that container registers no ambient accessor.
+	//
+	// BOTH handlers here also implement IInvocableHandler, and that is load-bearing rather than
+	// incidental. Generated invoker code is a separate file in the same assembly, and C# gives it no way
+	// to name a type private to another type unless the container is partial -- so the generator SKIPS
+	// these two and LocalMessageBus's constructor refuses to compose a bus with an unbacked handler.
+	// IInvocableHandler is the documented public escape hatch for exactly this case
+	// (HandlerInvokerRegistry.Manual.cs synthesises a capability plan from it on demand, which is also
+	// the third remedy the framework's own exception text offers). Deliberately NOT fixed by making the
+	// handlers accessible: a private nested handler is the condition that exercises the generator's skip
+	// path, so widening them would make these arms pass for the wrong reason and leave that path untested.
+	// InvokeAsync forwards the context it is HANDED, never a fresh one -- the context is the whole subject
+	// of these tests.
 	private sealed class TimeoutFiredHandler(Capture capture, IDispatcher dispatcher)
-		: IEventHandler<TimeoutFiredEvent>
+		: IEventHandler<TimeoutFiredEvent>, IInvocableHandler
 	{
+		public async ValueTask<object?> InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(message);
+			if (message is not TimeoutFiredEvent timeoutFired)
+			{
+				throw new InvalidOperationException($"{nameof(TimeoutFiredHandler)} does not support '{message.GetType()}'.");
+			}
+
+			await HandleAsync(timeoutFired, context, cancellationToken).ConfigureAwait(false);
+			return null;
+		}
+
 		public async ValueTask HandleAsync(TimeoutFiredEvent eventMessage, IMessageContext messageContext, CancellationToken cancellationToken)
 		{
 			capture.TimeoutHandlerInvoked = true;
@@ -97,8 +121,20 @@ public sealed class N00ucuLiveTenantBridgeProof
 	}
 
 	private sealed class FollowUpHandler(Capture capture)
-		: IEventHandler<FollowUpEvent>
+		: IEventHandler<FollowUpEvent>, IInvocableHandler
 	{
+		public async ValueTask<object?> InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(message);
+			if (message is not FollowUpEvent followUp)
+			{
+				throw new InvalidOperationException($"{nameof(FollowUpHandler)} does not support '{message.GetType()}'.");
+			}
+
+			await HandleAsync(followUp, context, cancellationToken).ConfigureAwait(false);
+			return null;
+		}
+
 		public ValueTask HandleAsync(FollowUpEvent eventMessage, IMessageContext messageContext, CancellationToken cancellationToken)
 		{
 			capture.FollowUpHandlerInvoked = true;

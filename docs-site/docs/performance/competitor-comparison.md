@@ -20,6 +20,89 @@ We disclose our affiliation with this framework and provide methodology and raw 
 reproduction and independent review. **Measure your own workload before choosing a framework.**
 :::
 
+:::info Latency figures are bound to a runtime patch; allocation figures are not
+
+Every figure on this page names the runtime it was taken on, and **none is labelled "current"** — because
+on this evidence that word expires without announcing it. The tables below measured MediatR 12.5.0, the
+same pinned version running unchanged code, across two runtimes:
+
+- its **latency moved by up to 35%** between .NET 10.0.12 and 10.0.15;
+- its **allocation was byte-identical** in both.
+
+So the two axes decay differently, and that is the practical rule for reading this page:
+
+| Axis | Durability | How to read a figure here |
+|---|---|---|
+| **Allocation** (`B`, `B/op`) | **Durable across runtime patches** | Usable as stated, on any 10.x patch |
+| **Latency** (`ns`, `µs`, `ms`) | **Bound to the runtime patch named beside it** | Compare only against figures from the same runtime |
+
+A figure's date tells you when; its runtime tells you whether it is comparable to yours. **Never compare
+latency across two epochs on this page** — that difference is the runtime, not this framework, and the
+page says so at each table. Allocation you may compare freely.
+:::
+
+## Native AOT: dispatch cost, startup and size
+
+**These are the Native AOT figures.** They come from two separate projects, neither of which references a
+competitor framework — the peers compared in the managed tables further down cannot be published
+ahead-of-time at all, which is why every comparative table on this page is managed-JIT only. Read the
+absence of an AOT *comparison* as a property of the peers, not as an absence of AOT measurement.
+
+### Dispatch cost under Native AOT against the JIT — 25 November 2026
+
+From `tests/harnesses/TypedDispatchAotProbe`, which carries no competitor references and refuses to run
+its checks unless dynamic code is disabled. Windows 11 x64, .NET 10, three runs each on a loaded machine
+(other builds were running), typed query dispatch:
+
+| | Native AOT | JIT (same project) |
+|---|---:|---:|
+| Bytes allocated per dispatch | 264 | 264 |
+| Mean per dispatch, one loop of 10,000 after 1,000 warm-up | 293–332 ns | 2,280–2,995 ns |
+| `Main` to first completed dispatch | 3.5–6.9 ms | 173–365 ms |
+
+Allocation per dispatch is identical under both. The JIT timing loop is short enough to run largely before
+tiered compilation reaches optimized code, so **the JIT column describes a cold process, not steady-state
+JIT throughput** — the managed tables below are the steady-state figures.
+
+:::caution The JIT column's runtime patch is unrecorded
+This run recorded SDK 10.0.404 but **not** the runtime patch. For the Native AOT column that does not
+matter: an AOT-published binary links its runtime statically, so there is no shared runtime patch for the
+figure to depend on. For the **JIT** column it matters entirely — by the rule stated at the top of this
+page, a latency figure is only comparable to figures from the same runtime, and this one's epoch was never
+written down. Treat the JIT column as an order-of-magnitude contrast with the AOT column, not as a figure
+comparable to the dated tables below. We would rather say the epoch is unrecorded than guess it.
+:::
+
+```powershell
+dotnet publish tests/harnesses/TypedDispatchAotProbe/TypedDispatchAotProbe.csproj -c Release -r win-x64 -p:BuildExamplesAndTests=true -o artifacts/typed-dispatch-aot
+./artifacts/typed-dispatch-aot/TypedDispatchAotProbe.exe --measure-only
+```
+
+:::caution Use `--measure-only` for any allocation figure
+The probe has two modes and they exercise different paths. With no arguments it checks the generated typed
+plan only and reports a far lower per-dispatch allocation; `--measure-only` reports the shipped invoker,
+which is the 264 B above. Quoting the no-argument number understates allocation by more than tenfold.
+:::
+
+### Executable size and cold start — 24 November 2026
+
+From the `samples/10-aot/HelloAot` sample (one event, one handler, generated registration), published for
+`win-x64` with .NET SDK 10.0.404 and run 15 times on one Windows 11 developer machine that was also
+running other builds:
+
+| Build | Executable | Process start to first dispatch | Launch to exit |
+|---|---:|---:|---:|
+| Native AOT | 6.7 MB, self-contained | median 78 ms (min 43) | median 303 ms (min 183) |
+| JIT, framework-dependent | 4 MB plus the shared runtime | median 437 ms (min 353) | median 866 ms (min 457) |
+
+**What is not measured on this axis:** Linux, a cloud function host, memory, sustained Native AOT
+throughput, AOT percentile SLOs, and any Native AOT comparison against another framework. Both tables are
+single-machine observations on a loaded machine, not guarantees — measure your own workload.
+
+For which packages publish cleanly under trimming and AOT, see
+[AOT compatibility](../advanced/aot-compatibility.md); for setup, the
+[Native AOT guide](../advanced/native-aot.md).
+
 ## Reading these results with newer component measurements
 
 The tables below retain their original source and runtime epochs. They do not describe
@@ -29,7 +112,7 @@ WarmPath fixture and supports a scoped before/after finding only. It cannot repl
 typed-query rows or establish a current competitive ranking. The linked report records
 commands, source hashes, uncertainty, raw evidence and separate NativeAOT correctness checks.
 
-## Current observations, 2 December 2026
+## Observations on .NET 10.0.15 — 2 December 2026 {/* #current-observations-2-december-2026 */}
 
 Three independent `MediatRWarmPathComparisonBenchmarks` processes per fixture. BenchmarkDotNet 0.15.8,
 warm-path job, in-process emit toolchain; .NET 10.0.15 / SDK 10.0.404, x64 RyuJIT, Intel Core i9-14900K,
@@ -80,7 +163,8 @@ not stable latency. Both handlers discard dummy arithmetic. Dispatch returns an
 `IMessageResult`, while MediatR returns `Unit`. Completion controls verified
 128 original calls and 28 rejecting checks; they do not prove useful work or
 message delivery. Different epochs prevent a causal improvement or regression
-claim. No actual NativeAOT timing or general competitive ranking is established.
+claim, and these managed-JIT rows establish no general competitive ranking. They contain no Native
+AOT timing: those figures are measured separately and published at the top of this page.
 Full provenance and process details: repository report
 `docs/performance/hot-command-comparison-2026-10-19.md`.
 
@@ -103,8 +187,8 @@ MediatR has lower observed latency and allocation in this fixture. Dispatch retu
 an `IMessageResult<int>` envelope, while MediatR returns an integer. Both peers are
 slower than the earlier isolated-marker experiment below. Different source/fixture
 epochs and shared timing movement prevent a causal regression or improvement claim.
-Allocation stayed unchanged. No stable latency, general ranking or actual NativeAOT
-performance is established.
+Allocation stayed unchanged. These rows establish no stable latency and no general ranking, and
+they contain no Native AOT timing — see the Native AOT figures at the top of this page.
 
 Four separate controls for that October 19 runtime verified 256 original calls, sixteen input
 probes and 48 rejecting checks. Independent review rehashed 6,754 inputs and checked
@@ -163,8 +247,9 @@ claimed. The change also passed 2,102 Abstractions tests and a focused Native AO
 ### Scope of these measurements
 
 These are warm, in-process, single-operation fixtures with trivial command completion and query arithmetic. They measure the cost of
-the dispatch machinery. They are **not** cold-start figures, Native AOT figures, sustained
-throughput, or percentile SLOs.
+the dispatch machinery. They are **not** sustained throughput or percentile SLOs, and they are not
+cold-start or Native AOT figures — for those, see the
+[Native AOT figures](#native-aot-dispatch-cost-startup-and-size) at the top of this page.
 
 Per-process values, iteration counts, retained warnings and source verification are recorded in
 `docs/performance/hot-command-comparison-2026-10-17.md` and
@@ -183,7 +268,8 @@ Both methods construct the original query and return `246`. MassTransit's per-ca
 construction remains inside its measured method. This is a separate fixture from the MediatR
 query table above. Two MassTransit processes were bimodal; these are dated observations, with no
 stable ratio, general ranking or before/after improvement established. Earlier failures remain
-recorded. Actual NativeAOT performance is unverified.
+recorded. This fixture is managed-JIT only and contains no Native AOT timing; for the Native AOT
+figures see the top of this page.
 
 Per-process results, exact workload, independent source/semantic checks and retained warnings:
 `docs/performance/hot-masstransit-query-comparison-2026-10-19.md` in the repository.

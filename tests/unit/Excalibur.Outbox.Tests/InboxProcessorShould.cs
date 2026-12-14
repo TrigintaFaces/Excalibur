@@ -403,9 +403,13 @@ public sealed class InboxProcessorShould : UnitTestBase
 				A<Exception?>._,
 				A<IDictionary<string, string>?>._))
 			.MustHaveHappenedOnceExactly();
-		A.CallTo(() => scenario.InboxStore.MarkFailedAsync(
+		A.CallTo(() => ((IInboxStoreAdmin)scenario.InboxStore).RecordRecoveryDispositionAsync(
+				KeyedTenantPartition.Untenanted,
 				"inbox-dlq",
 				FixtureHandlerType,
+				0,
+				InboxRecoveryDisposition.DeadLetterAcknowledged,
+				true,
 				A<string>.That.Contains("Moved to DLQ: Max retries exceeded"),
 				A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
@@ -529,7 +533,7 @@ public sealed class InboxProcessorShould : UnitTestBase
 	{
 		// bd-v9jq1a AC-1 (Inbox CB-open pre-check, non-vacuity): a transient circuit-breaker-OPEN must leave
 		// the entry FOR RETRY via the no-increment IInboxStoreAdmin.MarkFailedAsync(retryCount) overload
-		// (re-admitted by GetAllTenantsFailedEntriesAsync once the breaker recovers), NEVER dead-letter it. RED on
+		// (re-admitted by GetAllTenantsRecoveryEntriesAsync once the breaker recovers), NEVER dead-letter it. RED on
 		// pre-fix (pre-fix routed CB-open straight to the DLQ → bulk loss). Flipped broken-behavior cert (NFR-6).
 		// Arrange
 		await using var scenario = await CreateOpenCircuitDispatchScenarioAsync("inbox-open-circuit");
@@ -711,9 +715,13 @@ public sealed class InboxProcessorShould : UnitTestBase
 				A<Exception?>._,
 				A<IDictionary<string, string>?>._))
 			.MustHaveHappenedOnceExactly();
-		A.CallTo(() => scenario.InboxStore.MarkFailedAsync(
+		A.CallTo(() => ((IInboxStoreAdmin)scenario.InboxStore).RecordRecoveryDispositionAsync(
+				KeyedTenantPartition.Untenanted,
 				"inbox-bad-metadata",
 				FixtureHandlerType,
+				0,
+				InboxRecoveryDisposition.DeadLetterAcknowledged,
+				true,
 				A<string>.That.Contains("Moved to DLQ: Max retries exceeded"),
 				A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
@@ -1194,8 +1202,11 @@ public sealed class InboxProcessorShould : UnitTestBase
 	private static IInboxStore CreateInboxStore(InboxEntry entry)
 	{
 		var inboxStore = A.Fake<IInboxStore>(o => o.Implements<IInboxStoreAdmin>());
-		_ = A.CallTo(() => ((IInboxStoreAdmin)inboxStore).GetAllTenantsFailedEntriesAsync(
-				A<int>._,
+		A.CallTo(() => ((IInboxStoreAdmin)inboxStore).RecordRecoveryDispositionAsync(
+				A<KeyedTenantPartition>._, A<string>._, A<string>._, A<int>._,
+				A<InboxRecoveryDisposition>._, A<bool>._, A<string>._, A<CancellationToken>._))
+			.Returns(new ValueTask<bool>(true));
+		_ = A.CallTo(() => ((IInboxStoreAdmin)inboxStore).GetAllTenantsRecoveryEntriesAsync(
 				A<DateTimeOffset?>._,
 				A<int>._,
 				A<CancellationToken>._))

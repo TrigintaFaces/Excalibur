@@ -104,7 +104,7 @@ public sealed class ServiceBusReceiverSettlementConformanceShould
 			{
 				AssertReceipt(messages[0], 0);
 				AssertReceipt(messages[1], 1);
-				messages[0].Id.ShouldBe(messages[1].Id);
+				messages[0].DeliveryId.ShouldBe(messages[1].DeliveryId);
 				AssertEffect(0, action);
 				AssertEffect(1, MessageAction.Acknowledge);
 				SettlementCalls().ShouldBe(2);

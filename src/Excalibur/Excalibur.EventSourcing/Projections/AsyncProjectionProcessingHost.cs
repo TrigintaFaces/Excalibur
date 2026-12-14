@@ -451,7 +451,7 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
             var indices = group.ToArray();
             var members = indices.Select(i => registrations[i]).ToArray();
             var expectations = indices.Select(i => expectedAt[i]).ToArray();
-            var page = await ProcessCursorGroupAsync(query, members, expectations, indices.Select(i => bindings[i]).ToArray(), destinations,
+            var page = await ProcessCursorGroupAsync(query, members, expectations, [.. indices.Select(i => bindings[i])], destinations,
                 group.Key, options, target, cancellationToken).ConfigureAwait(false);
             applied += page.Applied;
             failed.UnionWith(page.Failed);
@@ -1047,6 +1047,32 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
 			{
 				await tasks[j].ConfigureAwait(false);
 			}
+			catch (ProjectionContentionException contention)
+			{
+				// CONTENTION IS NOT A FAULT, AND THIS ARM EXISTS SO THE TWO STOP BEING THE SAME EVENT.
+				// Another writer advanced this projection between our read and our write. Nothing is
+				// lost and nothing is broken: the batch is redelivered below by the SAME halt that a
+				// real fault triggers, and the fold is recomputed from the current state.
+				//
+				// So faulted[j] is set identically -- the checkpoint must not advance past events this
+				// fold did not commit, and that requirement does not care why the write was refused.
+				// What differs is everything an operator sees. It is logged at Warning without a stack
+				// trace, counted on its own instrument, and NOT recorded against projection health,
+				// because a consumer running more than one projection host is in a supported
+				// deployment and must not be told their read model is unhealthy for using it.
+				faulted[j] = true;
+				var projectionName = registrations[j].ProjectionType.Name;
+				LogAsyncProjectionContested(projectionName, contention.Message);
+
+				try
+				{
+					_observability?.RecordContention(projectionName);
+				}
+				catch
+				{
+					// Swallow -- metrics must not affect projection pipeline
+				}
+			}
 #pragma warning disable CA1031 // Catch general exceptions -- partial failure; log, record, and report to halt the batch
 			catch (Exception ex)
 #pragma warning restore CA1031
@@ -1189,6 +1215,16 @@ internal sealed partial class AsyncProjectionProcessingHost : BackgroundService,
 	[LoggerMessage(EventSourcingEventId.AsyncProjectionDispatchError, LogLevel.Error,
 		"Error dispatching events to async projection {ProjectionName}.")]
 	private partial void LogAsyncProjectionDispatchError(string projectionName, Exception ex);
+
+	// NO Exception PARAMETER, DELIBERATELY. Passing one makes the logger render a stack trace, and a
+	// stack trace is what made routine contention read as a crash in a consumer's log. The refusal's
+	// own message already carries the attempted and stored positions, which is the whole of the
+	// diagnostic value here; the frames that produced it are identical every time.
+	[LoggerMessage(EventSourcingEventId.AsyncProjectionContested, LogLevel.Warning,
+		"Another writer advanced projection {ProjectionName} first, so this fold was discarded and "
+		+ "will be recomputed when the batch is redelivered. No events are lost. A sustained rate "
+		+ "means more hosts are running a background projection cursor than intended. {Detail}")]
+	private partial void LogAsyncProjectionContested(string projectionName, string detail);
 
 	[LoggerMessage(EventSourcingEventId.AsyncProjectionHostError, LogLevel.Error,
 		"Async projection processing host encountered an error.")]

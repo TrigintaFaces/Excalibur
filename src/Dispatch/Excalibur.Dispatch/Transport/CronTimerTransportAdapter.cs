@@ -666,6 +666,20 @@ public sealed partial class CronTimerTransportAdapter : ITransportAdapter, ITran
 
 		try
 		{
+			// DELIBERATELY NOT the inbound-receive context the broker adapters build, and the two terms
+			// missing from it are missing on purpose. Recorded here because the next sweep will otherwise
+			// read this adapter and the in-memory one as one cluster and get this one wrong.
+			//
+			// No ambient tenant fallback. A trigger is SELF-GENERATED: there is no sender and no wire, so
+			// the ambient tenant here is whatever async flow the firing loop happens to sit in -- the
+			// hosted service's own, an accident of where it was started. Stamping that would attribute a
+			// tenant to a message that has none, which is the fabrication the fallback exists to avoid.
+			// A schedule that is per-tenant carries its tenant in its own registration, not in the
+			// timer's call stack.
+			//
+			// No inbound MessageDirection. The trigger did not arrive from outside the process, so
+			// middleware that verifies or refuses inbound traffic must not apply to it. Marking it inbound
+			// is the statement that would be false.
 			var context = new MessageContext(message, _serviceProvider)
 			{
 				MessageId = messageId,

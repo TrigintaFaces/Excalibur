@@ -114,7 +114,7 @@ async Task DispatchReceivedAsync(string accountId, long offset, decimal amount)
 	// partition offset the same way KafkaTransportReceiver populates it in production.
 	var received = new TransportReceivedMessage
 	{
-		Id = Guid.NewGuid().ToString(),
+		DeliveryId = Guid.NewGuid().ToString(),
 		MessageGroupId = accountId,
 		ProviderData = { [TransportOrderingMetadata.KafkaOffsetKey] = offset },
 	};

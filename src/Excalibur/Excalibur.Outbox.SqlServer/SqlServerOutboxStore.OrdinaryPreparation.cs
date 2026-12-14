@@ -234,7 +234,34 @@ public sealed partial class SqlServerOutboxStore
 			}
 			catch (Exception ex) when (TryGetDuplicateKeyViolation(ex, out _))
 			{
-				// A legacy row or another constraint can collide without an authoritative witness.
+				// KNOWN DEFECT, and this Unknown is the defect rather than a conservative choice. It is
+				// permanent whenever the collision is durable: retention cleanup removes a receipt once its
+				// admission deadline passes, whatever became of the message, while a row is removed only
+				// once it is SENT -- so an unsent row outlives its own witness. Re-staging then lands here,
+				// answers Unknown, and answers Unknown on every retry. A reconciler halts on a refusal by
+				// design, so its checkpoint never advances past that event and every later event is behind
+				// it. Single tenant, framework-minted id (the message id IS the event id), default
+				// configuration. Nothing was committed when this is reached: the two catches above claim
+				// the established and commit-dispatched cases first.
+				//
+				// THE RULED FIX IS ROLLBACK-AND-PROBE, and it is NOT implemented here:
+				//   roll back and dispose, open a fresh Serializable transaction -- the pattern this file
+				//   already uses above to upgrade the floor lock -- then SELECT TenantId WHERE Id = @id and
+				//   answer from what was read: absent -> Unknown (the identity is free, so the next attempt
+				//   inserts: transient, not a stall); this tenant -> Conflict, which a reconciler accepts as
+				//   evidence the row is there; another tenant -> IdentityNotAvailable, terminal, and the
+				//   reconciler must halt AND dead-letter or signal rather than retry.
+				// The probe also makes the TryGetDuplicateKeyViolation conflation harmless on this path:
+				// that predicate matches SQL Server's generic 2627/2601 without inspecting which constraint
+				// fired, and a probe that finds no row at this id correctly answers Unknown.
+				//
+				// WHY IT IS NOT DONE HERE: Conflict is ACCEPTED by the reconciler, which then advances its
+				// checkpoint. A probe that reports Conflict on evidence it did not really establish would
+				// convert this liveness defect into a SAFETY one -- an obligation discharged that was never
+				// fulfilled. Getting the rollback and the fresh transaction right needs a real server to
+				// verify, and the equivalent fix IS implemented and RED-proven in the in-memory store, so
+				// the two providers currently diverge. That divergence is recorded in the outbox
+				// ARCHITECTURE.md rather than left for someone to discover.
 				return OutboxStageResult.Unknown;
 			}
 		}

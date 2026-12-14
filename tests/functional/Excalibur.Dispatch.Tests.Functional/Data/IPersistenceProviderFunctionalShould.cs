@@ -60,12 +60,10 @@ public sealed class IPersistenceProviderFunctionalShould : IAsyncLifetime
 		_services = CreateServices(_fixture.ConnectionString);
 		_provider = (SqlServerProvider)_services.GetRequiredService<ISqlPersistenceProvider>();
 
-		var persistenceOptions = new SqlServerPersistenceOptions
-		{
-			ConnectionString = _fixture.ConnectionString,
-			Security = { TrustServerCertificate = true }
-		};
-		await _provider.InitializeAsync(persistenceOptions, CancellationToken.None);
+		// The connection string reaches the provider through CreateServices above, which is the only
+		// place it can come from now: InitializeAsync no longer takes options. The object this arm used
+		// to build and pass here was re-supplying what the container had already given the provider.
+		await _provider.InitializeAsync(CancellationToken.None);
 
 		// Create a unique test table for each test class instance
 		_testTableName = $"TestTable_{Guid.NewGuid():N}";
@@ -296,12 +294,7 @@ public sealed class IPersistenceProviderFunctionalShould : IAsyncLifetime
 		// Arrange
 		using var services = CreateServices(_fixture.ConnectionString);
 		var provider = (SqlServerProvider)services.GetRequiredService<ISqlPersistenceProvider>();
-		var persistenceOptions = new SqlServerPersistenceOptions
-		{
-			ConnectionString = _fixture.ConnectionString,
-			Security = { TrustServerCertificate = true }
-		};
-		await provider.InitializeAsync(persistenceOptions, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 
 		// Act
 		await provider.DisposeAsync();

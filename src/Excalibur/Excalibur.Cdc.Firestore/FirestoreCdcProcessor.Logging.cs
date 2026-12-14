@@ -31,6 +31,11 @@ public sealed partial class FirestoreCdcProcessor
 		"Confirming position for processor '{ProcessorName}'")]
 	private partial void LogConfirmingPosition(string processorName);
 
+	[LoggerMessage(DataFirestoreEventId.CdcCheckpointNotAdvanced, LogLevel.Warning,
+		"The checkpoint store did not advance processor '{ProcessorName}' to the offered position (outcome "
+		+ "{Outcome}), so the published position was left where it was and these changes will be redelivered.")]
+	private partial void LogCheckpointNotAdvanced(string processorName, string outcome);
+
 	[LoggerMessage(DataFirestoreEventId.CdcProcessingError, LogLevel.Error,
 		"Error processing change for processor '{ProcessorName}' document '{DocumentId}'")]
 	private partial void LogProcessingError(string processorName, string documentId, Exception ex);

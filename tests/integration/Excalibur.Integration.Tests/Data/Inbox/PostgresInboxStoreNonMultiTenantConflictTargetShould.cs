@@ -179,6 +179,8 @@ public sealed class PostgresInboxStoreNonMultiTenantConflictTargetShould
 				last_error       TEXT          NULL,
 				retry_count      INT           NOT NULL DEFAULT 0,
 				last_attempt_at  TIMESTAMPTZ   NULL,
+				recovery_disposition INTEGER NOT NULL DEFAULT 0,
+				lease_token VARCHAR(32) NULL,
 				lease_expires_at TIMESTAMPTZ   NULL,
 				correlation_id   VARCHAR(255)  NULL,
 				source           VARCHAR(255)  NULL,

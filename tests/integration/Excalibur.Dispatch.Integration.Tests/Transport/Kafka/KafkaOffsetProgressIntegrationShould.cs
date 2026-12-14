@@ -69,7 +69,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using (var first = CreateReceiver(topic, group, out var consumer))
 		{
 			var batch = await ReceiveAtLeastAsync(first, 2);
-			batch.Select(m => m.Id).ShouldBe(["m0", "m2"]);
+			batch.Select(m => m.DeliveryId).ShouldBe(["m0", "m2"]);
 			consumer.Close(); // a close, not a commit: EnableAutoCommit is off and nothing was stored
 		}
 
@@ -77,7 +77,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var redelivered = await ReceiveAtLeastAsync(second, 1);
 
-		redelivered.Select(m => m.Id).ShouldContain("m0");
+		redelivered.Select(m => m.DeliveryId).ShouldContain("m0");
 	}
 
 	[Fact]
@@ -101,7 +101,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		var remaining = await ReceiveAtLeastAsync(second, 1);
 
 		// m0 is settled and m1 is terminal, so only m2 is left. Neither of the first two comes back.
-		remaining.Select(m => m.Id).ShouldBe(["m2"]);
+		remaining.Select(m => m.DeliveryId).ShouldBe(["m2"]);
 	}
 
 	// ---- Out-of-order acknowledgment ----
@@ -126,7 +126,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var redelivered = await ReceiveAtLeastAsync(second, 3);
 
-		redelivered.Select(m => m.Id).ShouldBe(["m0", "m1", "m2"]);
+		redelivered.Select(m => m.DeliveryId).ShouldBe(["m0", "m1", "m2"]);
 	}
 
 	[Fact]
@@ -151,7 +151,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var remaining = await ReceiveAtLeastAsync(second, 1);
 
-		remaining.Select(m => m.Id).ShouldBe(["m3"]);
+		remaining.Select(m => m.DeliveryId).ShouldBe(["m3"]);
 	}
 
 	// ---- Rejection without requeue is terminal only with a dead-letter destination, and still bound by the prefix ----
@@ -181,7 +181,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var redelivered = await ReceiveAtLeastAsync(second, 2);
 
-		redelivered.Select(m => m.Id).ShouldBe(["m0", "m1"]);
+		redelivered.Select(m => m.DeliveryId).ShouldBe(["m0", "m1"]);
 	}
 
 	[Fact]
@@ -206,7 +206,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var redelivered = await ReceiveAtLeastAsync(second, 1);
 
-		redelivered.Select(m => m.Id).ShouldBe(["m1"], "LIVENESS: the acknowledged record advances, the refused one comes back");
+		redelivered.Select(m => m.DeliveryId).ShouldBe(["m1"], "LIVENESS: the acknowledged record advances, the refused one comes back");
 	}
 
 	// ---- Requeue retries inside the same healthy consumer ----
@@ -227,7 +227,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 
 		var retry = await ReceiveAtLeastAsync(receiver, 1);
 
-		retry.Select(m => m.Id).ShouldBe(["m0"]);
+		retry.Select(m => m.DeliveryId).ShouldBe(["m0"]);
 	}
 
 	[Fact]
@@ -245,7 +245,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 			await first.RejectAsync(batch[0], "transient", requeue: true, TestContext.Current.CancellationToken);
 
 			var retry = await ReceiveAtLeastAsync(first, 1);
-			retry.Select(m => m.Id).ShouldBe(["m0"]); // only the requeued one replays, not the settled m1
+			retry.Select(m => m.DeliveryId).ShouldBe(["m0"]); // only the requeued one replays, not the settled m1
 			await first.AcknowledgeAsync(retry[0], TestContext.Current.CancellationToken);
 			consumer.Close();
 		}
@@ -255,7 +255,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var remaining = await ReceiveAtLeastAsync(second, 1);
 
-		remaining.Select(m => m.Id).ShouldBe(["m2"]);
+		remaining.Select(m => m.DeliveryId).ShouldBe(["m2"]);
 	}
 
 	// ---- Injected assignment-generation transition with real broker offset observations ----
@@ -301,7 +301,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var redelivered = await ReceiveAtLeastAsync(second, 1);
 
-		redelivered.Select(m => m.Id).ShouldBe(["m1"]);
+		redelivered.Select(m => m.DeliveryId).ShouldBe(["m1"]);
 	}
 
 	[Fact]
@@ -338,7 +338,7 @@ public sealed class KafkaOffsetProgressIntegrationShould
 		await using var second = CreateReceiver(topic, group, out _);
 		var remaining = await ReceiveAtLeastAsync(second, 1);
 
-		remaining.Select(m => m.Id).ShouldBe(["m2"]);
+		remaining.Select(m => m.DeliveryId).ShouldBe(["m2"]);
 	}
 
 	// ---- Helpers ----

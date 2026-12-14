@@ -421,6 +421,24 @@ namespace Excalibur.Compliance {
         }
 
         /// <summary>
+        ///   Looks up a localized string similar to Backup integrity check failed: the unwrapped key material does not match the recorded key hash..
+        /// </summary>
+        internal static string InMemoryMasterKeyBackupService_BackupKeyHashMismatch {
+            get {
+                return ResourceManager.GetString("InMemoryMasterKeyBackupService_BackupKeyHashMismatch", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Backup integrity check failed: the encrypted key material could not be unwrapped, so the backup is not recoverable..
+        /// </summary>
+        internal static string InMemoryMasterKeyBackupService_BackupMaterialUndecryptable {
+            get {
+                return ResourceManager.GetString("InMemoryMasterKeyBackupService_BackupMaterialUndecryptable", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to Custodian IDs count must match total shares..
         /// </summary>
         internal static string InMemoryMasterKeyBackupService_CustodianIdsCountMismatch {
@@ -471,6 +489,15 @@ namespace Excalibur.Compliance {
         internal static string InMemoryMasterKeyBackupService_KeyHashVerificationFailedAfterReconstruction {
             get {
                 return ResourceManager.GetString("InMemoryMasterKeyBackupService_KeyHashVerificationFailedAfterReconstruction", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to No key material is held for key '{0}', so a backup of it cannot be produced..
+        /// </summary>
+        internal static string InMemoryMasterKeyBackupService_KeyMaterialUnavailable {
+            get {
+                return ResourceManager.GetString("InMemoryMasterKeyBackupService_KeyMaterialUnavailable", resourceCulture);
             }
         }
 

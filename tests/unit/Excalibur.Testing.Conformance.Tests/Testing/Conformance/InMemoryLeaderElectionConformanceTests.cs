@@ -129,6 +129,26 @@ public sealed class InMemoryLeaderElectionConformanceTests : LeaderElectionConfo
 
 	#endregion Property Tests
 
+	#region Health Reporting Tests
+
+	[Fact]
+	public Task UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState_Test() =>
+		UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState();
+
+	[Fact]
+	public Task UpdateHealth_AppliedShouldMeanTheReportIsObservable_Test() =>
+		UpdateHealth_AppliedShouldMeanTheReportIsObservable();
+
+	[Fact]
+	public Task UpdateHealth_AfterDispose_ShouldThrowObjectDisposed_Test() =>
+		UpdateHealth_AfterDispose_ShouldThrowObjectDisposed();
+
+	[Fact]
+	public Task UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy_Test() =>
+		UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy();
+
+	#endregion Health Reporting Tests
+
 	#region Suite Wiring
 
 	/// <summary>

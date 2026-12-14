@@ -219,6 +219,8 @@ public sealed class SqlServerInboxStoreTenantIsolationShould : IClassFixture<Sql
 				[LastError]        NVARCHAR(MAX)  NULL,
 				[RetryCount]       INT            NOT NULL DEFAULT 0,
 				[LastAttemptAt]    DATETIMEOFFSET NULL,
+				RecoveryDisposition INT NOT NULL DEFAULT 0,
+				[LeaseToken] VARCHAR(32) COLLATE Latin1_General_BIN2 NULL,
 				[NextAttemptAt]    DATETIMEOFFSET NULL,
 				[CorrelationId]    NVARCHAR(255)  NULL,
 				[TenantId]         NVARCHAR(64) COLLATE Latin1_General_BIN2 NOT NULL,

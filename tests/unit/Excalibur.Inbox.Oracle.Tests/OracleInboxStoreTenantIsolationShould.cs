@@ -164,6 +164,8 @@ public sealed class OracleInboxStoreTenantIsolationShould
 				LastError          VARCHAR2(4000),
 				RetryCount         NUMBER(10)     DEFAULT 0        NOT NULL,
 				LastAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
+				RecoveryDisposition NUMBER(10) DEFAULT 0 NOT NULL,
+				LeaseToken VARCHAR2(32) NULL,
 				NextAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
 				LeaseExpiresAtUtc  TIMESTAMP(7) WITH TIME ZONE,
 				CorrelationId      VARCHAR2(255),

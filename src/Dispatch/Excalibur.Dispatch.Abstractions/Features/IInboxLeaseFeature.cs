@@ -28,9 +28,10 @@ namespace Excalibur.Dispatch.Features;
 /// and a completion both surface as a successful dispatch.
 /// </para>
 /// <para>
-/// The term is an admission credential here, not merely an identity, so a store whose lease term is
-/// predictable — a timestamp, an expiry, a counter — does not meet the contract this relies on. See the
-/// unguessability requirement on the leased-store contract.
+/// This is trusted, in-process protocol metadata identifying who is responsible for settlement. It is
+/// not an authentication credential and must not be populated from untrusted transport headers. The
+/// store still checks ownership when the responsible caller records failure; the borrower does not
+/// acquire a replacement term or independently settle an expired term.
 /// </para>
 /// <para>
 /// This feature is deliberately NOT propagated to child contexts: a term admits an invocation for one

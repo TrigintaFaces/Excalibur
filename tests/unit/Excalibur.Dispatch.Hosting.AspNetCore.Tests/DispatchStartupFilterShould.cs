@@ -145,6 +145,68 @@ public sealed class DispatchStartupFilterShould
 		Should.NotThrow(() => filter.Configure(_ => { }));
 	}
 
+	/// <summary>
+	/// A change-feed host declares the staging capability instead of registering
+	/// <see cref="IOutboxStore"/>, and it must START.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// There are TWO outbox store contracts. A change-feed provider (Cosmos DB, DynamoDB, Firestore)
+	/// implements a PEER contract with different methods — not a subtype — so no <see cref="IOutboxStore"/>
+	/// exists for it to register. Measured: those three packages register <see cref="IOutboxStore"/> in
+	/// ZERO files, against ten for SQL Server. The keyed lookup alone therefore refused startup to a
+	/// correctly configured change-feed host and told it to call a SQL registration method, which is wrong
+	/// for it and would make its configuration worse if followed.
+	/// </para>
+	/// <para>
+	/// RED input: drop the <c>declaresStagingCapability</c> term from the guard. This arm then throws,
+	/// which is precisely the state this shipped in.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void NotThrowWhenOutboxEnabledAndTheHostDeclaresTheStagingCapabilityInsteadOfAStore()
+	{
+		// Arrange
+		var services = new ServiceCollection();
+		services.AddSingleton(A.Fake<IDispatcher>());
+		services.AddSingleton(A.Fake<IDispatchMiddleware>());
+		services.AddSingleton<System.Diagnostics.Metrics.IMeterFactory>(new TestMeterFactory());
+		services.Configure<OutboxConfigurationOptions>(o => o.Enabled = true);
+
+		// No IOutboxStore — this is the whole point. The provider declares the capability at the same
+		// seam that registers its own peer-contract store, which is why the declaration is trustworthy.
+		_ = services.DeclareOutboxStagingCapability();
+
+		var sp = services.BuildServiceProvider();
+		var filter = new DispatchStartupFilter(sp, new FakeLogger<DispatchStartupFilter>());
+
+		// Act + Assert
+		Should.NotThrow(() => filter.Configure(_ => { }));
+	}
+
+	/// <summary>
+	/// The safety half of the arm above: a host that declares NEITHER contract is genuinely broken and
+	/// must still be refused, so the widened guard cannot pass everything.
+	/// </summary>
+	[Fact]
+	public void StillThrowWhenOutboxEnabledAndNeitherContractIsPresent()
+	{
+		// Arrange
+		var services = new ServiceCollection();
+		services.AddSingleton(A.Fake<IDispatcher>());
+		services.AddSingleton(A.Fake<IDispatchMiddleware>());
+		services.AddSingleton<System.Diagnostics.Metrics.IMeterFactory>(new TestMeterFactory());
+		services.Configure<OutboxConfigurationOptions>(o => o.Enabled = true);
+		var sp = services.BuildServiceProvider();
+		var filter = new DispatchStartupFilter(sp, new FakeLogger<DispatchStartupFilter>());
+
+		// Act + Assert
+		var ex = Should.Throw<InvalidOperationException>(() => filter.Configure(_ => { }));
+
+		// And the message must not send a change-feed host to a SQL registration as its only option.
+		ex.Message.ShouldContain("change-feed");
+	}
+
 	[Fact]
 	public void NotThrowWhenOutboxDisabledWithoutStore()
 	{

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Xml.Linq;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -39,6 +41,64 @@ namespace Boundary.Tests;
 /// baseline records the remaining historical populations, so a reader can
 /// tell a deliberate exemption from a forgotten one — which was the original defect, one level up again.
 /// </para>
+/// <para>
+/// <b>An <c>OutputType=Exe</c> project is out of this guard's population.</b> Ruled 2026-12-09 and
+/// implemented 2026-12-11; before that this arm was RED on five identities, three of which were
+/// <c>InMemoryKit</c>, <c>SqlServerKit</c> and <c>PostgresKit</c> inside
+/// <c>tests/harnesses/ActivityGroupStoreAotProbe/Program.cs</c>. That project is
+/// <c>OutputType=Exe</c> with <c>PublishAot=true</c>, and its <c>Main</c> constructs the three kits in an
+/// array and drives them itself. It derives the kit in order to prove THE KIT AOT-PUBLISHES AND RUNS
+/// under Native AOT, which is the capability this framework exists for.
+/// </para>
+/// <para>
+/// The mechanism this guard enforces cannot apply to it. The guard's premise is that an arm nobody
+/// wrapped in an attributed xUnit member is silently not run. An executable has no xUnit discovery at
+/// all — there are no attributed wrappers to omit — so the failure mode being guarded against is not
+/// reachable there, and <c>ConformanceSuite_ShouldWireEveryArm</c> is not callable from it. Whether such
+/// a probe exercises every arm is its own concern and is invisible to this mechanism either way.
+/// </para>
+/// <para>
+/// So the remedy is an exclusion keyed on <c>OutputType</c>, NOT a baseline entry: the baseline is
+/// shrink-only and <c>Require_fixed_historical_debt_to_shrink_even_when_new_debt_uses_its_file</c>
+/// enforces that, so adding three rows would have broken the arm that keeps this list honest. The other
+/// two identities — <c>ActivityGroupStoreConformanceShould+DetectorKit</c> and
+/// <c>InboxStoreRetryArmsBindShould+Probe</c> under <c>Excalibur.Testing.Conformance.Tests</c> — ARE
+/// xUnit, are correctly in scope, and are exact externally-driven mutation probes: each is
+/// <c>private sealed</c> with one base and no attribute anywhere in its declaration, each is driven by
+/// attributed facts in its containing type that require named arms to FAIL against a store wrong on
+/// purpose, and neither can satisfy a complete contract. They take the probe allowlist, by exact
+/// (path, identity, base) triple, with the same refusal rows every other probe carries. The provider
+/// suite for the first kit is <c>InMemoryActivityGroupStoreConformanceShould</c>, which wires the guard
+/// nine lines above it.
+/// </para>
+/// <para>
+/// <b>The exclusion carries its own non-vacuity pair, because an exclusion that swallowed a real suite
+/// would retire this guard silently — the defect it was built to catch.</b>
+/// <c>Admit_a_kit_deriving_type_in_an_executable_project</c> proves an <c>Exe</c> deriving a kit is
+/// admitted; <c>Refuse_a_kit_deriving_suite_whose_project_is_not_an_executable</c> proves a suite
+/// deriving one is still refused. Both pass a NON-EMPTY executable set, so an implementation excluding
+/// whenever the set has any member goes RED on the refusing arm rather than passing against an empty one.
+/// </para>
+/// <para>
+/// <b>THE DISCRIMINATOR IS THE VALUE, NEVER THE PROPERTY'S PRESENCE.</b> Measured over all 144 projects
+/// under <c>tests/</c>: 36 declare <c>OutputType=Exe</c>, every one of them a harness or a benchmark and
+/// none an xUnit suite; <b>three declare <c>OutputType=Library</c></b>, one of which
+/// (<c>Excalibur.Dispatch.Compat.MediatR.Tests.DupFixtures</c>) sits under <c>tests/unit/</c>. So a
+/// presence check would have excluded three projects that are in the population, with nothing saying so —
+/// the easy spelling of this check retires the guard for whoever declares the property next. The value is
+/// read with <c>XDocument</c>, matching <c>MigrationToolingCiSyncTests</c>, rather than by line: one
+/// project declares <c>OutputType</c> on a shared line with three other properties, which a line-oriented
+/// read gets wrong.
+/// </para>
+/// <para>
+/// The lookup's own failure is the silent one, so it REFUSES rather than defaulting to excluded.
+/// Membership is tested by exact owning-project identity, and <c>ReadTestSources</c> yields a located
+/// <c>.csproj</c> path or an <c>unowned:</c> sentinel; synthetic controls get the three-path-segment
+/// envelope of <c>SyntheticProjectOf</c>. Neither sentinel nor envelope can equal a project path, so a
+/// file whose project does not resolve stays in the population. The real-tree arm additionally asserts
+/// the lookup resolved something, since an exclusion set that silently came back empty would state a
+/// premise it never measured.
+/// </para>
 /// </remarks>
 [Trait("Category", "Unit")]
 [Trait("Component", "Architecture")]
@@ -64,6 +124,12 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 	/// </summary>
 	/// <param name="sources">The files to inspect. Supplied by the caller, never discovered here.</param>
 	/// <param name="owningProjects">Real source ownership by normalized path; omitted for synthetic controls.</param>
+	/// <param name="executableProjects">
+	/// Owning-project identities that declare <c>OutputType=Exe</c>, supplied by the caller. Membership
+	/// is by exact project identity, so an identity that is not a located project path — a synthetic
+	/// envelope, or the <c>unowned:</c> sentinel a failed resolution produces — can never match, and an
+	/// unresolved file therefore stays in the population rather than defaulting to excluded.
+	/// </param>
 	/// <returns>Distinct owning-project and full-type identities, with source paths only as diagnostics.</returns>
 	/// <remarks>
 	/// The base list is read from the syntax tree rather than matched textually: a C# base list routinely
@@ -73,7 +139,8 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 	/// </remarks>
 	internal static IReadOnlyList<SuiteDebt> SurveyUnwiredSuites(
 		IEnumerable<SourceFile> sources,
-		IReadOnlyDictionary<string, string>? owningProjects = null)
+		IReadOnlyDictionary<string, string>? owningProjects = null,
+		IReadOnlySet<string>? executableProjects = null)
 	{
 		ArgumentNullException.ThrowIfNull(sources);
 		string ProjectOf(SourceFile file) => owningProjects is not null
@@ -95,6 +162,15 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 				&& !item.Declaration.Modifiers.Any(token => token.IsKind(SyntaxKind.AbstractKeyword))).ToList();
 			if (deriving.Count == 0 || suite.Any(item => item.Declaration.Modifiers.Any(token => token.IsKind(SyntaxKind.AbstractKeyword)))
 				|| suite.All(item => IsVerifiedMutationProbe(item.File, item.Declaration)))
+			{
+				continue;
+			}
+
+			// An executable is outside this guard's population, not excused by it. The mechanism enforced
+			// here is that an arm nobody wrapped in an attributed xUnit member is silently not run; an
+			// executable has no xUnit discovery, so there are no wrappers to omit and the guard is not
+			// callable from it. Whether such a probe drives every arm is its own concern, invisible here.
+			if (executableProjects?.Contains(suite.Key.Project) == true)
 			{
 				continue;
 			}
@@ -316,6 +392,21 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 			// suite's declaration and the store disagree about presenting the seal. The wrong stores are
 			// wrong on purpose, so they cannot satisfy the rest of the kit.
 			[(ErasureSubjectSealProbePath, "Excalibur.Tests.Testing.Conformance::ErasureStoreSubjectSealArmsShould+Suite")] = "ErasureStoreConformanceTestKit",
+
+			// Eight externally attributed rows drive the two activity-group arms against a store carrying one
+			// planted fault per row, require each arm to reject it by diagnostic, and count the scope
+			// resolutions and disposals; one row runs both arms against the correct store and requires them to
+			// pass. Its store throws NotSupportedException for two contract members, so it cannot run the rest
+			// of the kit. The provider suite for this kit is InMemoryActivityGroupStoreConformanceShould, in
+			// the same file, which wires the guard.
+			[(ActivityGroupDetectorProbePath, "Excalibur.Tests.Testing.Conformance::ActivityGroupStoreConformanceShould+DetectorKit")] = "ActivityGroupStoreConformanceTestKit",
+
+			// Forty-six externally attributed rows drive nine retry and recovery arms of the inbox kit: ten
+			// against a conforming store requiring each arm to pass, twenty-nine against a store with ONE
+			// transition replaced per row requiring the arm named by that fault to fail, and six against a
+			// store offering no lease protocol requiring the arm to be RECORDED AS SKIPPED rather than
+			// certified. The store is injected per row and is wrong on purpose, so it cannot satisfy the kit.
+			[(InboxRetryArmProbePath, "Excalibur.Tests.Testing.Conformance::InboxStoreRetryArmsBindShould+Probe")] = "InboxStoreConformanceTestKit",
 		};
 
 	private static bool IsVerifiedMutationProbe(SourceFile file, ClassDeclarationSyntax declaration)
@@ -373,6 +464,20 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 		AliasQualifiedNameSyntax aliased => aliased.Name.Identifier.ValueText,
 		_ => string.Empty,
 	};
+
+	/// <summary>Decides whether a project's XML declares an executable output type.</summary>
+	/// <param name="projectXml">The project file's text. Supplied by the caller, never read here.</param>
+	/// <returns><see langword="true" /> when some <c>OutputType</c> element's value is <c>Exe</c>.</returns>
+	/// <remarks>
+	/// Keyed on the VALUE, never on the property's presence: three projects under <c>tests/</c> declare
+	/// <c>OutputType=Library</c>, one of them under <c>tests/unit/</c>, so a presence check would silently
+	/// take them out of the population. Read as XML rather than by line, because one project declares the
+	/// property on a shared line with three others.
+	/// </remarks>
+	internal static bool DeclaresAnExecutableOutputType(string projectXml) => XDocument
+		.Parse(projectXml)
+		.Descendants("OutputType")
+		.Any(element => string.Equals(element.Value.Trim(), "Exe", StringComparison.OrdinalIgnoreCase));
 
 	/// <summary>Normalizes a path to the forward-slashed form the baseline stores.</summary>
 	/// <param name="path">The path to normalize.</param>
@@ -866,6 +971,10 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/CapabilityResolutionShould.cs";
 	private const string FailureProbePath =
 		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/ScheduleFailureStoreConformanceShould.cs";
+	private const string ActivityGroupDetectorProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/ActivityGroupStoreConformanceShould.cs";
+	private const string InboxRetryArmProbePath =
+		"tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/InboxStoreRetryArmsBindShould.cs";
 
 	[Theory]
 	[InlineData(ExecutionProbePath, "ScheduleExecutionConformanceWiringShould", "FullyWiredProbe", "ScheduleExecutionStoreConformanceTestKit")]
@@ -876,6 +985,8 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 	[InlineData(CapabilityProbePath, "CapabilityResolutionShould", "DeadLetterProbe", "DeadLetterStoreConformanceTestKit")]
 	[InlineData(CapabilityProbePath, "CapabilityResolutionShould", "OutboxProbe", "OutboxStoreConformanceTestKit")]
 	[InlineData(FailureProbePath, "ScheduleFailureConformanceMutantsShould", "Probe", "ScheduleFailureStoreConformanceTestKit")]
+	[InlineData(ActivityGroupDetectorProbePath, "ActivityGroupStoreConformanceShould", "DetectorKit", "ActivityGroupStoreConformanceTestKit")]
+	[InlineData(InboxRetryArmProbePath, "InboxStoreRetryArmsBindShould", "Probe", "InboxStoreConformanceTestKit")]
 	public void Exempt_exact_verified_execution_renewal_and_snapshot_mutation_probes(string path, string outer, string name, string kit)
 	{
 		SurveyUnwiredPaths([AdditionalProbeSource(path, outer, name, kit, "")]).ShouldBeEmpty();
@@ -900,6 +1011,14 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 	[InlineData(CapabilityProbePath, "CapabilityResolutionShould", "OutboxProbe", "DeadLetterStoreConformanceTestKit", "")]
 	[InlineData(CapabilityProbePath, "CapabilityResolutionShould", "AnotherOutboxProbe", "OutboxStoreConformanceTestKit", "")]
 	[InlineData("tests/unit/Probe/Provider.cs", "CapabilityResolutionShould", "OutboxProbe", "OutboxStoreConformanceTestKit", "")]
+	[InlineData("tests/unit/Probe/Provider.cs", "ActivityGroupStoreConformanceShould", "DetectorKit", "ActivityGroupStoreConformanceTestKit", "")]
+	[InlineData(ActivityGroupDetectorProbePath, "AnotherContainer", "DetectorKit", "ActivityGroupStoreConformanceTestKit", "")]
+	[InlineData(ActivityGroupDetectorProbePath, "ActivityGroupStoreConformanceShould", "DetectorKit", "ScheduleStoreConformanceTestKit", "")]
+	[InlineData(ActivityGroupDetectorProbePath, "ActivityGroupStoreConformanceShould", "DetectorKit", "ActivityGroupStoreConformanceTestKit", "[Fact] public void Arm() { }")]
+	[InlineData("tests/unit/Probe/Provider.cs", "InboxStoreRetryArmsBindShould", "Probe", "InboxStoreConformanceTestKit", "")]
+	[InlineData(InboxRetryArmProbePath, "AnotherContainer", "Probe", "InboxStoreConformanceTestKit", "")]
+	[InlineData(InboxRetryArmProbePath, "InboxStoreRetryArmsBindShould", "Probe", "ScheduleStoreConformanceTestKit", "")]
+	[InlineData(InboxRetryArmProbePath, "InboxStoreRetryArmsBindShould", "Probe", "InboxStoreConformanceTestKit", "[Fact] public void Arm() { }")]
 	public void Refuse_an_unverified_execution_renewal_or_snapshot_probe(string path, string outer, string name, string kit, string member)
 	{
 		SurveyUnwiredPaths([AdditionalProbeSource(path, outer, name, kit, member)]).ShouldBe([path]);
@@ -962,6 +1081,69 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 			"namespace Probe; abstract class Kit : ConformanceTestKit { }")]).ShouldBeEmpty();
 	}
 
+	// ---------- non-vacuity: the OutputType exclusion must ADMIT an Exe and still REFUSE a suite ----------
+	// An exclusion that swallowed a real suite would retire this guard silently, which is the defect the
+	// guard exists to catch — so the admitting arm is worthless without the refusing one. Both arms pass a
+	// NON-EMPTY executable set: an implementation that excluded whenever the set had any member would be
+	// green against an empty one, and the refusing arm below is what makes that mutation red.
+
+	private const string ExecutableProjectIdentity = "tests/harnesses/Probe/Probe.csproj";
+	private const string LibraryProjectIdentity = "tests/unit/Probe/Probe.csproj";
+
+	private static SourceFile UnwiredKitDerivingSource(string path) =>
+		new(path, "namespace Probe; internal sealed class Suite : InboxStoreConformanceTestKit { }");
+
+	// The lookup is armed separately from the exclusion because the real tree cannot currently falsify it:
+	// none of the three OutputType=Library projects holds an unwired kit-deriving suite, so the
+	// presence-keyed spelling of this check passes every real-tree arm while being wrong. Measured
+	// 2026-12-11 by planting it: 118 of 118 green. These rows are the only thing that reddens it.
+	[Theory]
+	[InlineData("<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup></Project>", true)]
+	[InlineData("<Project><PropertyGroup><OutputType>exe</OutputType></PropertyGroup></Project>", true)]
+	// The shape a line-oriented read gets wrong: one real harness declares the property on a shared line.
+	[InlineData("<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType>"
+		+ "<IsTestProject>false</IsTestProject></PropertyGroup></Project>", true)]
+	// The measured hazard: an explicit library value must stay IN the population.
+	[InlineData("<Project><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></Project>", false)]
+	// The ordinary xUnit suite declares nothing, which is also not an executable.
+	[InlineData("<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>", false)]
+	public void Read_an_executable_output_type_by_its_value_and_not_by_the_property_being_present(
+		string projectXml, bool executable) =>
+		DeclaresAnExecutableOutputType(projectXml).ShouldBe(executable);
+
+	[Fact]
+	public void Admit_a_kit_deriving_type_in_an_executable_project()
+	{
+		const string path = "tests/harnesses/Probe/Program.cs";
+
+		SurveyUnwiredSuites(
+			[UnwiredKitDerivingSource(path)],
+			new Dictionary<string, string>(StringComparer.Ordinal) { [path] = ExecutableProjectIdentity },
+			new HashSet<string>(StringComparer.Ordinal) { ExecutableProjectIdentity })
+			.ShouldBeEmpty("an executable has no xUnit discovery, so it has no attributed wrapper to omit "
+				+ "and cannot call the guard: this guard's mechanism is not reachable there");
+	}
+
+	[Theory]
+	// An xUnit suite project is in the population whatever its siblings declare.
+	[InlineData(LibraryProjectIdentity)]
+	// A failed project resolution must REFUSE rather than default to excluded: the sentinel is not a project.
+	[InlineData("unowned:tests/unit/Probe/Suite.cs")]
+	// A synthetic three-segment envelope is not a located project either.
+	[InlineData("tests/unit/Probe")]
+	public void Refuse_a_kit_deriving_suite_whose_project_is_not_an_executable(string project)
+	{
+		const string path = "tests/unit/Probe/Suite.cs";
+
+		SurveyUnwiredSuites(
+			[UnwiredKitDerivingSource(path)],
+			new Dictionary<string, string>(StringComparer.Ordinal) { [path] = project },
+			new HashSet<string>(StringComparer.Ordinal) { ExecutableProjectIdentity })
+			.Select(suite => suite.Identity)
+			.ShouldBe([$"{project}|Probe::Suite"],
+				"the exclusion is keyed on the exact executable project identity, and nothing else inherits it");
+	}
+
 	private static SourceFile WiringProbeSource(string path, string name, string member) => new(path,
 		$$"""
 		namespace Excalibur.Tests.Testing.Conformance;
@@ -974,10 +1156,12 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 	[Fact]
 	public void Admit_no_kit_deriving_suite_outside_the_baseline()
 	{
-		var sources = ReadTestSources(out var population, out var owningProjects);
-		var unwired = SurveyUnwiredSuites(sources, owningProjects);
+		var sources = ReadTestSources(out var population, out var owningProjects, out var executableProjects);
+		var unwired = SurveyUnwiredSuites(sources, owningProjects, executableProjects);
 
 		population.ShouldNotBeEmpty("the source population must be non-empty or every verdict here is vacuous");
+		executableProjects.ShouldNotBeEmpty(
+			"the OutputType=Exe lookup resolved nothing, so the exclusion below states a premise it did not measure");
 
 		var baseline = ReadBaseline();
 
@@ -993,8 +1177,8 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 	[Fact]
 	public void Require_a_baselined_suite_that_is_now_wired_to_be_removed_from_the_baseline()
 	{
-		var sources = ReadTestSources(out _, out var owningProjects);
-		var unwired = SurveyUnwiredSuites(sources, owningProjects);
+		var sources = ReadTestSources(out _, out var owningProjects, out var executableProjects);
+		var unwired = SurveyUnwiredSuites(sources, owningProjects, executableProjects);
 
 		var baseline = ReadBaseline();
 
@@ -1008,10 +1192,13 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 
 	/// <summary>Reads every non-generated C# source under <c>tests/</c>.</summary>
 	/// <param name="population">Receives the files read, for the non-vacuity assertion.</param>
+	/// <param name="owningProjects">Receives each source's located project, or an unowned sentinel.</param>
+	/// <param name="executableProjects">Receives the located projects declaring <c>OutputType=Exe</c>.</param>
 	/// <returns>The sources, repository-relative.</returns>
 	private static IReadOnlyList<SourceFile> ReadTestSources(
 		out IReadOnlyList<SourceFile> population,
-		out IReadOnlyDictionary<string, string> owningProjects)
+		out IReadOnlyDictionary<string, string> owningProjects,
+		out IReadOnlySet<string> executableProjects)
 	{
 		var repositoryRoot = TestHelpers.GetRepositoryRoot();
 
@@ -1031,6 +1218,15 @@ public sealed class ConformanceSuiteWiresEveryArmShould
 		owningProjects = sources.ToDictionary(file => Normalize(file.Path), file => projects
 			.FirstOrDefault(project => Normalize(file.Path).StartsWith(project[..(project.LastIndexOf('/') + 1)], StringComparison.Ordinal))
 			?? $"unowned:{Normalize(file.Path)}", StringComparer.Ordinal);
+
+		// Keyed on the VALUE, never on the property's presence. Three projects under tests/ declare
+		// OutputType=Library, so a presence check would have excluded them — including an xUnit project —
+		// and retired this guard for them with nothing saying so. Read as XML rather than by line: one
+		// project declares OutputType on a shared line with three other properties.
+		executableProjects = projects
+			.Where(project => DeclaresAnExecutableOutputType(
+				File.ReadAllText(Path.Combine(repositoryRoot, project.Replace('/', Path.DirectorySeparatorChar)))))
+			.ToHashSet(StringComparer.Ordinal);
 
 		return sources;
 	}

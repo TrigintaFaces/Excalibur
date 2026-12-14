@@ -22,6 +22,7 @@ namespace Excalibur.Saga.Telemetry;
 ///   <item><c>dispatch.saga.completed_total</c> - Counter of sagas completed successfully</item>
 ///   <item><c>dispatch.saga.failed_total</c> - Counter of unsuccessful dispatches after retry policy completion</item>
 ///   <item><c>dispatch.saga.compensated_total</c> - Counter of sagas compensated</item>
+///   <item><c>dispatch.saga.unresumable_total</c> - Counter of sagas stopped at a step that could be neither resumed nor undone</item>
 ///   <item><c>dispatch.saga.duration</c> - Histogram of saga duration in milliseconds</item>
 ///   <item><c>dispatch.saga.handler_duration</c> - Histogram of handler duration in milliseconds</item>
 ///   <item><c>dispatch.saga.active</c> - Gauge of executing handlers enrolled while collection is enabled, plus manual contributions</item>
@@ -36,7 +37,9 @@ public static class SagaMetrics
 {
     internal static bool HandlerDurationEnabled => SagaHandlerDurationHistogram.Enabled;
     internal static bool ActiveHandlersEnabled => ActiveSagaGauge.Enabled;
+    internal static bool StoppedSagasEnabled => StoppedSagaGauge.Enabled;
     private static readonly ObservableGauge<long> ActiveSagaGauge;
+    private static readonly ObservableGauge<long> StoppedSagaGauge;
 
 	/// <summary>
 	/// The meter name for saga metrics.
@@ -98,6 +101,14 @@ public static class SagaMetrics
 		description: "Total number of sagas compensated");
 
 	/// <summary>
+	/// Counter for sagas stopped at a step that could be neither resumed nor undone.
+	/// </summary>
+	private static readonly Counter<long> SagaUnresumableCounter = Meter.CreateCounter<long>(
+		"dispatch.saga.unresumable_total",
+		unit: "{sagas}",
+		description: "Sagas stopped at a declared step that could be neither resumed nor undone, which need an operator");
+
+	/// <summary>
 	/// Histogram for saga duration.
 	/// </summary>
 	private static readonly Histogram<double> SagaDurationHistogram = Meter.CreateHistogram<double>(
@@ -119,6 +130,11 @@ public static class SagaMetrics
 	private static readonly ConcurrentDictionary<string, long> ActiveSagaCounts = new();
 
 	/// <summary>
+	/// Sagas seen stopped at an unresumable step and not yet seen released, by saga type.
+	/// </summary>
+	private static readonly ConcurrentDictionary<string, long> StoppedSagaCounts = new();
+
+	/// <summary>
 	/// Cached tag lists per saga type to avoid per-call allocation.
 	/// Bounded to <see cref="MaxCacheEntries"/> distinct values.
 	/// </summary>
@@ -134,6 +150,26 @@ public static class SagaMetrics
 	static SagaMetrics()
 	{
 		// Create observable gauge for active sagas
+		// A CONDITION, NOT AN EVENT, and that is the whole reason it exists beside the counter. The
+		// unresumable counter increments once, when a saga first stops, so from the next delivery onward a
+		// stuck saga is indistinguishable from a healthy one to anything watching. This still reads true
+		// tomorrow.
+		//
+		// It counts sagas THIS PROCESS has seen stop and not yet seen released, so it resets when the
+		// process does. A deployment-wide count needs a store query, which is a provider capability and
+		// not something a meter can answer; the description says so rather than implying otherwise.
+		StoppedSagaGauge = Meter.CreateObservableGauge(
+			"dispatch.saga.stopped",
+			observeValues: static () =>
+			{
+				return StoppedSagaCounts.Select(static kvp => new Measurement<long>(
+					kvp.Value,
+					new KeyValuePair<string, object?>("saga_type", kvp.Key)));
+			},
+			unit: "{sagas}",
+			description: "Sagas this process has seen stop at a step that could be neither resumed nor undone "
+				+ "and not yet seen released by an operator. A non-zero value needs a human");
+
 		ActiveSagaGauge = Meter.CreateObservableGauge(
 			"dispatch.saga.active",
 			observeValues: static () =>
@@ -181,6 +217,44 @@ public static class SagaMetrics
 	public static void RecordSagaCompensated(string sagaType)
 	{
 		SagaCompensatedCounter.Add(1, GetOrCreateTags(sagaType));
+	}
+
+	/// <summary>
+	/// Records that a saga stopped at a declared step it could neither resume nor undo.
+	/// </summary>
+	/// <param name="sagaType">The short type name of the saga (not assembly-qualified).</param>
+	/// <remarks>
+	/// Recorded once, when the saga first reaches that state, not on each later delivery that finds it
+	/// there. A non-zero value is an operator signal: the saga will not advance on its own.
+	/// </remarks>
+	public static void RecordSagaUnresumable(string sagaType)
+	{
+		SagaUnresumableCounter.Add(1, GetOrCreateTags(sagaType));
+
+		var guarded = GuardSagaType(sagaType);
+		if (StoppedSagaCounts.Count < MaxCacheEntries || StoppedSagaCounts.ContainsKey(guarded))
+		{
+			_ = StoppedSagaCounts.AddOrUpdate(guarded, 1, static (_, v) => v + 1);
+		}
+	}
+
+	/// <summary>
+	/// Records that an operator established what a stopped saga's step did, so the saga is no longer
+	/// waiting on a human.
+	/// </summary>
+	/// <param name="sagaType">The short type name of the saga (not assembly-qualified).</param>
+	/// <remarks>
+	/// Balances <see cref="RecordSagaUnresumable"/> on the <c>dispatch.saga.stopped</c> gauge. The gauge
+	/// counts what this process has seen, so a saga released in another process, or after a restart, is
+	/// not subtracted here.
+	/// </remarks>
+	public static void RecordSagaUnresumableReleased(string sagaType)
+	{
+		var guarded = GuardSagaType(sagaType);
+		if (StoppedSagaCounts.TryGetValue(guarded, out _))
+		{
+			_ = StoppedSagaCounts.AddOrUpdate(guarded, 0, static (_, v) => v > 0 ? v - 1 : 0);
+		}
 	}
 
 	/// <summary>

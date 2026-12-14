@@ -122,7 +122,7 @@ public class TransportThroughputLoadTest
 		{
 			_receiver.Enqueue(new TransportReceivedMessage
 			{
-				Id = msg.Id,
+				DeliveryId = msg.Id,
 				Body = msg.Body,
 				ContentType = msg.ContentType,
 				Source = "load-test-queue",

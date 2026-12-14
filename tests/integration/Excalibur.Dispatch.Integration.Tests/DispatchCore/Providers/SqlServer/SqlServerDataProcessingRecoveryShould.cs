@@ -249,7 +249,8 @@ public sealed class SqlServerDataProcessingRecoveryShould(SqlServerCdcContainerF
         await ExecuteAsync(connection, """
             CREATE TABLE dbo.Tasks(DataTaskId uniqueidentifier PRIMARY KEY, CreatedAt datetimeoffset NOT NULL,
                 RecordType nvarchar(256) NOT NULL, Attempts int NOT NULL DEFAULT 0, MaxAttempts int NOT NULL,
-                CompletedCount bigint NOT NULL DEFAULT 0, FetchCursor nvarchar(512) NULL, ProcessedCursor nvarchar(512) NULL);
+                CompletedCount bigint NOT NULL DEFAULT 0, FetchCursor nvarchar(512) NULL, ProcessedCursor nvarchar(512) NULL,
+                BackfillOperationId uniqueidentifier NULL, BackfillCutoffUtc datetimeoffset NULL, BackfillFromUtc datetimeoffset NULL);
             """);
         return connection;
     }

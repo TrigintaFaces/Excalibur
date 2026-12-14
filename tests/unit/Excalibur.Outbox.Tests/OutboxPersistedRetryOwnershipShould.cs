@@ -294,6 +294,10 @@ public sealed class OutboxPersistedRetryOwnershipShould
 
     private static ServiceProvider Build(FaultState state, bool parallel = false, bool? batchProcessing = null)
     {
+        HandlerInvokerRegistry.RegisterInvoker<FaultHandler, OwnedRetryEvent>(
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+        HandlerInvokerRegistry.RegisterInvoker<FaultHandler, NestedRetryEvent>(
+            static (handler, message, context, token) => handler.HandleAsync(message, context, token));
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<Excalibur.Dispatch.ErrorHandling.IDeadLetterQueue>(Excalibur.Dispatch.ErrorHandling.NullDeadLetterQueue.Instance);

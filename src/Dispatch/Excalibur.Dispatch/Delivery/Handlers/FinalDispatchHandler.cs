@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Collections.Concurrent;
-using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Linq.Expressions;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 
 using Excalibur.Dispatch.Diagnostics;
+using Excalibur.Dispatch.Exceptions;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Resilience;
 using Excalibur.Dispatch.Routing;
@@ -64,20 +62,6 @@ public sealed partial class FinalDispatchHandler(
 	/// <returns>The result of the bus operation.</returns>
 	/// <exception cref="InvalidOperationException">Thrown when the message type is not supported.</exception>
 	/// <exception cref="Exception">Forwarded if the underlying bus throws.</exception>
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification =
-			"Result construction is guarded at runtime: CreateTypedResult branches on RuntimeFeature.IsDynamicCodeSupported "
-			+ "and, when dynamic code is unavailable, builds the result from the source-generated factory registry.")]
-	[UnconditionalSuppressMessage(
-		"AotAnalysis",
-		"IL3050:Calling members annotated with 'RequiresDynamicCodeAttribute' may break functionality when AOT compiling.",
-		Justification =
-			"Ahead-of-time compilation IS supported on this path: CreateTypedResult branches on "
-			+ "RuntimeFeature.IsDynamicCodeSupported and builds the result from the source-generated factory "
-			+ "registry, failing fast when the result type has no generated factory. Only the dynamic-code "
-			+ "branch reflects, and it is unreachable without runtime code generation.")]
 	[SuppressMessage(
 		"Design",
 		"CA1506:AvoidExcessiveClassCoupling",
@@ -158,8 +142,6 @@ public sealed partial class FinalDispatchHandler(
 			ToDisposition(cacheHit));
 	}
 
-	[RequiresUnreferencedCode("Action dispatch uses reflection for typed result construction.")]
-	[RequiresDynamicCode("Action dispatch uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleOwnedSingleTargetAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -210,11 +192,11 @@ public sealed partial class FinalDispatchHandler(
 			var actionType = action.GetType();
 			if (!IsServedFromCache(context) && bus is LocalMessageBus local && !local.HasHandlerFor(actionType))
 			{
-				throw LocalMessageBus.CreateMissingHandlerException(actionType, GetActionResultType(actionType));
+				throw CreateMissingActionHandlerException(action);
 			}
 
 			var reply = await SendActionAsync(bus, action, context, cancellationToken).ConfigureAwait(false);
-			return reply.Failure ?? CreateActionDispatchResult(context, routingDecision, GetActionResultType(actionType), reply.Response);
+			return reply.Failure ?? CreateActionDispatchResult(context, reply.Response, reply.Registration, reply.Contract);
 		}
 		if (message is IDispatchEvent dispatchEvent)
 		{
@@ -222,7 +204,7 @@ public sealed partial class FinalDispatchHandler(
 		}
 		if (message is IDispatchDocument document)
 		{
-			return SuccessOrFailure(await bus.PublishAsync(document, context, cancellationToken).ConfigureAwait(false), context, routingDecision);
+			return DocumentResult(bus, await bus.PublishAsync(document, context, cancellationToken).ConfigureAwait(false), context, routingDecision);
 		}
 		return CreateSuccessResult(context, routingDecision);
 	}
@@ -318,149 +300,33 @@ public sealed partial class FinalDispatchHandler(
 		return true;
 	}
 
-	[RequiresUnreferencedCode("This method uses reflection to create typed MessageResult instances and set properties dynamically")]
-	[RequiresDynamicCode("This method uses reflection to construct generic methods at runtime.")]
-	private static IMessageResult CreateTypedResult(IDispatchAction action, IMessageContext context, object? response)
-	{
-		var actionResultType = GetActionResultType(action.GetType());
-		return CreateTypedResult(response, context, actionResultType);
-	}
-
-	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Action dispatch result uses reflection for typed result construction.")]
-	[RequiresDynamicCode("Action dispatch result uses reflection for typed result construction.")]
 	private static IMessageResult CreateActionDispatchResult(
-		IMessageContext context,
-		RoutingDecision? routingDecision,
-		Type? actionResultType,
-		object? response)
+		IMessageContext context, object? response, InvocationRecord? registration, InvocationResultContract? contract) =>
+		CreateCapturedResult(response, context, registration?.Results ?? contract
+			?? throw new InvalidOperationException("The bus response has no captured result contract."));
+
+	private static InvocationResultContract ResolveResultContract(Type? responseType) =>
+		responseType is null ? InvocationResultContract.NoResponse
+			: ResultFactoryRegistry.GetContract(responseType) ?? throw new InvalidOperationException(
+				$"No compiled result contract is registered for '{responseType.FullName}'. Register " +
+				$"ResultFactoryRegistry.RegisterFactory<{responseType.Name}>() or use generated handler registration.");
+
+	// Entry point for tests and result-only consumers. There is ONE path: the compiled contract. This took a
+	// dynamicCodeSupported flag while a reflection branch existed, and kept accepting it after that branch
+	// was removed -- a parameter callers set and nothing read, which made a theory varying it run the same
+	// case twice while appearing to cover two runtime modes.
+	internal static IMessageResult CreateTypedResult(object? result, IMessageContext context, Type? actionResultType) =>
+		CreateCapturedResult(result, context, ResolveResultContract(actionResultType));
+
+	internal static IMessageResult CreateCapturedResult(object? result, IMessageContext context, InvocationResultContract contract)
 	{
-		if (actionResultType is null && response is null)
-		{
-			return CreateSuccessResult(context, routingDecision);
-		}
-
-		return CreateTypedResult(response, context, actionResultType);
-	}
-
-	[RequiresUnreferencedCode("This method uses reflection to create typed MessageResult instances and set properties dynamically")]
-	[RequiresDynamicCode("This method uses reflection to construct generic methods at runtime.")]
-	private static IMessageResult CreateTypedResult(
-		object? result,
-		IMessageContext context,
-		Type? actionResultType)
-		=> CreateTypedResult(result, context, actionResultType, RuntimeFeature.IsDynamicCodeSupported);
-
-	/// <summary>
-	/// Builds the typed dispatch result. <paramref name="dynamicCodeSupported"/> is a parameter rather
-	/// than a direct <see cref="RuntimeFeature.IsDynamicCodeSupported"/> read so the AOT path can be
-	/// exercised on a JIT test host.
-	/// </summary>
-	[RequiresUnreferencedCode("This method uses reflection to create typed MessageResult instances and set properties dynamically")]
-	[RequiresDynamicCode("This method uses reflection to construct generic methods at runtime.")]
-	internal static IMessageResult CreateTypedResult(
-		object? result,
-		IMessageContext context,
-		Type? actionResultType,
-		bool dynamicCodeSupported)
-	{
-		var resultType = result?.GetType();
-
-		if (resultType is null)
-		{
-			resultType = actionResultType;
-
-			// Fast path for non-response actions: avoid reflective generic result factory.
-			if (resultType is null)
-			{
-				return CreateSuccessResult(context, RoutingDecisionAccessor.GetRoutingDecisionFast(context));
-			}
-		}
-
-		// Factories wrap the handler's value; they never construct the response payload.
-		// A successful null reference response therefore needs no payload constructor.
-		// Read cache hit flag from context
 		var disposition = ToDisposition(IsCacheHit(context));
 		var routing = RoutingDecisionAccessor.GetRoutingDecisionFast(context);
 		var validation = GetValidationResultFast(context);
 		var authorization = GetAuthorizationResultFast(context);
-
-		var lean = routing is null && validation is null && authorization is null;
-
-		// AOT path: source-generated factory registry only. Checked before the lean path, because the
-		// lean path compiles an expression tree and so is unreachable without runtime code generation.
-		if (!dynamicCodeSupported)
-		{
-			return CreateAotResult(resultType, result, routing, validation, authorization, disposition, lean);
-		}
-
-		if (lean)
-		{
-			var leanFactory = ResultFactoryCache.GetOrCreateLeanFactory(resultType);
-			return leanFactory(result, disposition);
-		}
-
-		// Use cached factory delegate instead of per-dispatch reflection
-		var factory = ResultFactoryCache.GetOrCreateFactory(resultType);
-		return factory(
-			result,
-			routing,
-			validation,
-			authorization,
-			disposition);
-	}
-
-	/// <summary>
-	/// Builds a dispatch result in an AOT environment using only source-generated factory
-	/// registrations, and fails fast when the result type has none.
-	/// </summary>
-	private static IMessageResult CreateAotResult(
-		Type resultType,
-		object? result,
-		RoutingDecision? routing,
-		object? validation,
-		object? authorization,
-		MessageDisposition disposition,
-		bool lean)
-	{
-		if (lean)
-		{
-			var leanFactory = ResultFactoryRegistry.GetLeanFactory(resultType);
-			if (leanFactory is null)
-			{
-				ThrowForAotWithoutRegisteredResultFactory(resultType);
-			}
-
-			return leanFactory(result, disposition);
-		}
-
-		var factory = ResultFactoryRegistry.GetFactory(resultType);
-		if (factory is null)
-		{
-			ThrowForAotWithoutRegisteredResultFactory(resultType);
-		}
-
-		return factory(result, routing, validation, authorization as IAuthorizationResult, disposition);
-	}
-
-	/// <summary>
-	/// Throws <see cref="InvalidOperationException"/> when a dispatch result must be constructed in an
-	/// AOT environment but no factory is registered for the result type.
-	/// </summary>
-	/// <remarks>
-	/// Falling back to the reflective factory here would succeed or fail depending on whether the
-	/// runtime happened to retain a usable instantiation for the type, so it fails fast instead.
-	/// </remarks>
-	[DoesNotReturn]
-	private static void ThrowForAotWithoutRegisteredResultFactory(Type resultType)
-	{
-		throw new InvalidOperationException(
-			$"FinalDispatchHandler cannot construct a dispatch result for result type '{resultType.FullName ?? resultType.Name}' " +
-			"in an AOT environment because no factory is registered for it, and building one requires runtime " +
-			"code generation (MakeGenericType, Expression.Compile). " +
-			"Reference the Excalibur.Dispatch.SourceGenerators package as an Analyzer to generate factories for the " +
-			"result types your project declares, or register the type explicitly during startup with " +
-			$"ResultFactoryRegistry.RegisterFactory<{resultType.Name}>().");
+		return routing is null && validation is null && authorization is null
+			? contract.CreateLeanResult(result, disposition)
+			: contract.CreateResult(result, routing, validation, authorization as IAuthorizationResult, disposition);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -469,10 +335,10 @@ public sealed partial class FinalDispatchHandler(
 	/// <summary>
 	/// The outcome of sending an action to a bus: its response, or the failed result the bus returned.
 	/// </summary>
-	private readonly record struct BusReply(object? Response, IMessageResult? Failure)
+	private readonly record struct BusReply(object? Response, IMessageResult? Failure, InvocationRecord? Registration = null, InvocationResultContract? Contract = null)
 	{
-		internal static BusReply From(IMessageResult result) =>
-			result.Succeeded ? new BusReply(result.UntypedReturnValue, null) : new BusReply(null, result);
+		internal static BusReply From(IMessageResult result, InvocationResultContract contract) =>
+			result.Succeeded ? new BusReply(result.UntypedReturnValue, null, Contract: contract) : new BusReply(null, result, Contract: contract);
 	}
 
 	/// <summary>
@@ -488,33 +354,44 @@ public sealed partial class FinalDispatchHandler(
 	{
 		if (IsServedFromCache(context))
 		{
-			return new ValueTask<BusReply>(new BusReply(StagedCacheHit.GetResult(context), null));
+			InvocationRecord? registration = null;
+			if (bus is LocalMessageBus cachedLocal)
+			{
+				_ = cachedLocal.TryCaptureActionRegistration(action.GetType(), out registration);
+			}
+			var cachedContract = registration?.Results ?? ResolveResultContract(GetActionResultType(action.GetType()));
+			return new ValueTask<BusReply>(new BusReply(StagedCacheHit.GetResult(context), null, registration, cachedContract));
 		}
 
 		if (bus is LocalMessageBus local)
 		{
-			var send = local.SendAsync(action, context, cancellationToken);
-			return send.IsCompletedSuccessfully
-				? new ValueTask<BusReply>(new BusReply(send.Result, null))
-				: AwaitLocalAsync(send);
+			var execution = local.SendExecution(action, context, cancellationToken);
+			return execution.Pending.IsCompletedSuccessfully
+				? new ValueTask<BusReply>(new BusReply(execution.Pending.Result, null, execution.Registration))
+				: AwaitLocalAsync(execution);
 		}
 
+		var contract = ResolveResultContract(GetActionResultType(action.GetType()));
 		var publish = bus.PublishAsync(action, context, cancellationToken);
 		return publish.IsCompletedSuccessfully
-			? new ValueTask<BusReply>(BusReply.From(publish.Result))
-			: AwaitPublishAsync(publish);
+			? new ValueTask<BusReply>(BusReply.From(publish.Result, contract))
+			: AwaitPublishAsync(publish, contract);
 
-		static async ValueTask<BusReply> AwaitLocalAsync(ValueTask<object?> pending) =>
-			new(await pending.ConfigureAwait(false), null);
+		static async ValueTask<BusReply> AwaitLocalAsync(InvocationExecution execution) =>
+			new(await execution.Pending.ConfigureAwait(false), null, execution.Registration);
 
-		static async ValueTask<BusReply> AwaitPublishAsync(ValueTask<IMessageResult> pending) =>
-			BusReply.From(await pending.ConfigureAwait(false));
+		static async ValueTask<BusReply> AwaitPublishAsync(ValueTask<IMessageResult> pending, InvocationResultContract contract) =>
+			BusReply.From(await pending.ConfigureAwait(false), contract);
 	}
 
 	/// <summary> The dispatch result of a delivered event or document: the bus's failure, or a success. </summary>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private static IMessageResult SuccessOrFailure(IMessageResult busResult, IMessageContext context, RoutingDecision? routingDecision) =>
 		busResult.Succeeded ? CreateSuccessResult(context, routingDecision) : busResult;
+
+	private static IMessageResult DocumentResult(IMessageBus bus, IMessageResult result,
+		IMessageContext context, RoutingDecision? routingDecision) =>
+		bus is LocalMessageBus ? result : SuccessOrFailure(result, context, routingDecision);
 
 	/// <summary> Converts a failed publish into a fault, for fan-out paths that account for faults per route. </summary>
 	private static async Task PublishOrThrowAsync(ValueTask<IMessageResult> publish)
@@ -566,8 +443,15 @@ public sealed partial class FinalDispatchHandler(
 		return context.AuthorizationResult();
 	}
 
-	[RequiresUnreferencedCode("This method uses reflection to inspect generic interface types")]
-	private static Type? GetActionResultType(Type actionType)
+	// The parameter's interface annotation preserves declared response metadata even when the caller
+	// obtained the action by narrowing an erased message.
+	private static HandlerNotRegisteredException CreateMissingActionHandlerException(IDispatchAction action)
+	{
+		var actionType = action.GetType();
+		return LocalMessageBus.CreateMissingHandlerException(actionType, GetActionResultType(actionType));
+	}
+
+	private static Type? GetActionResultType([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type actionType)
 	{
 		if (ActionResultTypeCache.TryGetValue(actionType, out var cached))
 		{
@@ -585,8 +469,7 @@ public sealed partial class FinalDispatchHandler(
 		return resultType;
 	}
 
-	[RequiresUnreferencedCode("Uses reflection to inspect generic interface types for action result type resolution.")]
-	private static Type? ResolveActionResultType(Type actionType)
+	private static Type? ResolveActionResultType([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type actionType)
 	{
 		var interfaces = actionType.GetInterfaces();
 		for (var i = 0; i < interfaces.Length; i++)
@@ -624,8 +507,6 @@ public sealed partial class FinalDispatchHandler(
 		"Design",
 		"CA1506:AvoidExcessiveClassCoupling",
 		Justification = "Multi-target dispatch composes the end-to-end pipeline across messaging abstractions and transports.")]
-	[RequiresUnreferencedCode("Multi-target dispatch uses reflection for action result type resolution.")]
-	[RequiresDynamicCode("Multi-target dispatch uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleMultiTargetAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -708,7 +589,7 @@ public sealed partial class FinalDispatchHandler(
 
 					primary.Route.DeliveryStatus = RouteDeliveryStatus.Succeeded;
 					primary.Route.Failure = null;
-					return CreateTypedResult(action, context, reply.Response);
+					return CreateActionDispatchResult(context, reply.Response, reply.Registration, reply.Contract);
 				}
 			}
 			catch (Exception ex) when (primary.Bus is not LocalMessageBus)
@@ -846,8 +727,6 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	// PERF-7: Non-async wrapper avoids state machine allocation when handler completes synchronously.
-	[RequiresUnreferencedCode("Action fast-path dispatch uses reflection for result type resolution.")]
-	[RequiresDynamicCode("Action fast-path dispatch uses reflection for typed result construction.")]
 	private ValueTask<IMessageResult> HandleLocalActionFastPathAsync(
 		IDispatchAction action,
 		IMessageContext context,
@@ -866,10 +745,8 @@ public sealed partial class FinalDispatchHandler(
 		// Only when this dispatch would actually reach the bus: a cache hit is served from the context and needs no handler at all.
 		if (!IsServedFromCache(context) && localBus is LocalMessageBus localActionBus && !localActionBus.HasHandlerFor(actionType))
 		{
-			throw LocalMessageBus.CreateMissingHandlerException(actionType, GetActionResultType(actionType));
+			throw CreateMissingActionHandlerException(action);
 		}
-
-		var actionResultType = GetActionResultType(actionType);
 
 		// The bus registered under the local name is not always the in-process one: a consumer can claim that
 		// name first, and registration is first-wins. When they have, this is a transport dispatch wearing a
@@ -885,16 +762,13 @@ public sealed partial class FinalDispatchHandler(
 						send,
 						localBus,
 						context,
-						routingDecision,
-						actionResultType);
+						routingDecision);
 				}
 
 				var reply = send.Result;
 				return new ValueTask<IMessageResult>(reply.Failure ?? CreateActionDispatchResult(
 					context,
-					routingDecision,
-					actionResultType,
-					reply.Response));
+					reply.Response, reply.Registration, reply.Contract));
 			}
 
 			return HandleLocalActionFastPathWithRetryAsync(
@@ -902,7 +776,6 @@ public sealed partial class FinalDispatchHandler(
 				action,
 				context,
 				routingDecision,
-				actionResultType,
 				cancellationToken);
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
@@ -911,23 +784,18 @@ public sealed partial class FinalDispatchHandler(
 		}
 	}
 
-	[RequiresUnreferencedCode("Action fast-path dispatch uses reflection for typed result construction.")]
-	[RequiresDynamicCode("Action fast-path dispatch uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleLocalActionFastPathSlowAsync(
 		ValueTask<BusReply> send,
 		IMessageBus localBus,
 		IMessageContext context,
-		RoutingDecision? routingDecision,
-		Type? actionResultType)
+		RoutingDecision? routingDecision)
 	{
 		try
 		{
 			var reply = await send.ConfigureAwait(false);
 			return reply.Failure ?? CreateActionDispatchResult(
 				context,
-				routingDecision,
-				actionResultType,
-				reply.Response);
+				reply.Response, reply.Registration, reply.Contract);
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
 		{
@@ -935,14 +803,11 @@ public sealed partial class FinalDispatchHandler(
 		}
 	}
 
-	[RequiresUnreferencedCode("Action fast-path dispatch uses reflection for typed result construction.")]
-	[RequiresDynamicCode("Action fast-path dispatch uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleLocalActionFastPathWithRetryAsync(
 		IMessageBus localBus,
 		IDispatchAction action,
 		IMessageContext context,
 		RoutingDecision? routingDecision,
-		Type? actionResultType,
 		CancellationToken cancellationToken)
 	{
 		try
@@ -954,9 +819,7 @@ public sealed partial class FinalDispatchHandler(
 				var reply = await SendActionAsync(localBus, action, context, ct).ConfigureAwait(false);
 				return reply.Failure ?? CreateActionDispatchResult(
 					context,
-					routingDecision,
-					actionResultType,
-					reply.Response);
+					reply.Response, reply.Registration, reply.Contract);
 			}
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
@@ -1038,12 +901,6 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	// PERF-7: Non-async wrapper avoids state machine allocation when handler completes synchronously.
-	[UnconditionalSuppressMessage(
-		"Trimming", "IL2026:RequiresUnreferencedCode",
-		Justification = "Only CreateMissingHandlerException is called here, which formats a message and resolves no member.")]
-	[UnconditionalSuppressMessage(
-		"AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Only CreateMissingHandlerException is called here, which formats a message and constructs no type.")]
 	private ValueTask<IMessageResult> HandleLocalDocumentFastPathAsync(
 		IDispatchDocument document,
 		IMessageContext context,
@@ -1074,7 +931,7 @@ public sealed partial class FinalDispatchHandler(
 					return HandleLocalDocumentFastPathSlowAsync(publishTask, localBus, context, routingDecision);
 				}
 
-				return new ValueTask<IMessageResult>(SuccessOrFailure(publishTask.Result, context, routingDecision));
+				return new ValueTask<IMessageResult>(DocumentResult(localBus, publishTask.Result, context, routingDecision));
 			}
 
 			return HandleLocalDocumentFastPathWithRetryAsync(localBus, document, context, routingDecision, cancellationToken);
@@ -1093,7 +950,7 @@ public sealed partial class FinalDispatchHandler(
 	{
 		try
 		{
-			return SuccessOrFailure(await publishTask.ConfigureAwait(false), context, routingDecision);
+			return DocumentResult(localBus, await publishTask.ConfigureAwait(false), context, routingDecision);
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
 		{
@@ -1114,7 +971,7 @@ public sealed partial class FinalDispatchHandler(
 
 			async Task<IMessageResult> ExecuteLocalAsync(CancellationToken ct)
 			{
-				return SuccessOrFailure(await localBus.PublishAsync(document, context, ct).ConfigureAwait(false), context, routingDecision);
+				return DocumentResult(localBus, await localBus.PublishAsync(document, context, ct).ConfigureAwait(false), context, routingDecision);
 			}
 		}
 		catch (Exception ex) when (localBus is not LocalMessageBus)
@@ -1125,8 +982,6 @@ public sealed partial class FinalDispatchHandler(
 
 	// PERF: Non-async wrapper avoids state machine allocation when the bus completes synchronously.
 	// The async slow path is split into HandleSingleTargetSlowAsync.
-	[RequiresUnreferencedCode("Single-target dispatch uses reflection for result type resolution.")]
-	[RequiresDynamicCode("Single-target dispatch uses reflection for typed result construction.")]
 	private ValueTask<IMessageResult> HandleSingleTargetAsync(
 		IDispatchMessage message,
 		IMessageContext context,
@@ -1187,27 +1042,23 @@ public sealed partial class FinalDispatchHandler(
 		{
 			if (message is IDispatchAction action)
 			{
-				var actionResultType = GetActionResultType(action.GetType());
-
 				if (useNoOpPolicy)
 				{
 					var send = SendActionAsync(resolvedBus, action, context, cancellationToken);
 					if (!send.IsCompletedSuccessfully)
 					{
 						return HandleSingleTargetActionSlowAsync(
-							send, resolvedBus, context, routingDecision, actionResultType);
+							send, resolvedBus, context, routingDecision);
 					}
 
 					var reply = send.Result;
 					return new ValueTask<IMessageResult>(reply.Failure ?? CreateActionDispatchResult(
 						context,
-						routingDecision,
-						actionResultType,
-						reply.Response));
+						reply.Response, reply.Registration, reply.Contract));
 				}
 
 				return HandleSingleTargetActionWithRetryAsync(
-					resolvedBus, action, context, routingDecision, actionResultType, retryPolicy!, cancellationToken);
+					resolvedBus, action, context, routingDecision, retryPolicy!, cancellationToken);
 			}
 
 			if (message is IDispatchEvent dispatchEvent)
@@ -1237,7 +1088,7 @@ public sealed partial class FinalDispatchHandler(
 						return HandleSingleTargetDocumentSlowAsync(publishTask, resolvedBus, context, routingDecision);
 					}
 
-					return new ValueTask<IMessageResult>(SuccessOrFailure(publishTask.Result, context, routingDecision));
+					return new ValueTask<IMessageResult>(DocumentResult(resolvedBus, publishTask.Result, context, routingDecision));
 				}
 
 				return HandleSingleTargetDocumentWithRetryAsync(
@@ -1279,19 +1130,16 @@ public sealed partial class FinalDispatchHandler(
 	}
 
 	// PERF: Async slow-path helpers for HandleSingleTargetAsync, split to avoid state machine on sync completion.
-	[RequiresUnreferencedCode("Action dispatch result uses reflection for typed result construction.")]
-	[RequiresDynamicCode("Action dispatch result uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleSingleTargetActionSlowAsync(
 		ValueTask<BusReply> send,
 		IMessageBus resolvedBus,
 		IMessageContext context,
-		RoutingDecision? routingDecision,
-		Type? actionResultType)
+		RoutingDecision? routingDecision)
 	{
 		try
 		{
 			var reply = await send.ConfigureAwait(false);
-			return reply.Failure ?? CreateActionDispatchResult(context, routingDecision, actionResultType, reply.Response);
+			return reply.Failure ?? CreateActionDispatchResult(context, reply.Response, reply.Registration, reply.Contract);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{
@@ -1299,14 +1147,11 @@ public sealed partial class FinalDispatchHandler(
 		}
 	}
 
-	[RequiresUnreferencedCode("Action dispatch result uses reflection for typed result construction.")]
-	[RequiresDynamicCode("Action dispatch result uses reflection for typed result construction.")]
 	private async ValueTask<IMessageResult> HandleSingleTargetActionWithRetryAsync(
 		IMessageBus resolvedBus,
 		IDispatchAction action,
 		IMessageContext context,
 		RoutingDecision? routingDecision,
-		Type? actionResultType,
 		IRetryPolicy policy,
 		CancellationToken cancellationToken)
 	{
@@ -1317,7 +1162,7 @@ public sealed partial class FinalDispatchHandler(
 			async Task<IMessageResult> ExecuteActionAsync(CancellationToken ct)
 			{
 				var reply = await SendActionAsync(resolvedBus, action, context, ct).ConfigureAwait(false);
-				return reply.Failure ?? CreateActionDispatchResult(context, routingDecision, actionResultType, reply.Response);
+				return reply.Failure ?? CreateActionDispatchResult(context, reply.Response, reply.Registration, reply.Contract);
 			}
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
@@ -1372,7 +1217,7 @@ public sealed partial class FinalDispatchHandler(
 	{
 		try
 		{
-			return SuccessOrFailure(await publishTask.ConfigureAwait(false), context, routingDecision);
+			return DocumentResult(resolvedBus, await publishTask.ConfigureAwait(false), context, routingDecision);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{
@@ -1394,7 +1239,7 @@ public sealed partial class FinalDispatchHandler(
 			await policy.ExecuteAsync(
 				async ct => { published = await resolvedBus.PublishAsync(document, context, ct).ConfigureAwait(false); },
 				cancellationToken).ConfigureAwait(false);
-			return SuccessOrFailure(published!, context, routingDecision);
+			return DocumentResult(resolvedBus, published!, context, routingDecision);
 		}
 		catch (Exception ex) when (resolvedBus is not LocalMessageBus)
 		{
@@ -1450,302 +1295,22 @@ public sealed partial class FinalDispatchHandler(
 
 	#endregion PERF-7 Error Result Helpers
 
+	/// <summary>Checks the already-resolved destination without consulting a bus factory or retry policy.</summary>
+	internal bool CanAdmitAgainst(LocalMessageBus localBus) =>
+		ReferenceEquals(_cachedLocalBus, localBus) && !_localRetriesEnabled;
+
 	private bool TryGetLocalBus(out IMessageBus? bus)
 	{
 		bus = _cachedLocalBus;
 		return bus is not null || busProvider.TryGet(LocalBusName, out bus);
 	}
 
-	#region Result Factory Cache (PERF-6, PERF-13/PERF-14)
+	/// <summary>Gets whether the compiled result registry has been frozen.</summary>
+	public static bool IsResultFactoryCacheFrozen => ResultFactoryRegistry.IsCacheFrozen;
 
-	/// <summary>
-	/// Gets a value indicating whether the result factory cache has been frozen.
-	/// </summary>
-	public static bool IsResultFactoryCacheFrozen => ResultFactoryCache.IsCacheFrozen;
+	/// <summary>Freezes the compiled result registry while allowing later registered contracts.</summary>
+	public static void FreezeResultFactoryCache() => ResultFactoryRegistry.FreezeCache();
 
-	/// <summary>
-	/// Freezes the result factory cache for optimal read performance (PERF-13/PERF-14).
-	/// </summary>
-	/// <remarks>
-	/// Call this method after all result types have been encountered (e.g., after warmup).
-	/// Once frozen, the cache uses <see cref="FrozenDictionary{TKey, TValue}"/> for O(1) lookups
-	/// with zero synchronization overhead.
-	/// </remarks>
-	public static void FreezeResultFactoryCache() => ResultFactoryCache.Freeze();
-
-	/// <summary>
-	/// Clears the result factory cache. Primarily intended for testing scenarios.
-	/// </summary>
-	internal static void ClearResultFactoryCache() => ResultFactoryCache.Clear();
-
-	/// <summary>
-	/// Cached factory for creating typed MessageResult.Success instances.
-	/// Eliminates per-dispatch reflection overhead.
-	/// </summary>
-	/// <remarks>
-	/// PERF-13/PERF-14: Uses three-phase lazy freeze pattern for optimal lookup performance:
-	/// <list type="number">
-	/// <item>Warmup phase: ConcurrentDictionary for thread-safe population during startup</item>
-	/// <item>Freeze transition: ToFrozenDictionary() when cache stabilizes</item>
-	/// <item>Frozen phase: FrozenDictionary for zero-sync O(1) lookups</item>
-	/// </list>
-	/// Call <see cref="FreezeResultFactoryCache"/> after handler registration is complete (automatically after
-	/// application startup when dispatch cache optimization is enabled, or manually via <c>IDispatchCacheManager.FreezeAll()</c>).
-	/// </remarks>
-	private static class ResultFactoryCache
-	{
-		/// <summary>
-		/// The base generic method for MessageResult.Success&lt;T&gt; with 5 parameters, cached once.
-		/// </summary>
-		private static readonly MethodInfo? GenericSuccessMethod5Params;
-
-		/// <summary>
-		/// The base generic method for MessageResult.Success&lt;T&gt; with 1 parameter, cached once.
-		/// </summary>
-		private static readonly MethodInfo? GenericSuccessMethod1Param;
-
-		/// <summary>
-		/// Warmup cache for thread-safe population during startup (PERF-13/PERF-14).
-		/// Null after freeze is called.
-		/// </summary>
-		private static ConcurrentDictionary<Type, SuccessFactory>? _warmupCache = new();
-
-		private static ConcurrentDictionary<Type, LeanSuccessFactory>? _leanWarmupCache = new();
-
-		/// <summary>
-		/// Frozen cache for optimal read performance after warmup (PERF-13/PERF-14).
-		/// Null until freeze is called.
-		/// </summary>
-		private static FrozenDictionary<Type, SuccessFactory>? _frozenCache;
-
-		private static FrozenDictionary<Type, LeanSuccessFactory>? _leanFrozenCache;
-
-		/// <summary>
-		/// Flag indicating if the cache has been frozen.
-		/// </summary>
-		private static volatile bool _isFrozen;
-
-		static ResultFactoryCache()
-		{
-			var methods = typeof(MR).GetMethods(BindingFlags.Public | BindingFlags.Static);
-
-			GenericSuccessMethod5Params = FindGenericSuccessMethod(methods, parameterCount: 5);
-			GenericSuccessMethod1Param = FindGenericSuccessMethod(methods, parameterCount: 1);
-		}
-
-		/// <summary>
-		/// Factory delegate signature using object? to avoid interface type argument issues.
-		/// Parameters: result, routing, validation, authorization, disposition
-		/// </summary>
-		internal delegate IMessageResult SuccessFactory(object? result, object? routing, object? validation, object? authorization,
-			MessageDisposition disposition);
-
-		internal delegate IMessageResult LeanSuccessFactory(object? result, MessageDisposition disposition);
-
-		/// <summary>
-		/// Gets a value indicating whether the cache has been frozen.
-		/// </summary>
-		internal static bool IsCacheFrozen => _isFrozen;
-
-		/// <summary>
-		/// Gets or creates a factory delegate for the specified result type.
-		/// </summary>
-		[RequiresUnreferencedCode("Uses reflection to create typed method delegates")]
-		[RequiresDynamicCode("Creates generic methods at runtime")]
-		internal static SuccessFactory GetOrCreateFactory(Type resultType)
-		{
-			// PERF-13/PERF-14: Three-phase lazy freeze pattern
-			if (_isFrozen)
-			{
-				// Phase 3 (frozen): Fast path with zero synchronization overhead
-				if (_frozenCache!.TryGetValue(resultType, out var frozenFactory))
-				{
-					return frozenFactory;
-				}
-
-				// Cache miss after freeze - build but don't cache (rare case)
-				return CreateFactory(resultType);
-			}
-
-			// Phase 1 (warmup): Thread-safe population using ConcurrentDictionary
-			return _warmupCache!.GetOrAdd(resultType, CreateFactory);
-		}
-
-		[RequiresUnreferencedCode("Uses reflection to create typed method delegates")]
-		[RequiresDynamicCode("Creates generic methods at runtime")]
-		internal static LeanSuccessFactory GetOrCreateLeanFactory(Type resultType)
-		{
-			if (_isFrozen)
-			{
-				if (_leanFrozenCache != null && _leanFrozenCache.TryGetValue(resultType, out var frozenFactory))
-				{
-					return frozenFactory;
-				}
-
-				return CreateLeanFactory(resultType);
-			}
-
-			return _leanWarmupCache!.GetOrAdd(resultType, CreateLeanFactory);
-		}
-
-		/// <summary>
-		/// Freezes the factory cache for optimal read performance (PERF-13/PERF-14).
-		/// </summary>
-		internal static void Freeze()
-		{
-			if (_isFrozen)
-			{
-				return;
-			}
-
-			var warmup = _warmupCache;
-			if (warmup is null)
-			{
-				return;
-			}
-
-			// Phase 2 (freeze transition): Convert to FrozenDictionary
-			_frozenCache = warmup.ToFrozenDictionary();
-			_leanFrozenCache = _leanWarmupCache!.ToFrozenDictionary();
-			_isFrozen = true;
-			_warmupCache = null; // Allow GC to collect warmup dictionary
-			_leanWarmupCache = null;
-		}
-
-		/// <summary>
-		/// Clears the internal factory cache. Primarily intended for testing scenarios.
-		/// </summary>
-		internal static void Clear()
-		{
-			_isFrozen = false;
-			_frozenCache = null;
-			_leanFrozenCache = null;
-			_warmupCache = new();
-			_leanWarmupCache = new();
-		}
-
-		private static MethodInfo? FindGenericSuccessMethod(MethodInfo[] methods, int parameterCount)
-		{
-			for (var i = 0; i < methods.Length; i++)
-			{
-				var method = methods[i];
-				if (!method.IsGenericMethodDefinition ||
-					!string.Equals(method.Name, nameof(MR.Success), StringComparison.Ordinal) ||
-					method.GetGenericArguments().Length != 1 ||
-					method.GetParameters().Length != parameterCount)
-				{
-					continue;
-				}
-
-				return method;
-			}
-
-			return null;
-		}
-
-		[RequiresUnreferencedCode("Uses reflection to create typed method delegates")]
-		[RequiresDynamicCode("Creates generic methods at runtime")]
-		private static SuccessFactory CreateFactory(Type resultType)
-		{
-			if (GenericSuccessMethod5Params != null)
-			{
-				var typedMethod = GenericSuccessMethod5Params.MakeGenericMethod(resultType);
-				var resultParam = Expression.Parameter(typeof(object), "result");
-				var routingParam = Expression.Parameter(typeof(object), "routing");
-				var validationParam = Expression.Parameter(typeof(object), "validation");
-				var authorizationParam = Expression.Parameter(typeof(object), "authorization");
-				var dispositionParam = Expression.Parameter(typeof(MessageDisposition), "disposition");
-
-				var call = Expression.Call(
-					typedMethod,
-					BuildResultValueExpression(resultParam),
-					Expression.Convert(routingParam, typeof(RoutingDecision)),
-					validationParam,
-					authorizationParam,
-					dispositionParam);
-
-				var castResult = Expression.Convert(call, typeof(IMessageResult));
-				return Expression.Lambda<SuccessFactory>(
-					castResult,
-					resultParam,
-					routingParam,
-					validationParam,
-					authorizationParam,
-					dispositionParam).Compile();
-			}
-
-			if (GenericSuccessMethod1Param != null)
-			{
-				var typedMethod = GenericSuccessMethod1Param.MakeGenericMethod(resultType);
-				var resultParam = Expression.Parameter(typeof(object), "result");
-				var routingParam = Expression.Parameter(typeof(object), "routing");
-				var validationParam = Expression.Parameter(typeof(object), "validation");
-				var authorizationParam = Expression.Parameter(typeof(object), "authorization");
-				var dispositionParam = Expression.Parameter(typeof(MessageDisposition), "disposition");
-
-				var call = Expression.Call(
-					typedMethod,
-					BuildResultValueExpression(resultParam));
-				var castResult = Expression.Convert(call, typeof(IMessageResult));
-
-				return Expression.Lambda<SuccessFactory>(
-					castResult,
-					resultParam,
-					routingParam,
-					validationParam,
-					authorizationParam,
-					dispositionParam).Compile();
-			}
-
-			// Ultimate fallback - shouldn't happen
-			return (result, _, _, _, _) => MR.Success(result);
-
-			Expression BuildResultValueExpression(ParameterExpression resultParam)
-			{
-				// Preserve legacy reflection behavior: null -> default(T) for non-nullable value types.
-				if (resultType.IsValueType && Nullable.GetUnderlyingType(resultType) is null)
-				{
-					return Expression.Condition(
-						Expression.Equal(resultParam, Expression.Constant(null, typeof(object))),
-						Expression.Default(resultType),
-						Expression.Convert(resultParam, resultType));
-				}
-
-				return Expression.Convert(resultParam, resultType);
-			}
-		}
-
-		[RequiresUnreferencedCode("Uses reflection to create typed constructors")]
-		[RequiresDynamicCode("Creates generic methods at runtime")]
-		private static LeanSuccessFactory CreateLeanFactory(Type resultType)
-		{
-			var simpleResultType = typeof(SimpleSuccessMessageResultOfT<>).MakeGenericType(resultType);
-			var ctor = simpleResultType.GetConstructor([resultType, typeof(MessageDisposition)]);
-			if (ctor is null)
-			{
-				return (result, _) => MR.Success(result);
-			}
-
-			var resultParam = Expression.Parameter(typeof(object), "result");
-			var dispositionParam = Expression.Parameter(typeof(MessageDisposition), "disposition");
-			var newExpr = Expression.New(ctor, BuildResultValueExpression(resultParam), dispositionParam);
-			var castExpr = Expression.Convert(newExpr, typeof(IMessageResult));
-			return Expression.Lambda<LeanSuccessFactory>(castExpr, resultParam, dispositionParam).Compile();
-
-			Expression BuildResultValueExpression(ParameterExpression resultParam)
-			{
-				if (resultType.IsValueType && Nullable.GetUnderlyingType(resultType) is null)
-				{
-					return Expression.Condition(
-						Expression.Equal(resultParam, Expression.Constant(null, typeof(object))),
-						Expression.Default(resultType),
-						Expression.Convert(resultParam, resultType));
-				}
-
-				return Expression.Convert(resultParam, resultType);
-			}
-		}
-	}
-
-	#endregion Result Factory Cache (PERF-6, PERF-13/PERF-14)
+	/// <summary>Resets result registry freeze state for tests.</summary>
+	internal static void ClearResultFactoryCache() => ResultFactoryRegistry.ClearCache();
 }

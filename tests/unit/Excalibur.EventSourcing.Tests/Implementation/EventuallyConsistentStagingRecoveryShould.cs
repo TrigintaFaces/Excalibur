@@ -63,7 +63,7 @@ public sealed class EventuallyConsistentStagingRecoveryShould
 		public string Payload { get; init; } = string.Empty;
 	}
 
-	[MessageName("StagingAggregate")]
+	[StreamName("StagingAggregate")]
 	internal sealed class StagingAggregate : AggregateRoot
 	{
 		public StagingAggregate() { }

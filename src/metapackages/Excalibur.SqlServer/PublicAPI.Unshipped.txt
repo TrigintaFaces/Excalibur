@@ -1,1 +1,3 @@
 #nullable enable
+Excalibur.SqlServer.ExcaliburSqlServerOptions.UseOutboxDelivery.get -> bool
+Excalibur.SqlServer.ExcaliburSqlServerOptions.UseOutboxDelivery.set -> void

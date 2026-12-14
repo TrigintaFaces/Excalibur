@@ -301,11 +301,15 @@ public sealed class ErasureAbstractionTypesShould
 	[Fact]
 	public void Verification_method_flags_combine_correctly()
 	{
-		var combined = VerificationMethod.AuditLog | VerificationMethod.HsmAttestation | VerificationMethod.DecryptionFailure;
+		var combined = VerificationMethod.AuditLog | VerificationMethod.DecryptionFailure;
 
 		combined.HasFlag(VerificationMethod.AuditLog).ShouldBeTrue();
-		combined.HasFlag(VerificationMethod.HsmAttestation).ShouldBeTrue();
 		combined.HasFlag(VerificationMethod.DecryptionFailure).ShouldBeTrue();
 		combined.HasFlag(VerificationMethod.KeyManagementSystem).ShouldBeFalse();
+
+		// Bit 4 is deliberately undefined -- it was HsmAttestation, which nothing performed. Asserted as a
+		// raw bit rather than by name, because naming it is what this change removed: a combination of
+		// defined methods must never carry it, or a certificate could name a verification that never ran.
+		(((int)combined & 4) == 0).ShouldBeTrue("bit 4 is not a defined verification method");
 	}
 }

@@ -235,7 +235,20 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 		ArgumentNullException.ThrowIfNull(position);
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
-		await _stateStore.SavePositionAsync(_options.ProcessorName, position, cancellationToken).ConfigureAwait(false);
+		var outcome = await _stateStore
+			.SavePositionAsync(_options.ProcessorName, position, cancellationToken)
+			.ConfigureAwait(false);
+
+		// Advanced BY NAME, never "not a refusal": the published position means "the store holds exactly this",
+		// and GetCurrentPositionAsync is documented to report what a caller may confirm against. Unknown -- the
+		// value a default or an unset result produces -- must therefore leave the position alone, which costs a
+		// redelivery the handler is already required to tolerate, instead of asserting a write that never landed.
+		if (outcome != CdcPositionSaveOutcome.Advanced)
+		{
+			LogCheckpointNotAdvanced(_options.ProcessorName, position.ToString(), outcome.ToString());
+			return;
+		}
+
 		_currentPosition = position;
 
 		LogPositionConfirmed(_options.ProcessorName, position.ToString());
@@ -593,6 +606,11 @@ public sealed partial class CosmosDbCdcProcessor : ICosmosDbCdcProcessor
 
 	[LoggerMessage(DataCosmosDbEventId.CdcPositionConfirmed, LogLevel.Debug, "Position confirmed for processor '{ProcessorName}': {Position}")]
 	private partial void LogPositionConfirmed(string processorName, string position);
+
+	[LoggerMessage(DataCosmosDbEventId.CdcCheckpointNotAdvanced, LogLevel.Warning,
+		"The checkpoint store did not advance processor '{ProcessorName}' to position {Position} (outcome "
+		+ "{Outcome}), so the published position was left where it was and these changes will be redelivered.")]
+	private partial void LogCheckpointNotAdvanced(string processorName, string position, string outcome);
 
 	[LoggerMessage(DataCosmosDbEventId.CdcBatchProcessed, LogLevel.Debug, "Processor '{ProcessorName}' processed batch of {Count} events (total: {TotalCount})")]
 	private partial void LogBatchProcessed(string processorName, int count, long totalCount);

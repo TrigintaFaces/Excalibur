@@ -8,7 +8,7 @@ using EnterpriseOrderProcessing.Domain.Events;
 
 namespace EnterpriseOrderProcessing.Domain;
 
-[MessageName("Inventory")]
+[StreamName("Inventory")]
 public sealed class InventoryAggregate : AggregateRoot<string>
 {
 	private readonly Dictionary<Guid, int> _reservations = [];

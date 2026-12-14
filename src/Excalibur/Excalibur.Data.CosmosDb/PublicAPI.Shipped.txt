@@ -162,7 +162,6 @@ Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.GetDocumentStoreStatisticsAs
 Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.GetSupportedOperationTypes() -> System.Collections.Generic.IEnumerable<string!>!
-Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.Name.get -> string!

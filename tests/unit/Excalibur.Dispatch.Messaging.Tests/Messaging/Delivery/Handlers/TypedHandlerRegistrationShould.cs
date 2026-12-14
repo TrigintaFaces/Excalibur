@@ -113,6 +113,7 @@ public sealed class TypedHandlerRegistrationShould
         services.AddLogging();
         services.AddEventHandler<Notification, NotificationHandler>();
         services.AddEventHandler<Notification, NotificationHandler>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<Notification, SecondNotificationHandler>();
         services.AddTransient<SecondNotificationHandler>();
         services.AddTransient<IEventHandler<Notification>, SecondNotificationHandler>();
         services.AddDispatch(static _ => { });

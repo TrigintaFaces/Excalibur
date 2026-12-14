@@ -1,1 +1,5 @@
 #nullable enable
+*REMOVED*Excalibur.Cdc.Firestore.FirestoreCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.Firestore.FirestoreCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+*REMOVED*Excalibur.Cdc.Firestore.IFirestoreCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.Firestore.FirestoreCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Cdc.Firestore.FirestoreCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.Firestore.FirestoreCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
+Excalibur.Cdc.Firestore.IFirestoreCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.Firestore.FirestoreCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!

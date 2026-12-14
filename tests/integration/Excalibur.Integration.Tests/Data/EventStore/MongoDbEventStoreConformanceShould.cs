@@ -81,6 +81,12 @@ public sealed class MongoDbEventStoreConformanceShould : EventStoreConformanceTe
 
 	#region Append arms
 
+	/// <summary>Duplicate identities reject the whole batch; ordinally distinct events still append and round-trip.</summary>
+	[Fact]
+	[Trait("Pattern", "STORE")]
+	public Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch_Test() =>
+		AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch();
+
 	/// <summary>Appending to a stream that does not yet exist succeeds and reports the new version.</summary>
 	[Fact]
 	public Task AppendAsync_ToNewStream_ShouldSucceed_Test() =>
@@ -93,6 +99,24 @@ public sealed class MongoDbEventStoreConformanceShould : EventStoreConformanceTe
 	[Fact]
 	public Task AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered_Test() =>
 		AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered();
+
+	/// <summary>A committed atomic append persists its events and stages the outbox exactly once.</summary>
+	[Fact]
+	public Task AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds_Test() =>
+		AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds();
+
+	/// <summary>
+	/// SAFETY: a staging failure leaves no event behind, so the append and the staging cannot be observed
+	/// apart. RED on a store that appends and commits before staging.
+	/// </summary>
+	[Fact]
+	public Task AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails_Test() =>
+		AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails();
+
+	/// <summary>An append the version check refuses stages nothing.</summary>
+	[Fact]
+	public Task AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails_Test() =>
+		AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails();
 
 	/// <summary>An append at the stream's current version succeeds and advances it.</summary>
 	[Fact]

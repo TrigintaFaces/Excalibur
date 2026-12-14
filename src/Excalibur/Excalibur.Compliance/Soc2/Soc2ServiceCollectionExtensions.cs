@@ -76,7 +76,15 @@ public static class Soc2ServiceCollectionExtensions
 	/// </remarks>
 	public static IServiceCollection AddInMemorySoc2ReportStore(this IServiceCollection services)
 	{
-		services.TryAddSingleton<ISoc2ReportStore, InMemorySoc2ReportStore>();
+		// The store's constructor REQUIRES both the ambient context and the tenant-context options, so both
+		// must resolve. AddDefaultTenantContext registers the single-tenant default context and the
+		// TenantContextOptions binding; TryAdd keeps a host's own context, which the multi-tenancy
+		// composition replaces with the resolver-driven one.
+		_ = services.AddDefaultTenantContext();
+		services.TryAddSingleton(sp => new InMemorySoc2ReportStore(
+			sp.GetRequiredService<Excalibur.Dispatch.ITenantContext>(),
+			sp.GetRequiredService<IOptions<Excalibur.Dispatch.TenantContextOptions>>()));
+		services.TryAddSingleton<ISoc2ReportStore>(sp => sp.GetRequiredService<InMemorySoc2ReportStore>());
 		return services;
 	}
 

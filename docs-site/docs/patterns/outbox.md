@@ -1217,15 +1217,16 @@ for the messages below, not at-least-once.**
 
 | | Cosmos DB | DynamoDB | Firestore |
 |---|---|---|---|
-| Stored while no subscription was running | Not delivered on the default options (start is "now"). `ChangeFeedStartPosition.Beginning` reads the container from its start | Not delivered on the default options (each shard is read from its latest record). `Beginning` replays every insert the stream retains, including messages published since, so it redelivers those | Delivered when a subscription starts |
+| Stored while no subscription was running | Delivered on the default options, which read the container from its start. `ChangeFeedPosition.Now` skips the history instead, and then it is not delivered | Delivered on the default options, which read each shard from its start, while the stream retains the record. Nothing is persisted between runs, so every start also replays the retained window and redelivers messages published since. `Now` replays nothing and delivers nothing stored earlier | Delivered when a subscription starts |
 | Send failed, failure recorded with `IncrementRetryCountAsync` | Delivered again, immediately | Delivered again, immediately | Delivered again, immediately |
 | Send failed, nothing recorded | Not delivered again | Not delivered again | Not delivered again until a subscription is started |
 | Two subscriptions on one outbox | Both deliver every message | Both deliver every message | Both deliver every message |
 | How long the feed keeps a change | No fixed period; only the latest version of a document, and a deleted or expired document leaves the feed | 24 hours | Nothing is kept: a listener is a live query |
 
 Measured against the Cosmos DB emulator, LocalStack and the Firestore emulator with five staged messages:
-a default subscription started afterwards delivered 0 of 5 on Cosmos DB and DynamoDB and 5 of 5 on
-Firestore; two subscriptions each delivered 5 of 5 on all three. Retention is from the vendors'
+a subscription started afterwards delivered 5 of 5 on all three on the default options, and 0 of 5 on
+Cosmos DB and DynamoDB when started with `StartPosition = Now`; two subscriptions each delivered 5 of 5
+on all three. Retention is from the vendors'
 documentation: [DynamoDB Streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html),
 [Cosmos DB change feed modes](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed-modes),
 [Firestore listeners](https://firebase.google.com/docs/firestore/query-data/listen).
@@ -1238,8 +1239,11 @@ What to do until the framework drains these stores itself:
 - Sweep on a schedule: `GetPendingAsync(partitionKey, batchSize, ct)` returns a partition's unpublished
   messages, oldest first. Send and mark each one. This is the only thing that finds a message stored while
   nothing was listening, or one whose failure was never recorded.
-- Do not start a Cosmos DB or DynamoDB subscription on the default options after downtime and assume it
-  caught up.
+- Do not set `StartPosition` to `Now` on a Cosmos DB or DynamoDB outbox subscription unless you are
+  running the sweep as well: `Now` skips everything stored while nothing was listening, and the feed
+  cannot be rewound to find it afterwards.
+- A DynamoDB subscription cannot catch up past the stream's 24-hour retention, whatever the start
+  position. Only the sweep finds a message older than that.
 
 To see what is stored and unpublished right now, with the default container, table, index and collection
 names:
@@ -1474,8 +1478,12 @@ When `OutboxStagingStrategy.Auto` is configured (the default), the repository ch
 
 :::warning Eventually-consistent staging needs an outbox store that offers `IOutboxPreparer`
 The repository stages integration events through `IOutboxPreparer` (see [Immutable prepared admission](#immutable-prepared-admission)).
-Only the SQL Server store and the in-memory testing store offer it, and only when generated
-`OutboxMetadataSerialization` is registered; staging also needs a registered `IPayloadSerializer`. The PostgreSQL,
+Only the SQL Server store and the in-memory testing store offer it. Both offer it without any serialization
+registration: a store whose host registered no `OutboxMetadataSerialization` writes header values through the
+framework's default header metadata, which covers the scalar types, a nested object and `JsonElement`. Register
+`OutboxMetadataSerialization` to replace that default when your headers carry your own object types — a header
+value whose type is in neither throws `NotSupportedException` naming the type rather than falling back to
+reflection. Staging also needs a registered `IPayloadSerializer`. The PostgreSQL,
 Oracle, MongoDB, Redis, Elasticsearch and Marten stores do not offer it. The Cosmos DB, DynamoDB and Firestore
 outboxes register no `IOutboxStore`, so `Auto` resolves to `Deferred` beside them and an integration event would
 be saved and staged nowhere.
@@ -1728,7 +1736,8 @@ payload serialization or establish a full NativeAOT guarantee for every provider
 ## Immutable prepared admission
 
 SQL Server and the in-memory testing provider expose `IOutboxPreparer` through
-`store.GetService(typeof(IOutboxPreparer))` when generated `OutboxMetadataSerialization` is registered.
+`store.GetService(typeof(IOutboxPreparer))`, using the framework's default header metadata unless the host
+registered its own `OutboxMetadataSerialization`.
 Prepare once with a fixed admission deadline and retain the returned `IPreparedOutboxStage` for retries.
 Preparation freezes the encoded message, headers and transport entries; later caller mutation cannot
 change that submission. Header values are persisted JSON values, not arbitrary cloned CLR objects.
@@ -1794,6 +1803,61 @@ A strict completion checks the exact current acquisition and a live lease at the
 Fenced acquisition and completion hold durable scope authority before row locks in one owned transaction. Claimed rows are buffered and the transaction commits before they are returned. A valid newer fence advances even when its row-level completion reports missing, terminal or lost claim. Outcomes are determined under the same locks: `FenceRefused` takes precedence, followed by `MessageNotFound`, `AlreadyTerminal`, `ClaimLost` or `Applied`. Only `Applied` means a transition happened. No separate state reread reconstructs success.
 
 The ID-only, token-only, process-prefix, batch and administrative methods retain their weaker direct-use contracts. They are not interchangeable with acquisition-scoped completion. Multi-transport delivery legs require their own ownership contract; row completion alone does not prove leg ownership. Transport delivery remains at-least-once, so handlers still need idempotency. This ownership mechanism does not establish serializer or driver NativeAOT support by itself.
+
+## Registering a change-feed outbox store
+
+If your provider is a change-feed store — Cosmos DB, DynamoDB or Firestore — it does **not** implement
+`IOutboxStore`. It implements a peer contract with different methods, so there is no `IOutboxStore` for the
+framework to resolve, and no aliasing can invent one. Your registration therefore has to say so:
+
+```csharp
+// Called at the same seam that registers your store. The provider packages already do this for you;
+// you need it only if you are registering a change-feed store yourself.
+services.DeclareOutboxStagingCapability();
+```
+
+**Without it, start-up validation refuses a correctly configured host** and tells you to add a SQL
+registration — advice that is wrong for a change-feed provider and would make your configuration worse if
+followed. Either contract satisfies the check: a polling provider registers `IOutboxStore`, a change-feed
+provider declares the staging capability.
+
+The declaration cannot be made falsely. Its one member is `internal`, so the interface cannot be
+implemented outside the framework, and the only implementation is the one this method registers — a marker
+asserted beside a store that is not there will not compile.
+
+## Reconciling an event appended without its outbox row
+
+When an event store append commits and the outbox staging that should follow it does not, the event is
+durable and nothing will publish it. The reconciler walks the global stream and stages what is missing:
+
+```csharp
+services.AddExcalibur(excalibur => excalibur
+    .AddEventSourcing(es => es
+        .AddOutboxReconciliation(opts =>
+        {
+            opts.SubscriptionName = "outbox-reconciler";          // default
+            opts.BatchSize = 256;                                  // default
+            opts.IdleDelay = TimeSpan.FromSeconds(30);             // default
+            opts.AdmissionWindow = TimeSpan.FromHours(1);          // default
+        })));
+```
+
+`configure` is optional — `AddOutboxReconciliation()` with no argument takes every default above. The
+options type is `OutboxReconciliationOptions`, and it is validated at start-up rather than on first use,
+so a bad value fails the host rather than the first reconciliation sweep.
+
+**`AdmissionWindow` is the one worth reading.** It bounds how long a prepared submission stays admissible,
+and the reconciler and your retention sweep both depend on it. Shorten it and a slow publish can have its
+admission expire; lengthen it and an unpublished row stays eligible for longer.
+
+:::note Known gap on SQL Server
+
+A row whose prepared-admission receipt has been removed by retention cleanup, while the row itself is
+unsent, is refused by the SQL Server store with an outcome the reconciler treats as a halt — so the walk
+stops there and the checkpoint does not advance past that event. The in-memory store resolves this state;
+SQL Server does not yet. See the outbox `ARCHITECTURE.md` for the provider-by-provider statement.
+
+:::
 
 ## Next Steps
 

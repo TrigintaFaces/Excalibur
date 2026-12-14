@@ -78,6 +78,7 @@ public sealed record OrderCreated(Guid OrderId, string ProductId, int Quantity) 
 ### Creating an Aggregate Root
 
 ```csharp
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
     public OrderStatus Status { get; private set; }

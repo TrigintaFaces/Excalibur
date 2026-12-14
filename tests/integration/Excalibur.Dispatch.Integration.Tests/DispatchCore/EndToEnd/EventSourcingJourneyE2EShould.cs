@@ -367,7 +367,7 @@ public record TestOrderShipped(string OrderId, DateTimeOffset ShippedAt) : Domai
 
 	// ── Test Aggregate ─────────────────────────────────────────────────
 
-	[MessageName("TestOrderAggregate")]
+	[StreamName("TestOrderAggregate")]
 	public sealed class TestOrderAggregate : AggregateRoot
 	{
 		public string CustomerId { get; private set; } = string.Empty;

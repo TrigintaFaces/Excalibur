@@ -15,7 +15,9 @@ public sealed class InMemorySoc2ReportStoreShould
 
 	public InMemorySoc2ReportStoreShould()
 	{
-		_sut = new InMemorySoc2ReportStore();
+		_sut = new InMemorySoc2ReportStore(
+			A.Fake<ITenantContext>(),
+			Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()));
 	}
 
 	#region SaveReportAsync Tests

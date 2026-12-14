@@ -30,7 +30,7 @@ public sealed class DomainEventNameAnalyzer : DiagnosticAnalyzer
 {
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DiagnosticDescriptors.DomainEventMissingMessageName);
+		[DiagnosticDescriptors.DomainEventMissingMessageName];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

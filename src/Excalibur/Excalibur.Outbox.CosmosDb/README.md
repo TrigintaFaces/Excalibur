@@ -79,16 +79,18 @@ deliver, so a loop built on the subscription alone is at-most-once:
 
 | Case | What happens |
 |---|---|
-| Stored while no subscription was running | Not delivered on the default options, which start at "now". `ChangeFeedOptions.FromBeginning` reads the container from its start and skips published messages |
+| Stored while no subscription was running | Delivered on the default options, which read the container from its start. Published messages are skipped. Setting `StartPosition` to `Now` skips the history instead, and then it is not delivered |
+| Restarting with a registered `IChangeFeedCheckpointStore` | Resumed from the saved position, which takes precedence over `StartPosition`, so the container is not re-read from its start |
 | Feed retention | No fixed period. The feed holds the latest version of each document; a deleted or expired document leaves it ([change feed modes](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed-modes)) |
 | Send failed and you recorded it with `IncrementRetryCountAsync` | Delivered again, immediately, with no backoff. Read `RetryCount` and stop at your own limit |
 | Send failed and nothing was recorded | Not delivered again by a running subscription |
 | Two subscriptions on one outbox | Both deliver every message. There is no lease |
 
 ```csharp
-// From the beginning, not from "now": a subscription started at "now" never sees a message that was
-// stored before it started. Published messages are skipped.
-var subscription = await _outbox.SubscribeToNewMessagesAsync(ChangeFeedOptions.FromBeginning, ct);
+// The default options read the container from its start, so a message stored before this line runs is
+// delivered. Published messages are skipped. Pass StartPosition = Now only if you want the history
+// skipped — a subscription started at "now" never sees a message that was stored before it started.
+var subscription = await _outbox.SubscribeToNewMessagesAsync(null, ct);
 
 await foreach (var change in subscription.ReadChangesAsync(ct))
 {

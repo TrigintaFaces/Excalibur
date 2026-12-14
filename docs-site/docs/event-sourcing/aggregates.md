@@ -21,7 +21,7 @@ Aggregates are the core building blocks of event-sourced systems. They enforce b
 ## Basic Structure
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     // State properties
@@ -129,7 +129,7 @@ public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>
 Use factory methods instead of public constructors:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     // Private constructor prevents direct instantiation
@@ -326,7 +326,7 @@ public record Money(decimal Amount, string Currency)
 For complex aggregates, use entities:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderLine> _lines = [];

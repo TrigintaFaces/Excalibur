@@ -354,7 +354,7 @@ public sealed class CloudEventRoundTripShould
     private static TransportReceivedMessage AsReceived(EventData emitted) =>
         new()
         {
-            Id = emitted.MessageId ?? "m-1",
+            DeliveryId = emitted.MessageId ?? "m-1",
             Body = emitted.EventBody.ToMemory(),
             ContentType = emitted.ContentType,
             Properties = emitted.Properties.ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),

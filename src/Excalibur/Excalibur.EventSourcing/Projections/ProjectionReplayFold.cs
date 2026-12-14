@@ -247,42 +247,30 @@ internal sealed class ProjectionReplayFold<TProjection>
 
 			if (newPosition is not { } advanceTo)
 			{
-				// UNREACHABLE FROM THE ONLY CALLER TODAY, and that is stated first because the rest of this
-				// comment reads as a description of live behaviour and is not one. FoldAsync has exactly one
-				// caller, the rebuild service, which passes PositionedEvent.GlobalPosition -- a NON-NULLABLE long.
-				// Every TouchAsync is paired with a RecordFold carrying that value, including the
-				// OverrideProjectionId branch, so every id present in _states has an entry in _foldedTo and
-				// newPosition is never null on a rebuild. This branch therefore does not execute, and it is
-				// NOT a live producer of any row shape.
+				// UNREACHABLE, AND NOW IT SAYS SO INSTEAD OF WRITING A ROW. FoldAsync has exactly one
+				// caller, the rebuild service, which passes PositionedEvent.GlobalPosition -- a
+				// NON-NULLABLE long. Every TouchAsync is paired with a RecordFold carrying that value,
+				// including the OverrideProjectionId branch, so every id present in _states has an entry
+				// in _foldedTo and newPosition is never null on a rebuild.
 				//
-				// It is kept because the parameter is nullable and a future caller could pass none, so the
-				// behaviour below is what SHOULD happen then: the state is a COMPLETE FOLD -- a rebuild
-				// replays the whole stream from an empty seed by construction, whatever positions the events
-				// carried -- so it is recorded as a fold with no number rather than through the blind surface,
-				// which would record "not a fold over any prefix" and be false. The recovery path states the
-				// same thing for the same reason, and THERE it is reachable.
-				//
-				// NOTE what that row can and cannot do: a positioned write refuses every row carrying no
-				// number, so writing one here leaves the projection unadvanceable until a rebuild numbers it.
-				// That is the honest end state for a fold whose coordinate is genuinely unknown -- the
-				// alternative is to guess a number, which is what adoption used to do.
+				// What it used to do, and why that is gone: on a positioned store it wrote the fold with
+				// no number, which no positioned write can advance from, so the projection was
+				// unadvanceable until someone rebuilt it -- a worse end state than failing. A rebuild that
+				// cannot number the rows it writes has not rebuilt them, and saying so is the only honest
+				// answer available: the alternative is to guess a number, which is what adoption used to
+				// do.
 				//
 				// Superseded wording, quoted so an inheritor recognises it: "saying so is what stops this
 				// branch being a producer of unplaceable rows ... would leave behind exactly the terminal row
 				// a rebuild is what you run to clear." That described a hazard this branch cannot create,
 				// because it cannot run. The reachability was asserted and never measured.
-				if (_positioned is not null)
-				{
-					await WriteAsync(token => _positioned.UpsertUnnumberedAsync(projectionId, folded, token), cancellationToken)
-						.ConfigureAwait(false);
-				}
-				else
-				{
-					// This store records no position at all, so there is no third state to state.
-					await WriteAsync(token => _store.UpsertAsync(projectionId, folded, token), cancellationToken).ConfigureAwait(false);
-				}
-
-				continue;
+				throw new InvalidOperationException(
+					$"Rebuild of projection '{projectionName}' folded id '{projectionId}' without recording "
+					+ "the position of any event folded into it, so the rebuilt row cannot be numbered. "
+					+ "Nothing was written for this id. A rebuild numbers every row it writes from the "
+					+ "events it folded; a row left with no number cannot be advanced by the apply path at "
+					+ "all. This is a defect in the fold's position bookkeeping rather than a condition "
+					+ "retrying can clear.");
 			}
 
 			if (_positioned is null)

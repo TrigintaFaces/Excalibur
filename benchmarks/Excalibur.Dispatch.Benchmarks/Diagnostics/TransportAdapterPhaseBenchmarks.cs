@@ -7,6 +7,7 @@ using BenchmarkDotNet.Attributes;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Transport;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Messaging;
@@ -50,6 +51,7 @@ public class TransportAdapterPhaseBenchmarks
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddBenchmarkDispatch();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<TransportBenchmarkCommand, TransportBenchmarkCommandHandler>();
 		_ = services.AddTransient<IActionHandler<TransportBenchmarkCommand>, TransportBenchmarkCommandHandler>();
 
 		_provider = services.BuildServiceProvider();

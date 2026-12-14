@@ -1,1 +1,8 @@
 #nullable enable
+*REMOVED*Excalibur.Compliance.ErasureOptions.EnableAutoDiscovery.get -> bool
+*REMOVED*Excalibur.Compliance.ErasureOptions.EnableAutoDiscovery.set -> void
+*REMOVED*Excalibur.Compliance.ErasureStatus.TenantId.get -> string?
+Excalibur.Compliance.ErasureOptions.EnableDataInventoryLookup.get -> bool
+Excalibur.Compliance.ErasureOptions.EnableDataInventoryLookup.set -> void
+Excalibur.Compliance.ErasureWriteOutcome.NoLongerInRun = 7 -> Excalibur.Compliance.ErasureWriteOutcome
+Excalibur.Compliance.ErasureStatus.TenantId.get -> string!

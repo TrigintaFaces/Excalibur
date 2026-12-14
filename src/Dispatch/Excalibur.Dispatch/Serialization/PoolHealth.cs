@@ -7,7 +7,7 @@ namespace Excalibur.Dispatch.Serialization;
 /// <summary>
 /// Pool health status.
 /// </summary>
-public enum PoolHealth
+internal enum PoolHealth
 {
 	/// <summary>
 	/// Pool is operating normally.

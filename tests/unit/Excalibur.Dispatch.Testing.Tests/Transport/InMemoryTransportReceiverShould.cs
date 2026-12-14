@@ -17,7 +17,7 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	[Fact]
 	public async Task ReceiveAsync_ReturnsEnqueuedMessages()
 	{
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 		_receiver.Enqueue(msg);
 
 		var received = await _receiver.ReceiveAsync(10, CancellationToken.None);
@@ -30,9 +30,9 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	public async Task ReceiveAsync_RespectsMaxMessages()
 	{
 		_receiver.Enqueue(
-			new TransportReceivedMessage { Id = "msg-1" },
-			new TransportReceivedMessage { Id = "msg-2" },
-			new TransportReceivedMessage { Id = "msg-3" });
+			new TransportReceivedMessage { DeliveryId ="msg-1" },
+			new TransportReceivedMessage { DeliveryId ="msg-2" },
+			new TransportReceivedMessage { DeliveryId ="msg-3" });
 
 		var received = await _receiver.ReceiveAsync(2, CancellationToken.None);
 
@@ -60,7 +60,7 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	[Fact]
 	public async Task AcknowledgeAsync_RecordsMessage()
 	{
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
 		await _receiver.AcknowledgeAsync(msg, CancellationToken.None);
 
@@ -73,7 +73,7 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	{
 		using var cts = new CancellationTokenSource();
 		cts.Cancel();
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
 		await Should.ThrowAsync<OperationCanceledException>(
 			() => _receiver.AcknowledgeAsync(msg, cts.Token));
@@ -82,7 +82,7 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	[Fact]
 	public async Task RejectAsync_RecordsMessageWithReasonAndRequeue()
 	{
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
 		await _receiver.RejectAsync(msg, "bad format", true, CancellationToken.None);
 
@@ -95,7 +95,7 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	[Fact]
 	public async Task RejectedMessages_ContainsReasonAndRequeueFlag()
 	{
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
 		await _receiver.RejectAsync(msg, null, false, CancellationToken.None);
 
@@ -107,7 +107,7 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	[Fact]
 	public async Task Enqueue_AddsSingleMessage()
 	{
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
 		_receiver.Enqueue(msg);
 
@@ -119,8 +119,8 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	public async Task EnqueueParams_AddsMultipleMessages()
 	{
 		_receiver.Enqueue(
-			new TransportReceivedMessage { Id = "msg-1" },
-			new TransportReceivedMessage { Id = "msg-2" });
+			new TransportReceivedMessage { DeliveryId ="msg-1" },
+			new TransportReceivedMessage { DeliveryId ="msg-2" });
 
 		var received = await _receiver.ReceiveAsync(10, CancellationToken.None);
 
@@ -130,10 +130,10 @@ public sealed class InMemoryTransportReceiverShould : IAsyncDisposable
 	[Fact]
 	public async Task Clear_RemovesAllState()
 	{
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 		_receiver.Enqueue(msg);
 		await _receiver.AcknowledgeAsync(msg, CancellationToken.None);
-		await _receiver.RejectAsync(new TransportReceivedMessage { Id = "msg-2" }, "err", false, CancellationToken.None);
+		await _receiver.RejectAsync(new TransportReceivedMessage { DeliveryId ="msg-2" }, "err", false, CancellationToken.None);
 
 		_receiver.Clear();
 

@@ -63,10 +63,13 @@ public sealed class InferredResponseDispatchShould
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Answer, AnswerHandler, int>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<OtherAnswer, OtherAnswerHandler, int>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Greeting, GreetingHandler, string>();
 		_ = services.AddTransient<IActionHandler<Answer, int>, AnswerHandler>();
 		_ = services.AddTransient<IActionHandler<OtherAnswer, int>, OtherAnswerHandler>();
 		_ = services.AddTransient<IActionHandler<Greeting, string>, GreetingHandler>();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		return services.BuildServiceProvider();
 	}
 

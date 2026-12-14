@@ -50,9 +50,9 @@ This checklist provides step-by-step guidance for HIPAA compliance preparation u
 
 | Category | Safeguards | Required? | Framework Support |
 |----------|------------|-----------|-------------------|
-| **Administrative Safeguards** | §164.308 | Required | ⚠️ Partial (policies + training consumer responsibility) |
-| **Physical Safeguards** | §164.310 | Required | ⚠️ Partial (data center security consumer responsibility) |
-| **Technical Safeguards** | §164.312 | Required | ⚠️ Mostly (encryption, access control, audit, transmission security; Emergency Access and Automatic Logoff are yours — see the rows below) |
+| **Administrative Safeguards** | §164.308 | Required | **CONSUMER** (policies + training consumer responsibility) |
+| **Physical Safeguards** | §164.310 | Required | **CONSUMER** (data center security consumer responsibility) |
+| **Technical Safeguards** | §164.312 | Required | **CONSUMER** mostly supplied (encryption, access control, audit, transmission security; Emergency Access and Automatic Logoff are yours — see the rows below) |
 
 **Focus:** This checklist covers **Technical Safeguards (§164.312)** where the framework provides direct implementation.
 
@@ -64,24 +64,40 @@ This checklist provides step-by-step guidance for HIPAA compliance preparation u
 
 | Standard | Implementation Spec | R/A | Framework Implementation | Consumer Action | Evidence Location |
 |----------|---------------------|-----|--------------------------|-----------------|-------------------|
-| **§164.312(a)(1)** | Access Control | R | ✅ `[RequirePermission]`, RBAC | Configure access controls | [Authorization](../../advanced/security.md#authorization) |
-| **§164.312(a)(2)(i)** | Unique User ID | R | ✅ User identity in audit logs | Assign unique user IDs | [Audit event properties](../../security/audit-logging.md#event-properties) |
-| **§164.312(a)(2)(ii)** | Emergency Access | R | ⚠️ Partial | Configure emergency procedures | Business policy |
-| **§164.312(a)(2)(iii)** | Automatic Logoff | A | ⚠️ Partial | Configure session timeouts | Application configuration |
-| **§164.312(a)(2)(iv)** | Encryption & Decryption | A | ✅ AES-256-GCM (`IEncryptionProvider`) | Enable encryption | [AES-256-GCM encryption](../../security/encryption-architecture.md#aes-256-gcm-encryption) |
-| **§164.312(b)** | Audit Controls | R | ✅ `IAuditLogger` (tamper-evident) | Configure audit logging | [Audit logging](../../security/audit-logging.md#hipaa-164312b) |
-| **§164.312(c)(1)** | Integrity | R | ✅ Hash chain, versioning | Verify integrity controls | [Hash chain integrity](../../security/audit-logging.md#hash-chain-integrity) |
-| **§164.312(c)(2)** | Mechanism to Authenticate | A | ✅ Digital signatures, HMAC | Configure authentication | [Message signing algorithms](../../security/message-signing.md#supported-algorithms) |
-| **§164.312(d)** | Person/Entity Authentication | R | ✅ OAuth2, JWT, password hashing | Configure authentication | [Password hashing](../../advanced/security.md#password-hashing) |
-| **§164.312(e)(1)** | Transmission Security | R | ✅ TLS 1.2+ | Configure TLS | [Transport encryption](../../advanced/security.md#transport-encryption) |
-| **§164.312(e)(2)(i)** | Integrity Controls | A | ✅ Message signing (HMAC, opt-in) — an unkeyed checksum does not satisfy this | Enable signing, then verify transmission integrity | [Message signing in the pipeline](../../security/message-signing.md#pipeline-integration) |
-| **§164.312(e)(2)(ii)** | Encryption | A | ✅ TLS 1.2+ | Enable TLS | [Transport encryption](../../advanced/security.md#transport-encryption) |
+| **§164.312(a)(1)** | Access Control | R | **IMPLEMENTED** `[RequirePermission]`, RBAC | Configure access controls | [Authorization](../../advanced/security.md#authorization) |
+| **§164.312(a)(2)(i)** | Unique User ID | R | **IMPLEMENTED** User identity in audit logs | Assign unique user IDs | [Audit event properties](../../security/audit-logging.md#event-properties) |
+| **§164.312(a)(2)(ii)** | Emergency Access | R | **CONSUMER** | Configure emergency procedures | Business policy |
+| **§164.312(a)(2)(iii)** | Automatic Logoff | A | **CONSUMER** | Configure session timeouts | Application configuration |
+| **§164.312(a)(2)(iv)** | Encryption & Decryption | A | **IMPLEMENTED** AES-256-GCM (`IEncryptionProvider`) | Enable encryption | [AES-256-GCM encryption](../../security/encryption-architecture.md#aes-256-gcm-encryption) |
+| **§164.312(b)** | Audit Controls | R | **IMPLEMENTED** `IAuditLogger` (tamper-evident) | Configure audit logging | [Audit logging](../../security/audit-logging.md#hipaa-164312b) |
+| **§164.312(c)(1)** | Integrity | R | **IMPLEMENTED** Hash chain, versioning | Verify integrity controls | [Hash chain integrity](../../security/audit-logging.md#hash-chain-integrity) |
+| **§164.312(c)(2)** | Mechanism to Authenticate | A | **IMPLEMENTED** Digital signatures, HMAC | Configure authentication | [Message signing algorithms](../../security/message-signing.md#supported-algorithms) |
+| **§164.312(d)** | Person/Entity Authentication | R | **IMPLEMENTED** OAuth2, JWT, password hashing | Configure authentication | [Password hashing](../../advanced/security.md#password-hashing) |
+| **§164.312(e)(1)** | Transmission Security | R | **IMPLEMENTED** TLS 1.2+ | Configure TLS | [Transport encryption](../../advanced/security.md#transport-encryption) |
+| **§164.312(e)(2)(i)** | Integrity Controls | A | **IMPLEMENTED** Message signing (HMAC, opt-in) — an unkeyed checksum does not satisfy this | Enable signing, then verify transmission integrity | [Message signing in the pipeline](../../security/message-signing.md#pipeline-integration) |
+| **§164.312(e)(2)(ii)** | Encryption | A | **IMPLEMENTED** TLS 1.2+ | Enable TLS | [Transport encryption](../../advanced/security.md#transport-encryption) |
 
 **Legend:**
 - **R** = Required
 - **A** = Addressable (required unless alternative equivalent)
-- ✅ = Framework provides full implementation
-- ⚠️ = Framework provides tools, consumer implements policy
+- **IMPLEMENTED**: Framework provides full implementation
+- **CONSUMER**: Framework provides tools, consumer implements policy
+
+:::caution These marks are defined on THIS page only
+
+The four compliance checklists in this directory make **different** claims, so each uses its own mark
+rather than a shared symbol: `IMPLEMENTED` here, `MECHANISM` in the GDPR and FedRAMP checklists, and
+`VALIDATION` in the SOC 2 checklist, which is the weakest of the three. The mark names what it claims, so
+a mark copied out of one of these tables into an evidence package still carries its meaning.
+
+**No mark on any of these pages means a safeguard has been assessed as met.** A `R`/`A` safeguard is
+satisfied by your implementation and your documented policies, not by this table.
+
+**If you are assembling evidence, read the legend on the page you took the mark from**, and read the
+per-safeguard row rather than the summary count — the rows carry the consumer action that the mark does
+not.
+
+:::
 
 ---
 
@@ -606,7 +622,7 @@ Implement policies and procedures to protect ePHI from improper alteration or de
 [MessageName("Contoso.Clinical.DiagnosisUpdated")]
 public sealed record DiagnosisUpdatedEvent(string PatientId, string NewDiagnosis) : DomainEvent;
 
-[MessageName("Patient")]
+[StreamName("Patient")]
 public class Patient : AggregateRoot
 {
     public void UpdateDiagnosis(string newDiagnosis)

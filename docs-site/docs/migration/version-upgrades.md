@@ -371,7 +371,7 @@ package, so the folder listing finds them either way.
 | `Excalibur.Outbox.SqlServer` | `001_CreateOutboxSchema` |
 | `Excalibur.Saga.Oracle` | `01-SagaSchema`, `SagaTimeouts` |
 | `Excalibur.Saga.Postgres` | `01-SagaSchema` |
-| `Excalibur.Saga.SqlServer` | `01-SagaSchema`, `02-SagaCorrelationIndex`, `02-SagaMonitoringSchema`, `SagaTimeouts` |
+| `Excalibur.Saga.SqlServer` | `01-SagaSchema`, `02-SagaMonitoringSchema`, `SagaTimeouts` |
 | `Excalibur.Workflows.SqlServer` | `001_CreateWorkflowSignalInboxSchema` |
 
 **The inbox scripts are a choice, not a sequence.** Apply `001_CreateInboxSchema.sql` for a
@@ -556,7 +556,7 @@ identity for the same monotonic token sequence. This identity is neither authori
 reuse it across unrelated elections or reset a sequence while retaining it; the framework does not dispose
 it. Without the capability, a gate's own object reference identifies its domain. See the
 [outbox guide](../patterns/outbox.md) and the existing
-authority sample controls in `samples/10-aot/Excalibur.Dispatch.Aot.Sample/OutboxAuthoritySmoke.cs` (source reference; the checked public mirror did not expose this file, so this is not a published-control link).
+authority sample controls in `samples/10-aot/Excalibur.Dispatch.Aot.Sample/OutboxAuthoritySmoke.cs` (a source reference, not a link to a published artifact).
 
 ### Oracle: borrowed staging and exclusively owned workers
 
@@ -601,7 +601,7 @@ still select one store; these overloads do not create independently named SQL st
 The managed legacy path retains its annotated reflection alternative.
 
 See [generated SQL header metadata](../patterns/outbox.md#generated-sql-server-header-metadata) for complete
-registration examples. The source sample's `--native-sql-paths-smoke` control (`samples/10-aot/Excalibur.Dispatch.Aot.Sample/README.md`, “Native SQL execution control”; that section was not present in the checked public mirror)
+registration examples. The source sample's `--native-sql-paths-smoke` control (`samples/10-aot/Excalibur.Dispatch.Aot.Sample/README.md`, “Native SQL execution control”)
 is a separate CDC/data-task control, not a public outbox-header-metadata execution proof. The pinned
 `Microsoft.Data.SqlClient` 7.1.1 has an accepted upstream NativeAOT limitation: full SQL Server-to-Elasticsearch
 native publication and execution are **not certified**. The alpha's bounded diagnostic policy is recorded in

@@ -29,6 +29,12 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 /// </remarks>
 public sealed class UltraLocalScopeAllocationShould
 {
+	public UltraLocalScopeAllocationShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ScopeProbeCommand, ScopeProbeCommandHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ScopeProbeCommand, ScopedDependencyCommandHandler>();
+	}
+
 	private sealed record ScopeProbeCommand : IDispatchAction
 	{
 		public int Value { get; init; }
@@ -126,7 +132,7 @@ public sealed class UltraLocalScopeAllocationShould
 		var probe = new ScopePathProbe();
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddSingleton<IDispatchAmbientScopeAccessor>(probe);
 		_ = services.AddTransient<ScopeProbeCommandHandler>();
 		_ = services.AddTransient<IActionHandler<ScopeProbeCommand>, ScopeProbeCommandHandler>();
@@ -151,7 +157,7 @@ public sealed class UltraLocalScopeAllocationShould
 		var scopedProbe = new ScopePathProbe();
 		var scopedServices = new ServiceCollection();
 		_ = scopedServices.AddLogging();
-		_ = scopedServices.AddDispatch();
+		_ = scopedServices.AddDispatch(configure: null);
 		_ = scopedServices.AddSingleton<IDispatchAmbientScopeAccessor>(scopedProbe);
 		_ = scopedServices.AddScoped<IScopedDependency, ScopedDependency>();
 		_ = scopedServices.AddTransient<IActionHandler<ScopeProbeCommand>, ScopedDependencyCommandHandler>();

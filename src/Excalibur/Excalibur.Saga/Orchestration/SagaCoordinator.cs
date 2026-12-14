@@ -436,6 +436,26 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 			return;
 		}
 
+		// THE SAGA IS STOPPED AT A STEP NOBODY HAS ESTABLISHED THE EFFECT OF, so it cannot advance and no
+		// handler can make it. The delivery is DECLINED rather than handled: nothing is recorded, nothing
+		// is saved, the event stays deliverable, and the saga middleware reports the dispatch unsuccessful
+		// so the consumer's own retry policy carries it to their dead-letter path.
+		//
+		// This is here rather than left to the handler because the step runner's outcome is a value a
+		// handler can ignore -- a switch written before this outcome existed falls through to its default,
+		// which is the expected consequence of widening the set and not a consumer mistake. A handler that
+		// ignores it would otherwise report the event handled, the coordinator would mark it processed and
+		// retire the message identity, and a permanently stuck saga would be indistinguishable from a
+		// healthy one. Declining is loud and bounded by the consumer's retry policy; the alternative is
+		// unbounded and invisible.
+		if (sagaState.UnresumableStep is { } stopped && sagaState.UnresumableStepEffectEstablishedBy is null)
+		{
+			LogSagaStoppedAtUnresumableStep(evt.SagaId, stopped);
+			saga.MarkEventDeclined();
+
+			return;
+		}
+
 
 		// Hand the saga the context it is handling under, so the commands and events it emits can be
 		// correlated as children of this one. Previously read from a flow-local static inside the saga.
@@ -775,6 +795,12 @@ public sealed partial class SagaCoordinator(IServiceProvider serviceProvider, IS
 	[LoggerMessage(SagaEventId.SagaAlreadyCompletedEventSkipped, LogLevel.Information,
 		"Saga {SagaId} already completed; skipping event {EventType}.")]
 	private partial void LogSagaAlreadyCompleted(string sagaId, string eventType);
+
+	[LoggerMessage(SagaEventId.SagaStepUnresumable, LogLevel.Error,
+		"Saga {SagaId} is stopped at step {StepName}, which can be neither resumed nor undone, and no one "
+		+ "has established what that step did. The delivery is declined rather than handled, so it stays "
+		+ "deliverable and reaches the dead-letter path. The saga needs an operator")]
+	private partial void LogSagaStoppedAtUnresumableStep(string sagaId, string stepName);
 
 	/// <summary>Records that replay protection could not be applied to a delivery, once per event type.</summary>
 	/// <remarks>

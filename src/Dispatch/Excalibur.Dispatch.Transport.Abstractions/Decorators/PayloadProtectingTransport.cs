@@ -72,6 +72,7 @@ internal sealed class PayloadProtectingTransportSender(ITransportSender innerSen
 internal sealed partial class PayloadRestoringTransportReceiver(ITransportReceiver innerReceiver, IServiceProvider services)
 	: DelegatingTransportReceiver(innerReceiver)
 {
+	private readonly SemaphoreSlim _deferredRestoreGate = new(1, 1);
 	private readonly ILogger _logger =
 		services.GetService<ILogger<PayloadRestoringTransportReceiver>>() ?? (ILogger)NullLogger.Instance;
 
@@ -84,6 +85,40 @@ internal sealed partial class PayloadRestoringTransportReceiver(ITransportReceiv
 		}
 
 		return messages;
+	}
+
+	/// <summary>The pump defers this wrapper's restoration until envelope admission has continued.</summary>
+	internal Task<IReadOnlyList<TransportReceivedMessage>> ReceiveUnrestoredAsync(int maxMessages, CancellationToken cancellationToken) =>
+		base.ReceiveAsync(maxMessages, cancellationToken);
+
+	/// <summary>
+	/// Retains this receiver's restoration and mutation semantics, including serial protector use.
+	/// The per-message processing token covers both waiting and restoration; handlers run outside the gate.
+	/// </summary>
+	internal async ValueTask RestoreDeferredAsync(TransportReceivedMessage message, CancellationToken cancellationToken)
+	{
+		await _deferredRestoreGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+		try
+		{
+			await RestoreAsync(message, cancellationToken).ConfigureAwait(false);
+		}
+		finally
+		{
+			_ = _deferredRestoreGate.Release();
+		}
+	}
+
+	/// <inheritdoc />
+	public override async ValueTask DisposeAsync()
+	{
+		try
+		{
+			await base.DisposeAsync().ConfigureAwait(false);
+		}
+		finally
+		{
+			_deferredRestoreGate.Dispose();
+		}
 	}
 
 	private async ValueTask RestoreAsync(TransportReceivedMessage message, CancellationToken cancellationToken)
@@ -128,7 +163,7 @@ internal sealed partial class PayloadRestoringTransportReceiver(ITransportReceiv
 	private void Fail(TransportReceivedMessage message, string reason)
 	{
 		message.ProviderData[TransportPayloadProtection.RestoreFailedProviderData] = reason;
-		LogRestoreFailed(Source, message.Id, reason);
+		LogRestoreFailed(Source, message.DeliveryId, reason);
 	}
 
 	[LoggerMessage(TransportAbstractionsEventId.PayloadRestoreFailed, LogLevel.Error,

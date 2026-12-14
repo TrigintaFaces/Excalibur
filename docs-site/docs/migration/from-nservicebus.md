@@ -37,14 +37,19 @@ Consider Excalibur if you:
 
 | Feature | NServiceBus | Excalibur |
 |---------|-------------|-------------------|
-| **License** | Commercial (per endpoint) | Open source (free) |
-| **Message Transport** | RabbitMQ, Azure Service Bus, MSMQ, SQL | Database (SQL Server) + optional broker |
-| **Outbox** | Requires persistence configuration | Built-in, first-class support |
-| **Sagas** | Full-featured with timeouts | Simple process managers |
-| **Event Sourcing** | Not included | Built-in with `AggregateRoot` |
-| **Retries** | First-level + second-level retries | Simple retry via middleware |
-| **Monitoring** | ServiceControl + ServicePulse | Standard observability (metrics, logs, traces) |
-| **Complexity** | High (enterprise-grade) | Low (focused on core patterns) |
+| **License** | Commercial and usage-based: priced on the number of logical endpoints and a daily message-throughput tier. Non-production use is free, and send-only endpoints are free on all tiers. See [Particular's pricing](https://particular.net/pricing) | Your choice of the Excalibur License 1.1, AGPL-3.0-or-later, or SSPL-1.0. No licence key, no activation, and no per-endpoint, per-message or per-seat metering; the restrictions are on reselling the framework itself, not on what you build with it. See [licensing](../legal/index.md) |
+| **Message transport** | Azure Service Bus, Azure Storage Queues, Amazon SQS, RabbitMQ, IBM MQ, SQL Server, PostgreSQL and MSMQ (not recommended for new systems), plus learning and non-durable transports | Nine broker transports — Azure Service Bus, Amazon SQS, RabbitMQ, Kafka, Google Pub/Sub, Pulsar, IBM MQ, MQTT, gRPC — plus in-memory, and a transactional outbox for database-mediated delivery |
+| **Outbox** | Requires a configured persistence | Built-in and first-class, over ten durable stores (SQL Server, PostgreSQL, Oracle, MongoDB, Cosmos DB, DynamoDB, Firestore, Marten, Redis, Elasticsearch) plus in-memory for development |
+| **Sagas** | Full-featured, with timeouts | Saga state machines with durable timeouts and timer recovery, over seven stores (SQL Server, PostgreSQL, Oracle, MongoDB, Cosmos DB, DynamoDB, Firestore) |
+| **Event sourcing** | Not included | Built-in, with `AggregateRoot` and a pluggable `IEventStore` |
+| **Retries** | First-level and second-level retries | Polly v8 resilience pipelines through `Excalibur.Dispatch.Resilience.Polly`, plus the middleware pipeline |
+| **Monitoring** | ServiceControl and ServicePulse, Particular's own platform tools | OpenTelemetry traces, metrics and logs through the standard .NET abstractions; no bundled dashboard |
+| **Trimming and Native AOT** | Not yet supported. Particular report NServiceBus is not ready for trimming or AOT, with the work in progress: trimming warnings fell from 89 before 10.0 to 46 in 10.2, assembly scanning became optional in 10.2 with source-generated handler lookup, and in practice an AOT-published endpoint currently works only with PostgreSQL for both transport and persistence | Supported as a primary design goal: source-generated registration and dispatch, with [per-package AOT status](../advanced/aot-compatibility.md) and [measured AOT cost](../performance/competitor-comparison.md#native-aot-dispatch-cost-startup-and-size) published |
+
+Competitor rows were checked against Particular's own current documentation. NServiceBus is a mature,
+enterprise-grade product with a support organisation behind it and platform tooling this framework does
+not ship; the rows above are scope differences, not a quality ranking. Verify anything that bears on your
+decision against [their documentation](https://docs.particular.net/transports/selecting) directly.
 
 ## Side-by-Side Comparison
 
@@ -112,7 +117,7 @@ public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
 }
 
 // Aggregate
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot
 {
     public static Order Create(string orderId, string customerId)

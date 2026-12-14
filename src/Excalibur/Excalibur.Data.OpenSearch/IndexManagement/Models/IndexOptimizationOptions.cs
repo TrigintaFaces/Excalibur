@@ -10,18 +10,6 @@ namespace Excalibur.Data.OpenSearch.IndexManagement;
 public sealed class IndexOptimizationOptions
 {
 	/// <summary>
-	/// Gets a value indicating whether to optimize refresh interval.
-	/// </summary>
-	/// <value> True to optimize refresh interval based on usage patterns. </value>
-	public bool OptimizeRefreshInterval { get; init; } = true;
-
-	/// <summary>
-	/// Gets a value indicating whether to optimize replica count.
-	/// </summary>
-	/// <value> True to adjust replica count based on cluster resources. </value>
-	public bool OptimizeReplicaCount { get; init; } = true;
-
-	/// <summary>
 	/// Gets a value indicating whether to force merge optimization.
 	/// </summary>
 	/// <value> True to perform force merge for better search performance. </value>

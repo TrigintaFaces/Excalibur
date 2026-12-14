@@ -31,10 +31,13 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 	private readonly KafkaDeadLetterProducer _producer;
 	private readonly KafkaDeadLetterConsumer _consumer;
 	private readonly KafkaDeadLetterOptions _options;
-	private readonly KafkaOptions _kafkaOptions;
 	private readonly KafkaRetryOptions _retryOptions;
 	private readonly ILogger<KafkaDeadLetterQueueManager> _logger;
 	private readonly string _defaultSourceTopic;
+	private readonly bool _ownsProducer;
+	private int _disposed;
+
+	internal bool IsLegacyUnnamed { get; }
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="KafkaDeadLetterQueueManager"/> class.
@@ -56,13 +59,34 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 		_producer = producer ?? throw new ArgumentNullException(nameof(producer));
 		_consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
 		_options = dlqOptions?.Value ?? throw new ArgumentNullException(nameof(dlqOptions));
-		_kafkaOptions = kafkaOptions?.Value ?? throw new ArgumentNullException(nameof(kafkaOptions));
+		var connection = kafkaOptions?.Value ?? throw new ArgumentNullException(nameof(kafkaOptions));
 		_retryOptions = retryOptions?.Value ?? throw new ArgumentNullException(nameof(retryOptions));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-		_defaultSourceTopic = !string.IsNullOrWhiteSpace(_kafkaOptions.Topic)
-			? _kafkaOptions.Topic
+		_defaultSourceTopic = !string.IsNullOrWhiteSpace(connection.Topic)
+			? connection.Topic
 			: "default";
 
+		LogManagerInitialized(_logger, _defaultSourceTopic);
+	}
+
+	internal KafkaDeadLetterQueueManager(
+		KafkaDeadLetterProducer producer,
+		KafkaDeadLetterConsumer consumer,
+		KafkaDeadLetterOptions options,
+		string sourceTopic,
+		KafkaRetryOptions retryOptions,
+		ILogger<KafkaDeadLetterQueueManager> logger,
+		bool ownsProducer,
+		bool isLegacyUnnamed)
+	{
+		_producer = producer ?? throw new ArgumentNullException(nameof(producer));
+		_consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
+		_options = options ?? throw new ArgumentNullException(nameof(options));
+		_defaultSourceTopic = sourceTopic ?? throw new ArgumentNullException(nameof(sourceTopic));
+		_retryOptions = retryOptions ?? throw new ArgumentNullException(nameof(retryOptions));
+		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_ownsProducer = ownsProducer;
+		IsLegacyUnnamed = isLegacyUnnamed;
 		LogManagerInitialized(_logger, _defaultSourceTopic);
 	}
 
@@ -93,8 +117,15 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 		}
 		catch (ProduceException<string, byte[]> ex)
 		{
-			KafkaDeadLetterProducer.LogMoveFailed(
-				_logger, ex, message.Id, _options.GetDeadLetterTopicName(sourceTopic));
+			try
+			{
+				KafkaDeadLetterProducer.LogMoveFailed(
+					_logger, ex, message.Id, _options.GetDeadLetterTopicName(sourceTopic));
+			}
+			catch (Exception)
+			{
+				// Keep the original producer failure and its permanent/transient classification.
+			}
 			throw;
 		}
 	}
@@ -108,8 +139,8 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 
 		try
 		{
-			// Reading does not advance the committed position: these messages are the last copy, so they
-			// stay claimable until a caller reports it has taken them (reprocessing does so per message).
+			// Reading never earns a commit; recovery may retry an earlier accepted terminal prefix.
+			// Merely returned messages stay owed until a caller explicitly accepts removal.
 			var messages = _consumer.Consume(dlqTopic, maxMessages, cancellationToken);
 			return Task.FromResult(messages);
 		}
@@ -133,15 +164,19 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 		var result = new ReprocessResult();
 		var messageList = messages as IList<DeadLetterMessage> ?? [.. messages];
 		var maxMessages = options.MaxMessages ?? messageList.Count;
-
-		// Committed only after each message has been produced back to its target topic. A message whose
-		// reprocessing failed, was skipped, or never ran stays uncommitted and is read again.
-		var reprocessed = new List<DeadLetterMessage>();
+		var removeFromDlq = options.RemoveFromDlq;
+		// Capture EVERY candidate before any callback/await: a filter for candidate 0 can mutate
+		// candidate 1's metadata. Payload transformation remains the caller's separate operation.
+		var candidates = messageList.Take(maxMessages)
+			.Select(message => (Message: message, Receipt: _consumer.CaptureReceipt(message))).ToArray();
+		var published = new List<(DeadLetterMessage Message, KafkaDeadLetterConsumer.Receipt? Receipt)>();
+		Exception? commitError = null;
 
 		try
 		{
-			foreach (var dlqMessage in messageList.Take(maxMessages))
+			foreach (var candidate in candidates)
 			{
+				var dlqMessage = candidate.Message;
 				cancellationToken.ThrowIfCancellationRequested();
 
 				// Apply filter
@@ -152,6 +187,7 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 					continue;
 				}
 
+				var publishedCandidate = false;
 				try
 				{
 					var messageToReprocess = dlqMessage.OriginalMessage;
@@ -173,8 +209,12 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 						targetTopic,
 						cancellationToken).ConfigureAwait(false);
 
-					result.SuccessCount++;
-					reprocessed.Add(dlqMessage);
+					if (removeFromDlq)
+					{
+						_consumer.MarkTerminal(candidate.Receipt);
+					}
+					published.Add((dlqMessage, candidate.Receipt));
+					publishedCandidate = true;
 					LogMessageReprocessed(_logger, dlqMessage.OriginalMessage.Id, targetTopic);
 
 					// Pace reprocessing. When the caller opts into a delay (ReprocessOptions.RetryDelay > 0)
@@ -209,20 +249,49 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 				}
 				catch (Exception ex) when (ex is not OperationCanceledException)
 				{
+					// A later pacing/logging failure cannot count an already published candidate twice.
+					if (publishedCandidate)
+					{
+						published.RemoveAt(published.Count - 1);
+					}
 					result.FailureCount++;
 					result.Failures.Add(new ReprocessFailure { Message = dlqMessage, Reason = ex.Message, Exception = ex, });
 
-					LogReprocessFailed(_logger, ex, dlqMessage.OriginalMessage.Id);
+					try
+					{
+						LogReprocessFailed(_logger, ex, dlqMessage.OriginalMessage.Id);
+					}
+					catch (Exception)
+					{
+						// Diagnostics cannot replace the operation's failure.
+					}
 				}
 			}
 		}
 		finally
 		{
-			// Reported as reprocessed, so their position is committed even when the run is cancelled part-way:
-			// leaving them uncommitted would produce them to the target topic a second time on the next run.
-			_consumer.CommitProcessed(reprocessed);
+			// This retries no publication and cannot replace an original callback/cancellation error.
+			// Per-partition confirmations survive pruning, even when another constituent fails.
+			commitError = _consumer.CommitPending();
 		}
 
+		foreach (var outcome in published)
+		{
+			if (!removeFromDlq || outcome.Receipt?.Confirmed == true)
+			{
+				result.SuccessCount++;
+			}
+			else
+			{
+				result.FailureCount++;
+				result.Failures.Add(new ReprocessFailure
+				{
+					Message = outcome.Message,
+					Reason = "The destination copy may exist; DLQ removal was not confirmed. Retrying can publish a duplicate.",
+					Exception = commitError,
+				});
+			}
+		}
 		result.ProcessingTime = sw.Elapsed;
 
 		return result;
@@ -234,7 +303,7 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 	{
 		var dlqTopic = _options.GetDeadLetterTopicName(_defaultSourceTopic);
 
-		// Peek at messages non-destructively (no offset commit) for statistics
+		// Peek samples retained records without accepting removal; recovery can retry an earned commit.
 		var messages = _consumer.Peek(dlqTopic, maxMessages: 1000, cancellationToken);
 		var now = DateTimeOffset.UtcNow;
 
@@ -284,22 +353,8 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 
 		try
 		{
-			// Consume all available messages to effectively purge
-			var purgedCount = 0;
-			while (true)
-			{
-				cancellationToken.ThrowIfCancellationRequested();
-				var batch = _consumer.Consume(dlqTopic, maxMessages: 500, cancellationToken);
-				if (batch.Count == 0)
-				{
-					break;
-				}
-
-				// Purging IS taking ownership: the batch is discarded on purpose, so its position is
-				// committed and these messages are not read again.
-				_consumer.CommitProcessed(batch);
-				purgedCount += batch.Count;
-			}
+			// Explicit raw discard also covers malformed/oversized records and works at replay capacity.
+			var purgedCount = _consumer.Purge(dlqTopic, cancellationToken);
 
 			LogPurged(_logger, purgedCount, dlqTopic);
 
@@ -315,7 +370,32 @@ internal sealed partial class KafkaDeadLetterQueueManager : IDeadLetterQueueMana
 	/// <inheritdoc/>
 	public void Dispose()
 	{
-		_consumer.Dispose();
+		if (Interlocked.Exchange(ref _disposed, 1) != 0)
+		{
+			return;
+		}
+		try
+		{
+			_consumer.Dispose();
+		}
+		catch (Exception exception)
+		{
+			try
+			{
+				KafkaDeadLetterConsumer.LogCleanupFailed(_logger, exception, _options.ConsumerGroupId, "reader");
+			}
+			catch (Exception)
+			{
+				// Cleanup diagnostics must not interrupt the remaining owned or DI resources.
+			}
+		}
+		finally
+		{
+			if (_ownsProducer)
+			{
+				_producer.Dispose();
+			}
+		}
 	}
 
 	[LoggerMessage(KafkaEventId.DlqManagerInitialized, LogLevel.Information,

@@ -149,7 +149,7 @@ var subscription = await provider.CreateChangeFeedSubscriptionAsync<Order>(
     containerName: "orders",
     options: new ChangeFeedOptions
     {
-        StartPosition = ChangeFeedStartPosition.Beginning,
+        Position = ChangeFeedPosition.Beginning,
         MaxBatchSize = 100,
         PollingInterval = TimeSpan.FromSeconds(5)
     },

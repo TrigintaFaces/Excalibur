@@ -88,12 +88,6 @@ Excalibur.Application.Requests.Notifications.NotificationBase.NotificationBase()
 Excalibur.Application.Requests.Notifications.NotificationBase.NotificationBase(System.Guid correlationId, string? tenantId = null) -> void
 Excalibur.Application.Requests.Notifications.NotificationBase.TenantId.get -> string?
 Excalibur.Application.Requests.Notifications.NotificationBase.TenantId.init -> void
-Excalibur.Application.Requests.Notifications.NotificationBase.TransactionBehavior.get -> System.Transactions.TransactionScopeOption
-Excalibur.Application.Requests.Notifications.NotificationBase.TransactionBehavior.init -> void
-Excalibur.Application.Requests.Notifications.NotificationBase.TransactionIsolation.get -> System.Transactions.IsolationLevel
-Excalibur.Application.Requests.Notifications.NotificationBase.TransactionIsolation.init -> void
-Excalibur.Application.Requests.Notifications.NotificationBase.TransactionTimeout.get -> System.TimeSpan
-Excalibur.Application.Requests.Notifications.NotificationBase.TransactionTimeout.init -> void
 Excalibur.Application.Requests.Queries.IQuery<TResult>
 Excalibur.Application.Requests.Queries.IQueryHandler<TQuery, TResult>
 Excalibur.Application.Requests.Queries.QueryBase<TResponse>
@@ -106,12 +100,6 @@ Excalibur.Application.Requests.Queries.QueryBase<TResponse>.MessageType.get -> s
 Excalibur.Application.Requests.Queries.QueryBase<TResponse>.QueryBase() -> void
 Excalibur.Application.Requests.Queries.QueryBase<TResponse>.QueryBase(System.Guid correlationId, string? tenantId = null) -> void
 Excalibur.Application.Requests.Queries.QueryBase<TResponse>.TenantId.get -> string!
-Excalibur.Application.Requests.Queries.QueryBase<TResponse>.TransactionBehavior.get -> System.Transactions.TransactionScopeOption
-Excalibur.Application.Requests.Queries.QueryBase<TResponse>.TransactionBehavior.init -> void
-Excalibur.Application.Requests.Queries.QueryBase<TResponse>.TransactionIsolation.get -> System.Transactions.IsolationLevel
-Excalibur.Application.Requests.Queries.QueryBase<TResponse>.TransactionIsolation.init -> void
-Excalibur.Application.Requests.Queries.QueryBase<TResponse>.TransactionTimeout.get -> System.TimeSpan
-Excalibur.Application.Requests.Queries.QueryBase<TResponse>.TransactionTimeout.init -> void
 Excalibur.Application.Requests.Validation.ActivityValidator<TRequest>
 Excalibur.Application.Requests.Validation.ActivityValidator<TRequest>.ActivityValidator() -> void
 Excalibur.Application.Requests.Validation.CorrelationValidator<TRequest>
@@ -147,12 +135,6 @@ static readonly Excalibur.Application.Requests.Jobs.JobResult.NoWorkPerformed ->
 static readonly Excalibur.Application.Requests.Jobs.JobResult.OperationSucceeded -> Excalibur.Application.Requests.Jobs.JobResult
 virtual Excalibur.Application.Requests.Commands.CommandBase.ActivityDescription.get -> string!
 virtual Excalibur.Application.Requests.Commands.CommandBase.ActivityDisplayName.get -> string!
-virtual Excalibur.Application.Requests.Commands.CommandBase.TransactionBehavior.get -> System.Transactions.TransactionScopeOption
-virtual Excalibur.Application.Requests.Commands.CommandBase.TransactionBehavior.init -> void
-virtual Excalibur.Application.Requests.Commands.CommandBase.TransactionIsolation.get -> System.Transactions.IsolationLevel
-virtual Excalibur.Application.Requests.Commands.CommandBase.TransactionIsolation.init -> void
-virtual Excalibur.Application.Requests.Commands.CommandBase.TransactionTimeout.get -> System.TimeSpan
-virtual Excalibur.Application.Requests.Commands.CommandBase.TransactionTimeout.init -> void
 virtual Excalibur.Application.Requests.Jobs.JobBase.ActivityDescription.get -> string!
 virtual Excalibur.Application.Requests.Jobs.JobBase.ActivityDisplayName.get -> string!
 virtual Excalibur.Application.Requests.Notifications.NotificationBase.ActivityDescription.get -> string!

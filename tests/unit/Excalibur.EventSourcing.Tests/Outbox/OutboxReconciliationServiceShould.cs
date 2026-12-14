@@ -51,7 +51,7 @@ public sealed class OutboxReconciliationServiceShould
 	[MessageName("Test.Recon.Internal")]
 	internal sealed record InternalOnlyEvent : DomainEvent;
 
-	[MessageName("ReconAggregate")]
+	[StreamName("ReconAggregate")]
 	internal sealed class ReconAggregate : AggregateRoot
 	{
 		public ReconAggregate() { }

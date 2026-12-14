@@ -9,6 +9,7 @@ using Excalibur.Compliance;namespace Excalibur.Compliance.Tests.Encryption.Decor
 
 [Trait("Category", "Unit")]
 [Trait("Component", "Compliance")]
+[Trait("Pattern", "STORE")]
 public sealed class EncryptingInboxStoreDecoratorShould
 {
 	private readonly IInboxStore _inner = A.Fake<IInboxStore>(o => o.Implements<IInboxStoreAdmin>());
@@ -269,4 +270,162 @@ public sealed class EncryptingInboxStoreDecoratorShould
 		Should.Throw<ArgumentNullException>(() =>
 			new EncryptingInboxStoreDecorator(_inner, _registry, null!, global::Excalibur.Dispatch.UntenantedContext.Instance));
 	}
+	[Fact]
+	public async Task ForwardRetryReceiptWithoutChangingOwnershipOrRetryState()
+	{
+		var inner = A.Fake<IInboxStore>(b => b.Implements<ILeasedInboxStore>());
+		var leased = (ILeasedInboxStore)inner;
+		var receipt = new InboxRetryLease(new LeaseToken("encrypted-retry-term"), 4);
+		var duration = TimeSpan.FromMinutes(2);
+		var cutoff = DateTimeOffset.UtcNow.AddMinutes(-1);
+		var nextAttemptAt = DateTimeOffset.UtcNow.AddMinutes(3);
+		using var cancellation = new CancellationTokenSource();
+		A.CallTo(() => leased.TryAcquireRetryLeaseAsync("retry", "handler", duration, 6, cutoff, cancellation.Token))
+			.Returns(new ValueTask<InboxRetryLease?>(receipt));
+		A.CallTo(() => leased.FailRetryAsync("retry", "handler", receipt, "failure", nextAttemptAt, cancellation.Token))
+			.Returns(new ValueTask<bool>(true));
+		var decorator = new EncryptingInboxStoreDecorator(inner, _registry,
+			Microsoft.Extensions.Options.Options.Create(new EncryptionOptions()), UntenantedContext.Instance);
+
+		(await decorator.TryAcquireRetryLeaseAsync("retry", "handler", duration, 6, cutoff, cancellation.Token)).ShouldBe(receipt);
+		(await decorator.FailRetryAsync("retry", "handler", receipt, "failure", nextAttemptAt, cancellation.Token)).ShouldBeTrue();
+
+		A.CallTo(() => leased.TryAcquireRetryLeaseAsync("retry", "handler", duration, 6, cutoff, cancellation.Token)).MustHaveHappenedOnceExactly();
+		A.CallTo(() => leased.FailRetryAsync("retry", "handler", receipt, "failure", nextAttemptAt, cancellation.Token)).MustHaveHappenedOnceExactly();
+		A.CallTo(() => _registry.GetPrimary()).MustNotHaveHappened();
+	}
+
+	[Fact]
+	public async Task PreserveDeclinedCapabilitiesThroughNestedEncryptionDecorators()
+	{
+		var inner = A.Fake<IInboxStore>(b => b.Implements<ILeasedInboxStore>().Implements<IClaimableInboxStore>()
+			.Implements<IProcessingTrackingInboxStore>().Implements<IBackoffSchedulableInboxStore>().Implements<IInboxStoreCapabilities>());
+		var options = Microsoft.Extensions.Options.Options.Create(new EncryptionOptions());
+		var decorator = new EncryptingInboxStoreDecorator(
+			new EncryptingInboxStoreDecorator(inner, _registry, options, UntenantedContext.Instance),
+			_registry, options, UntenantedContext.Instance);
+
+		decorator.SupportsClaim.ShouldBeFalse();
+		decorator.SupportsLeasedClaim.ShouldBeFalse();
+		decorator.SupportsProcessingTracking.ShouldBeFalse();
+		decorator.SupportsBackoffScheduling.ShouldBeFalse();
+		await Should.ThrowAsync<NotSupportedException>(async () =>
+			await decorator.TryAcquireRetryLeaseAsync("retry", "handler", TimeSpan.FromMinutes(1), 3, DateTimeOffset.UtcNow, CancellationToken.None));
+		A.CallTo(() => ((ILeasedInboxStore)inner).TryAcquireRetryLeaseAsync(A<string>._, A<string>._,
+			A<TimeSpan>._, A<int>._, A<DateTimeOffset>._, A<CancellationToken>._)).MustNotHaveHappened();
+		await Should.ThrowAsync<NotSupportedException>(async () =>
+			await decorator.TryAcquireRecoveryLeaseAsync("recovery", "handler", TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow, CancellationToken.None));
+		await Should.ThrowAsync<NotSupportedException>(async () =>
+			await decorator.RecordRecoveryDispositionAsync("recovery", "handler", new InboxRetryLease(new LeaseToken("term"), 3),
+				InboxRecoveryDisposition.DeadLetterAcknowledged, false, "acknowledged", CancellationToken.None));
+		A.CallTo(() => ((ILeasedInboxStore)inner).TryAcquireRecoveryLeaseAsync(A<string>._, A<string>._,
+			A<TimeSpan>._, A<DateTimeOffset>._, A<CancellationToken>._)).MustNotHaveHappened();
+		A.CallTo(() => ((ILeasedInboxStore)inner).RecordRecoveryDispositionAsync(A<string>._, A<string>._,
+			A<InboxRetryLease>._, A<InboxRecoveryDisposition>._, A<bool>._, A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task ForwardRecoveryOwnershipTenantAndAccountingWithoutChangingTheOutcome(bool applied)
+	{
+		var inner = A.Fake<IInboxStore>(b => b.Implements<ILeasedInboxStore>().Implements<IInboxStoreAdmin>());
+		var leased = (ILeasedInboxStore)inner;
+		var admin = (IInboxStoreAdmin)inner;
+		var receipt = new InboxRetryLease(new LeaseToken("encrypted-recovery-term"), int.MaxValue);
+		var tenant = KeyedTenantPartition.Scoped("stored-tenant");
+		var cutoff = DateTimeOffset.UtcNow.AddMinutes(-1);
+		var duration = TimeSpan.FromMinutes(2);
+		using var cancellation = new CancellationTokenSource();
+		InboxEntry[] entries = [new() { MessageId = "recovery", HandlerType = "handler", TenantId = tenant.TenantId, Payload = [1] }];
+		A.CallTo(() => admin.GetAllTenantsRecoveryEntriesAsync(cutoff, 17, cancellation.Token))
+			.Returns(new ValueTask<IEnumerable<InboxEntry>>(entries));
+		A.CallTo(() => leased.TryAcquireRecoveryLeaseAsync("recovery", "handler", duration, cutoff, cancellation.Token))
+			.Returns(new ValueTask<InboxRetryLease?>(receipt));
+		A.CallTo(() => leased.RecordRecoveryDispositionAsync("recovery", "handler", receipt,
+				InboxRecoveryDisposition.DeadLetterAcknowledged, false, "acknowledged", cancellation.Token))
+			.Returns(new ValueTask<bool>(applied));
+		A.CallTo(() => admin.RecordRecoveryDispositionAsync(tenant, "recovery", "handler", 8,
+				InboxRecoveryDisposition.Discarded, true, "discarded", cancellation.Token))
+			.Returns(new ValueTask<bool>(applied));
+		var decorator = new EncryptingInboxStoreDecorator(inner, _registry,
+			Microsoft.Extensions.Options.Options.Create(new EncryptionOptions()), TenantContextHolder.AmbientContext);
+		using var ambient = TenantContextHolder.BeginScope("different-ambient-tenant");
+
+		(await decorator.GetAllTenantsRecoveryEntriesAsync(cutoff, 17, cancellation.Token)).Single().ShouldBeSameAs(entries[0]);
+		(await decorator.TryAcquireRecoveryLeaseAsync("recovery", "handler", duration, cutoff, cancellation.Token)).ShouldBe(receipt);
+		(await decorator.RecordRecoveryDispositionAsync("recovery", "handler", receipt,
+			InboxRecoveryDisposition.DeadLetterAcknowledged, false, "acknowledged", cancellation.Token)).ShouldBe(applied);
+		(await decorator.RecordRecoveryDispositionAsync(tenant, "recovery", "handler", 8,
+			InboxRecoveryDisposition.Discarded, true, "discarded", cancellation.Token)).ShouldBe(applied);
+
+		A.CallTo(() => admin.GetAllTenantsRecoveryEntriesAsync(cutoff, 17, cancellation.Token)).MustHaveHappenedOnceExactly();
+		A.CallTo(() => leased.TryAcquireRecoveryLeaseAsync("recovery", "handler", duration, cutoff, cancellation.Token)).MustHaveHappenedOnceExactly();
+		A.CallTo(() => leased.RecordRecoveryDispositionAsync("recovery", "handler", receipt,
+			InboxRecoveryDisposition.DeadLetterAcknowledged, false, "acknowledged", cancellation.Token)).MustHaveHappenedOnceExactly();
+		A.CallTo(() => admin.RecordRecoveryDispositionAsync(tenant, "recovery", "handler", 8,
+			InboxRecoveryDisposition.Discarded, true, "discarded", cancellation.Token)).MustHaveHappenedOnceExactly();
+		A.CallTo(() => _registry.GetPrimary()).MustNotHaveHappened();
+		A.CallTo(() => _registry.FindDecryptionProvider(A<EncryptedData>._)).MustNotHaveHappened();
+	}
+
+	[Fact]
+	public async Task DecryptRecoveryInventoryUsingEachStoredTenantInsteadOfTheAmbientTenant()
+	{
+		var decorator = new EncryptingInboxStoreDecorator(_inner, _registry,
+			Microsoft.Extensions.Options.Options.Create(new EncryptionOptions { Mode = EncryptionMode.EncryptAndDecrypt }),
+			TenantContextHolder.AmbientContext);
+		A.CallTo(() => _registry.GetPrimary()).Returns(_provider);
+		A.CallTo(() => _provider.EncryptAsync(A<byte[]>._, A<EncryptionContext>._, A<CancellationToken>._))
+			.ReturnsLazily((byte[] payload, EncryptionContext context, CancellationToken _) => Task.FromResult(new EncryptedData
+			{
+				Ciphertext = payload, Iv = new byte[12], KeyId = context.TenantId!, KeyVersion = 1, Algorithm = EncryptionAlgorithm.Aes256Gcm,
+			}));
+		A.CallTo(() => _inner.CreateEntryAsync(A<string>._, A<string>._, A<string>._, A<byte[]>._,
+				A<IDictionary<string, object>>._, A<CancellationToken>._))
+			.ReturnsLazily((string id, string handler, string type, byte[] payload, IDictionary<string, object> _, CancellationToken _) =>
+				new ValueTask<InboxEntry>(new InboxEntry
+				{
+					MessageId = id, HandlerType = handler, MessageType = type, Payload = payload,
+					TenantId = TenantContextHolder.Current, Status = InboxStatus.Failed, RetryCount = int.MaxValue,
+				}));
+		var stored = new List<InboxEntry>();
+		foreach (var tenant in new[] { "tenant-a", "tenant-b" })
+		{
+			using var scope = TenantContextHolder.BeginScope(tenant);
+			var entry = await decorator.CreateEntryAsync("recovery", "handler", "type", [1, 2, 3],
+				new Dictionary<string, object>(), CancellationToken.None);
+			EncryptedData.IsFieldEncrypted(entry.Payload).ShouldBeTrue();
+			stored.Add(entry);
+		}
+
+		using var cancellation = new CancellationTokenSource();
+		var cutoff = DateTimeOffset.UtcNow;
+		A.CallTo(() => ((IInboxStoreAdmin)_inner).GetAllTenantsRecoveryEntriesAsync(cutoff, 2, cancellation.Token))
+			.Returns(new ValueTask<IEnumerable<InboxEntry>>(stored));
+		A.CallTo(() => _registry.FindDecryptionProvider(A<EncryptedData>._)).Returns(_provider);
+		var tenants = new List<string?>();
+		A.CallTo(() => _provider.DecryptAsync(A<EncryptedData>._, A<EncryptionContext>._, cancellation.Token))
+			.ReturnsLazily((EncryptedData encrypted, EncryptionContext context, CancellationToken _) =>
+			{
+				context.TenantId.ShouldBe(encrypted.KeyId, "the stored envelope belongs to its own tenant");
+				tenants.Add(context.TenantId);
+				return Task.FromResult(encrypted.Ciphertext);
+			});
+		using var ambient = TenantContextHolder.BeginScope("unrelated-ambient-tenant");
+
+		var result = (await decorator.GetAllTenantsRecoveryEntriesAsync(cutoff, 2, cancellation.Token)).ToArray();
+
+		tenants.ShouldBe(["tenant-a", "tenant-b"]);
+		result.Length.ShouldBe(2);
+		foreach (var entry in result)
+		{
+			entry.Payload.ShouldBe(new byte[] { 1, 2, 3 });
+			entry.RetryCount.ShouldBe(int.MaxValue);
+			entry.RecoveryDisposition.ShouldBe(InboxRecoveryDisposition.None);
+		}
+		A.CallTo(() => ((IInboxStoreAdmin)_inner).GetAllTenantsRecoveryEntriesAsync(cutoff, 2, cancellation.Token))
+			.MustHaveHappenedOnceExactly();
+	}
+
 }

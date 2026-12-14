@@ -84,9 +84,11 @@ public sealed class SiblingDispatchContextIsolationShould(ITestOutputHelper outp
 		var probe = new Probe();
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton(probe);
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<FanOutAction, FanOutHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ChildAction, ChildHandler>();
 		_ = services.AddTransient<IActionHandler<FanOutAction>, FanOutHandler>();
 		_ = services.AddTransient<IActionHandler<ChildAction>, ChildHandler>();
 

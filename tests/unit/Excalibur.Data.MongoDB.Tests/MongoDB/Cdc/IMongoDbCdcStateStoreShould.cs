@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Cdc.MongoDB;
+using Excalibur.Dispatch;
 
 namespace Excalibur.Data.Tests.MongoDB.Cdc;
 
@@ -76,7 +77,11 @@ public sealed class IMongoDbCdcStateStoreShould
 
 		// Assert
 		method.ShouldNotBeNull();
-		method.ReturnType.ShouldBe(typeof(Task));
+		method.ReturnType.ShouldBe(
+			typeof(Task<CdcPositionSaveOutcome>),
+			"this store's save carries a monotonic guard, so it CAN decline. A plain Task makes 'it refused' "
+			+ "and 'it wrote' the same observation at the confirm site, which then moves the change stream's "
+			+ "resume token to one the store never wrote -- so the next reopen skips the changes between them.");
 	}
 
 	[Fact]

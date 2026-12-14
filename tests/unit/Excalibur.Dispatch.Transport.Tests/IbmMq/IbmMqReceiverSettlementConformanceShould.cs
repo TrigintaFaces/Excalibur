@@ -123,7 +123,7 @@ public sealed class IbmMqReceiverSettlementConformanceShould
 			{
 				AssertReceipt(messages[0]);
 				AssertReceipt(messages[1]);
-				messages[0].Id.ShouldBe(messages[1].Id);
+				messages[0].DeliveryId.ShouldBe(messages[1].DeliveryId);
 				messages[0].ProviderData["ibmmq.receipt_handle"].ShouldNotBe(messages[1].ProviderData["ibmmq.receipt_handle"]);
 				AssertEffect(0, action, failed: true);
 				AssertEffect(1, MessageAction.Acknowledge, failed: false);
@@ -148,7 +148,7 @@ public sealed class IbmMqReceiverSettlementConformanceShould
 		private static SettlementExpectation Refusal() => SettlementExpectation.Refused(TransportRedeliveryExpectation.Unspecified, SettlementRetryability.Permanent);
 		private static void AssertReceipt(TransportReceivedMessage message)
 		{
-			message.Id.ShouldBe(Convert.ToHexString(Enumerable.Repeat((byte)7, 24).ToArray()));
+			message.DeliveryId.ShouldBe(Convert.ToHexString(Enumerable.Repeat((byte)7, 24).ToArray()));
 			Guid.TryParseExact(message.ProviderData["ibmmq.receipt_handle"].ShouldBeOfType<string>(), "N", out _).ShouldBeTrue();
 		}
 		private Task ObserveAsync(TransportReceivedMessage message, MessageAction action)

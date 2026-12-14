@@ -30,6 +30,16 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
     private StartSlot? _slot;
     private volatile bool _disposed;
     private Task? _disposal;
+    // Written and read only under _runGate, in the SAME critical section as the retirement an unhealthy
+    // report implies. Splitting the two makes "a tenure is held only while the candidate is eligible"
+    // reachable-false: the report would clear eligibility, release the gate, and the tenure would still be
+    // held until a second acquisition of the gate retired it.
+    //
+    // Deliberately not keyed on MinimumHealthScore, unlike the Consul sibling. A health report is a bool,
+    // so a score can only be synthesised as 1 or 0, and the option's validated range admits 0 -- at which
+    // point `score >= minimum` is universally true and stepping down silently never happens while the
+    // configuration still reads as though it does.
+    private bool _localHealthy = true;
 
     /// <summary>Constructs an election borrowing the supplied Kubernetes client.</summary>
     /// <param name="kubernetesClient">Borrowed SDK client; never disposed or reconfigured.</param>
@@ -300,6 +310,17 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
             await run.Kernel.WaitForNotificationDrainAsync(run.Stop.Token).ConfigureAwait(false);
             while (!run.StopRequested && !run.Stop.IsCancellationRequested)
             {
+                bool eligible; lock (_runGate) { eligible = CanLeadUnderHealthGate(); }
+                if (!eligible)
+                {
+                    // TrySetResult is load-bearing, not tidiness: StartAsync awaits Initial under a bounded
+                    // budget and stops the run for good when it expires, so a candidate that reports
+                    // unhealthy before its first acquisition completes would never compete again -- which
+                    // satisfies the suspension and permanently destroys the candidacy that outlives it.
+                    run.Initial.TrySetResult();
+                    await LeaderElectionDelay.WaitAsync(_options.RetryInterval, _timeProvider, run.Stop.Token).ConfigureAwait(false);
+                    continue;
+                }
                 var attempt = new Attempt(Guid.NewGuid().ToString("N"), run.Stop.Token);
                 long generation;
                 try { generation = run.Kernel.BeginAcquisition(attempt, attempt.Acquire); }
@@ -319,9 +340,20 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
                     if (result is { Confirmed: true, Proof: { } proof } && !run.Stop.IsCancellationRequested)
                     {
                         attempt.Proof = proof;
-                        if (!run.Kernel.Publish(generation, start, attempt, proof.Token, _timeProvider.GetUtcNow()))
+                        // One critical section, one expression: the gate read and the publication must not
+                        // be separable, or an unhealthy report landing between them publishes a tenure the
+                        // candidate has already disclaimed. Short-circuiting is what makes the ineligible
+                        // case publish nothing at all rather than publish and then retire.
+                        bool published, eligibleAtPublish;
+                        lock (_runGate) { published = (eligibleAtPublish = CanLeadUnderHealthGate()) && run.Kernel.Publish(generation, start, attempt, proof.Token, _timeProvider.GetUtcNow()); }
+                        if (!published)
                         {
-                            run.Kernel.ReportObservation(generation, false, null, "acquisition proof expired before publication", null, _timeProvider.GetUtcNow());
+                            // hasHolder false and holder null deliberately: this candidate is the native
+                            // holder in this window, and naming it would report the candidate as the
+                            // observed leader while it is not leading.
+                            run.Kernel.ReportObservation(generation, false, null,
+                                eligibleAtPublish ? "acquisition proof expired before publication" : "unhealthy candidate",
+                                null, _timeProvider.GetUtcNow());
                         }
                     }
                     else if (run.StopRequested || run.Stop.IsCancellationRequested)
@@ -493,11 +525,33 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
 
 
     /// <inheritdoc/>
-    public async Task UpdateHealthAsync(bool isHealthy, IDictionary<string, string>? metadata, CancellationToken cancellationToken)
+    public async Task<HealthUpdateOutcome> UpdateHealthAsync(bool isHealthy, IReadOnlyDictionary<string, string>? metadata, CancellationToken cancellationToken)
     {
         var annotation = KubernetesLeaseHealthCodec.SerializeHealth(CandidateId, isHealthy, _timeProvider.GetUtcNow(), metadata);
-        var work = await AdmitPublicAsync(true, !isHealthy && _options.StepDownWhenUnhealthy, cancellationToken).ConfigureAwait(false);
-        if (work is null) { return; }
+        var work = await AdmitPublicAsync(true, !isHealthy && _options.StepDownWhenUnhealthy, cancellationToken, isHealthy).ConfigureAwait(false);
+        if (work is null)
+        {
+            // Health lives in the Lease's annotations and writing the Lease requires ownership proof, so a
+            // competing FOLLOWER cannot publish health at all on this provider -- a strengthened
+            // precondition no outcome member repairs. Reporting it is what lets the caller know its health
+            // is unobservable here rather than assume it was recorded; GetCandidateHealthAsync is
+            // correspondingly documented as the candidates this provider CAN observe.
+            //
+            // AdmitPublicAsync returns null for two distinct reasons, and the discriminator is whether an
+            // active run exists at all: no run means the candidate is not participating; a run with no
+            // (or a retiring) ownership proof means it is participating but not the leader.
+            //
+            // This re-reads the state rather than having the admission path report it. Both answers are
+            // refusals, so a state change in between can only mislabel one refusal as the other -- it can
+            // never turn a refusal into Applied. The distinction is diagnostic (it tells a draining caller
+            // why its health is absent), not a safety property, so the cheap read is the right trade
+            // against threading an outcome through an admission path shared with the read side.
+            lock (_runGate)
+            {
+                var run = _slot is { Shutdown: null } ? _slot.Run : null;
+                return run is null ? HealthUpdateOutcome.NotParticipating : HealthUpdateOutcome.NotLeader;
+            }
+        }
         work.Launch(async () =>
         {
             var matched = await KubernetesNativeOperation.RunAsync(this,
@@ -505,6 +559,10 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
             if (!matched) { work.Run!.Kernel.Retire(work.Generation, "health read observed a different native owner"); }
         });
         await work.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // Applied: the annotation reached the Lease. A write that observed a different native owner retired
+        // this generation above, and the retirement surfaces through Completion, so reaching here means the
+        // Lease carries this candidate's health.
+        return HealthUpdateOutcome.Applied;
     }
 
     /// <inheritdoc/>
@@ -528,7 +586,10 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
         return result;
     }
 
-    private async Task<PublicWork?> AdmitPublicAsync(bool mutation, bool unhealthy, CancellationToken caller)
+    // Eligibility to hold or take a tenure. Call only while holding _runGate.
+    private bool CanLeadUnderHealthGate() => !_options.StepDownWhenUnhealthy || _localHealthy;
+
+    private async Task<PublicWork?> AdmitPublicAsync(bool mutation, bool unhealthy, CancellationToken caller, bool? reportedHealth = null)
     {
         while (true)
         {
@@ -536,6 +597,12 @@ public sealed partial class KubernetesLeaderElection : IHealthBasedLeaderElectio
             lock (_runGate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
+                // Recorded before the refusal below, so a report that cannot be PUBLISHED still suspends
+                // the candidate. The publication needs ownership proof; the local suspension does not, and
+                // a candidate mid-acquisition is exactly the case that reaches the refusal while holding
+                // nothing -- so tying the two together would let an in-flight acquisition complete and
+                // hand leadership to a candidate that has already reported itself unfit.
+                if (reportedHealth is { } reported) { _localHealthy = reported; }
                 wait = _slot?.Shutdown is { IsCompletedSuccessfully: false } stopping ? stopping : null;
                 if (wait is null)
                 {

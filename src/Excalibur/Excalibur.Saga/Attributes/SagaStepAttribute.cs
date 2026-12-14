@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Saga.Orchestration;
+
 namespace Excalibur.Saga.Attributes;
 
 /// <summary>
@@ -66,4 +68,20 @@ public sealed class SagaStepAttribute : Attribute
 	/// treated as failed. A value of 0, the default, sets no per-step limit.
 	/// </value>
 	public int TimeoutSeconds { get; set; }
+
+	/// <summary>
+	/// Gets or sets what an exception thrown by this step says about work it performs outside the saga.
+	/// </summary>
+	/// <value>
+	/// <see cref="SagaStepFailureEffect.Unknown"/>, the default, when a failure may leave work behind, so
+	/// the step's compensating action is owed and the step is never run again;
+	/// <see cref="SagaStepFailureEffect.None"/> when a failure is observed before anything outside the
+	/// saga is committed, so the step is retried on the next delivery instead.
+	/// </value>
+	/// <remarks>
+	/// Declaring <see cref="SagaStepFailureEffect.None"/> for a step that can fail after committing loses
+	/// that step's undo, which nothing downstream can detect. Leave it at the default unless the step's
+	/// work either happens entirely or not at all.
+	/// </remarks>
+	public SagaStepFailureEffect FailureEffect { get; set; }
 }

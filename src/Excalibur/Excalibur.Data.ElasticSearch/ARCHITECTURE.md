@@ -294,6 +294,13 @@ asserted, because an arm that returns early when it is absent reports PASS and e
   conservative there: it may refuse two stores that in fact address different clusters. The refusal says
   so explicitly rather than implying the clusters matched, and the remedy is the same explicit index
   name, so it stays actionable.
+- **Index settings are per call, and there are no framework-wide defaults for them.**
+  `AddElasticsearchIndexManagement()` binds no configuration section. Shard count, replica count,
+  refresh interval, lifecycle phase durations and merge policy are supplied on the call that uses them —
+  `IndexTemplateConfiguration` (index settings ride in its `SettingsJson`), `IndexLifecyclePolicy`,
+  `RolloverConditions`, `IndexOptimizationOptions`. A consumer who wants one shard count applied across
+  every template must pass it on each call; that is a real gap and it is the honest state, where the
+  previous configuration tree was validated at startup and then read by nothing.
 - **Only REGISTERED projection stores are seen.** The population is the types that went through an
   `Add*` entry point. A consumer who constructs `ElasticSearchProjectionStore<T>` directly, registers
   their own `IProjectionStore<T>`, or points a custom `ElasticRepositoryBase<TDocument>` at a
@@ -410,6 +417,34 @@ the write as not accepted.
   warning names the event, or the projection, whose write was lost. Lag figures are then computed without it.
 - **A history index that cannot be created is still only logged.** `SchemaEvolutionHandler` warns once and
   does not try again; a later write may then have Elasticsearch create the index with inferred mappings.
+- **Tracking can be turned off, and then there is no history to read.** With
+  `SchemaEvolution.Enabled` false neither tracking index is created and a completed migration's result is
+  not recorded (`Projections/SchemaEvolutionHandler.cs:892`). Comparing, planning, dry-running and
+  executing a migration are unaffected. `RegisterSchemaVersionAsync` and `GetSchemaHistoryAsync` throw
+  rather than answer empty, because an empty history reads as a measurement. Arms:
+  `SchemaEvolutionHandlerTrackingEnabledShould`.
+- **Two members of `SchemaEvolutionOptions` are read by nothing and are not safe to wire as written.**
+  `ValidateBackwardsCompatibility` is inert and its inertness currently errs safe: a consumer who sets it
+  false still gets the comparison. Honouring it literally would hand them a switch that turns a
+  compatibility check off, which is worse than the present gap, so the direction the knob points is a
+  contract question. `DefaultMigrationStrategy` defaults to `"AliasSwitch"` and names a mechanism; the
+  strategy actually used is the one on the request, so reading the default is only safe once every
+  strategy it can name is reachable. `AllowBreakingChanges`, `Enabled` and `AutoBackup` are read.
+- **The pre-migration backup is a reindexed copy, not a snapshot.** With `SchemaEvolution.AutoBackup` set,
+  `PlanMigrationAsync` leads every plan with a critical backup step that reindexes the source index into
+  `{sourceIndex}-backup-{planId}`
+  (`Projections/SchemaEvolutionHandler.cs:173`, executed at `Projections/SchemaEvolutionHandler.cs:826`). A
+  backup Elasticsearch does not accept stops the migration. Restoring is yours to perform, and the backup
+  index is yours to delete; nothing in this package ages one out. Arms:
+  `SchemaEvolutionHandlerAutoBackupShould`.
+- **Every declared migration step type is performed.** `StepOperationType` numbering is not contiguous:
+  values 3, 4 and 6 named document transformation, integrity validation and index deletion, none of which
+  was ever built, and they are no longer members — a plan cannot ask for one. Earlier versions declared
+  them, and before that they reported success for work that never happened. Deleting an index is available
+  as its own operation on `IIndexOperationsManager.DeleteIndexAsync`; it is not a plan step, so the plan
+  never deletes an index on your behalf. A step carrying a value cast in from outside the enum throws
+  `NotSupportedException` naming the step, and the steps before it have already run. Arm:
+  `SchemaEvolutionHandlerBehaviorShould.ExecuteMigrationAsync_PerformsEveryDeclaredOperationType`.
 - **`DryRunMigrationAsync` sampling was measured working natively before and after and was left as it was.**
   It reads document ids only.
 - **No property-based coverage and no model.** The arms are examples chosen by hand.
@@ -838,6 +873,15 @@ moved documents through the alias.
 ## Known gaps
 
 - **Verified natively on win-x64 only.** No linux-x64 publish has been run.
+- **Metrics emission is conditional; the labels this guarantee is about are not.** Every flag on
+  `MetricsOptions` decides whether the instrument it names is created, and `Metrics.Enabled` false means no
+  meter and no instrument at all (`Monitoring/ElasticsearchMetrics.cs:46`). The guarantee above is
+  unaffected: it states which labels a trace, a metric and a request log carry **when one is emitted**, not
+  that metrics are always emitted. Arms: `ElasticsearchMetricsOptionsShould`.
+- **`Tracing.RecordOperationDetails` is read by nothing.** Setting it changes no span. The only tags it
+  could plausibly gate are the index and document identifier the guarantee above states unconditionally,
+  so whether a knob may narrow a guaranteed label is a contract question rather than an implementation
+  one, and it has not been decided. Every other member of `TracingOptions` is read.
 - **A response that outlasts the lease runs twice, concurrently.** Nothing renews a lease while a response
   runs, and nothing tells the first host its lease ran out until its completion is refused.
 - **An alert whose response always throws is retried after every lease, forever.** There is no attempt limit

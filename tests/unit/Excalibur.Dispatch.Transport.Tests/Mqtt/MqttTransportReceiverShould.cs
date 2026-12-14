@@ -138,7 +138,7 @@ public sealed class MqttTransportReceiverShould : IAsyncDisposable
 		var received = await DeliverAsync([]);
 
 		received.MessageId.ShouldBeNull();
-		received.Id.ShouldNotBeNullOrWhiteSpace();
+		received.DeliveryId.ShouldNotBeNullOrWhiteSpace();
 	}
 
 	private async Task<TransportReceivedMessage> DeliverAsync(List<MqttUserProperty> userProperties)
@@ -190,7 +190,7 @@ public sealed class MqttTransportReceiverShould : IAsyncDisposable
 		// Both carry the SAME correlation -- this is the condition, not an accident of the fixture.
 		first.CorrelationId.ShouldBe(SharedCorrelation);
 		second.CorrelationId.ShouldBe(SharedCorrelation);
-		first.Id.ShouldNotBe(second.Id);
+		first.DeliveryId.ShouldNotBe(second.DeliveryId);
 
 		await _sut.AcknowledgeAsync(first, CancellationToken.None);
 
@@ -329,7 +329,7 @@ public sealed class MqttTransportReceiverShould : IAsyncDisposable
 
 		var received = await _sut.ReceiveAsync(maxMessages: 2, CancellationToken.None);
 		received.Count.ShouldBe(2);
-		Delivery(received, "first").Id.ShouldNotBe(Delivery(received, "second").Id);
+		Delivery(received, "first").DeliveryId.ShouldNotBe(Delivery(received, "second").DeliveryId);
 
 		await _sut.AcknowledgeAsync(Delivery(received, "first"), CancellationToken.None);
 		acknowledged.ShouldBe(["first"]);
@@ -492,7 +492,7 @@ public sealed class MqttTransportReceiverShould : IAsyncDisposable
 		// The condition under test, asserted rather than assumed by the fixture.
 		first.Properties[ApplicationMessageId].ShouldBe(RepeatedMessageId);
 		second.Properties[ApplicationMessageId].ShouldBe(RepeatedMessageId);
-		first.Id.ShouldNotBe(second.Id);
+		first.DeliveryId.ShouldNotBe(second.DeliveryId);
 
 		await _sut.AcknowledgeAsync(first, CancellationToken.None);
 		acknowledged.ShouldBe(["first"], "acknowledging the first delivery settled a different packet. "
@@ -570,7 +570,7 @@ public sealed class MqttTransportReceiverShould : IAsyncDisposable
 		// The wrapper preserved the original message rather than substituting one.
 		first.CorrelationId.ShouldBe(SharedCorrelation);
 		second.CorrelationId.ShouldBe(SharedCorrelation);
-		first.Id.ShouldNotBe(second.Id);
+		first.DeliveryId.ShouldNotBe(second.DeliveryId);
 
 		// SAFETY: settled through the WRAPPER, only the requested packet is acknowledged.
 		await wrapped.AcknowledgeAsync(first, CancellationToken.None);

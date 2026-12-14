@@ -61,14 +61,23 @@ public sealed class LayeringTests
         // was successfully relocated (0aofrb), but Transport.Abstractions' CloudEvents/ and
         // Infrastructure/Channels/ folders additionally depend on concrete-only CloudEvents mapper types
         // (ICloudEventEncoderAdapter, CloudEventOptions) and channel message pump types
-        // (ChannelMessagePumpOptions/Status/Metrics), plus the third-party CloudNative.CloudEvents package
-        // currently reached only transitively. Untangling that cluster is a SoftwareArchitect-owned design
-        // decision, not a mechanical move. Pair-level exemption keeps full teeth: any OTHER
-        // abstraction->implementation reference — including a new one from this package to a different
-        // concrete — still fails.
+        // (ChannelMessagePumpOptions/Status/Metrics), plus the third-party CloudNative.CloudEvents package.
+        // Untangling that cluster is a SoftwareArchitect-owned design decision, not a mechanical move.
+        // Pair-level exemption keeps full teeth: any OTHER abstraction->implementation reference —
+        // including a new one from this package to a different concrete — still fails.
+        //
+        // The CloudEvents pair below is the SAME dependency as the line above it, made explicit rather
+        // than added. The CloudEvents encoding used to live inside Excalibur.Dispatch, so this package
+        // reached those concrete mapper types — and the third-party SDK — THROUGH the already-exempted
+        // reference. (The superseded wording of this comment said the SDK was "currently reached only
+        // transitively", which was true then and is not now.) Moving the encoding into its own package so
+        // the core no longer carries it did not create an edge here; it renamed the far end of one. What
+        // it does make visible is that a tier-1 abstractions package names a third-party object model on
+        // its own public surface, which is the untangling this exemption was always holding open.
         var trackedViolations = new HashSet<string>(StringComparer.Ordinal)
         {
             "Excalibur.Dispatch.Transport.Abstractions -> Excalibur.Dispatch", // tracked: 0aofrb
+            "Excalibur.Dispatch.Transport.Abstractions -> Excalibur.Dispatch.CloudEvents", // tracked: 0aofrb
         };
 
         var abstractionAssemblies = LoadedExcaliburAssemblies()

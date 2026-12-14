@@ -18,5 +18,15 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
     <ProjectReference Include="..\..\Shared\Tests.Shared\Tests.Shared.csproj" />
+    <!-- The handler-invoker generator, which a consumer gets from the package automatically: it is bundled
+         under analyzers/dotnet/cs and referenced here with PrivateAssets="all", and that flag is exactly
+         what stops it crossing a ProjectReference. Without this line NO handler in this assembly has a
+         compiled invoker, so building any service provider throws on the first one the bus walks.
+         Deliberately NOT referencing Excalibur.Dispatch.SourceGenerators.Analyzers: DISP001 correctly
+         reports the generic fixtures here as undiscoverable, which is true and INTENDED, and under
+         TreatWarningsAsErrors it would fail the build for a design choice this assembly makes on purpose.
+         The invokers the generator cannot emit for those fixtures are registered by hand in
+         DependencyInjection/GenericHandlerInvokerRegistrations.cs. -->
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

@@ -12,10 +12,22 @@
     <ProjectReference Include="..\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch.Transport.Abstractions\Excalibur.Dispatch.Transport.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <!-- This transport offers UseCloudEvents(), so it carries the CloudEvents encoding explicitly. -->
+    <ProjectReference Include="..\Excalibur.Dispatch.CloudEvents\Excalibur.Dispatch.CloudEvents.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Azure.Messaging.EventGrid" />
-    <PackageReference Include="Azure.Messaging.EventHubs.Processor" />
+    <!--
+      The base Event Hubs package, NOT .Processor. Nothing in the tree uses an EventProcessorClient or a
+      BlobCheckpointStore, and .Processor was the only thing pulling Azure.Storage.Blobs into this
+      package's closure, so every consumer of this transport was downloading Blob Storage for code that
+      does not exist. Measured after the swap: Azure.Storage.Blobs is gone from the lock file entirely.
+      System.Reflection.TypeExtensions remains, and it is NOT attributable to .Processor: the base
+      Azure.Messaging.EventHubs package depends on it directly, so it is unavoidable while this transport
+      uses Event Hubs at all. The base package carries what is actually used, EventHubProducerClient and
+      the EventData surface.
+    -->
+    <PackageReference Include="Azure.Messaging.EventHubs" />
     <PackageReference Include="Azure.Messaging.ServiceBus" />
     <PackageReference Include="Azure.Storage.Queues" />
     <PackageReference Include="Azure.Identity" />

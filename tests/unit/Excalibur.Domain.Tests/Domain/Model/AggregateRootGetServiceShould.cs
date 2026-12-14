@@ -69,7 +69,7 @@ public sealed class AggregateRootGetServiceShould
 		result.ShouldBeSameAs(aggregate);
 	}
 
-	[MessageName("TestAggregate")]
+	[StreamName("TestAggregate")]
 	private sealed class TestAggregate : AggregateRoot
 	{
 		public TestAggregate(string id) : base(id) { }

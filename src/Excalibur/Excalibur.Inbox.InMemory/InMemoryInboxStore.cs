@@ -120,6 +120,43 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 				_options.CleanupInterval,
 				_options.CleanupInterval);
 		}
+
+		LogDeduplicationWindow();
+	}
+
+	/// <summary>
+	/// States the deduplication window once, at construction.
+	/// </summary>
+	/// <remarks>
+	/// The processed mark is what makes a redelivery a duplicate, so a mark that has EXPIRED cannot
+	/// suppress anything: a redelivery arriving after this window is indistinguishable from a first
+	/// delivery and the handler runs again, reporting success. Nothing reports the moment a mark expires,
+	/// which is why the window is disclosed at start-up instead. The store is a singleton, so this runs
+	/// once per process and costs nothing per message.
+	/// </remarks>
+	private void LogDeduplicationWindow()
+	{
+		// This store's window is reached by a SWEEP rather than by a store-side TTL, so the retention period
+		// bounds nothing on its own: with automatic cleanup off, nothing removes a mark and the window is
+		// whatever the process lifetime is. The two option names do not say that about each other, which is
+		// why both are named here.
+		if (!_options.EnableAutomaticCleanup)
+		{
+			_logger.LogInformation(
+				"In-memory inbox deduplication marks are never removed (EnableAutomaticCleanup = false), so "
+				+ "RetentionPeriod = {Retention} bounds nothing and marks accumulate for the lifetime of this "
+				+ "process.",
+				_options.RetentionPeriod);
+			return;
+		}
+
+		_logger.LogInformation(
+			"In-memory inbox deduplication marks are removed once older than {Retention} (RetentionPeriod), "
+			+ "swept every {Interval} (CleanupInterval). A redelivery arriving later than that re-runs the "
+			+ "handler and reports success. This store also loses every mark when the process restarts, so "
+			+ "it provides no deduplication across a restart at any retention period.",
+			_options.RetentionPeriod,
+			_options.CleanupInterval);
 	}
 
 	/// <inheritdoc/>
@@ -332,21 +369,105 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 		string messageId,
 		string handlerType,
 		TimeSpan leaseDuration,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken) =>
+		new(TryAcquireLeaseCore(messageId, handlerType, leaseDuration, null, default, false, cancellationToken)?.Token);
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId, string handlerType, TimeSpan leaseDuration, int maxAttempts,
+		DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
+		return new(TryAcquireLeaseCore(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, false, cancellationToken));
+	}
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRecoveryLeaseAsync(
+		string messageId, string handlerType, TimeSpan leaseDuration,
+		DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+		new(TryAcquireLeaseCore(messageId, handlerType, leaseDuration, null, lastAttemptBefore, true, cancellationToken));
+
+	/// <inheritdoc/>
+	public ValueTask<bool> RecordRecoveryDispositionAsync(
+		string messageId, string handlerType, InboxRetryLease lease,
+		InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken) =>
+		RecordRecoveryDispositionCore(GetKey(messageId, handlerType), messageId, handlerType,
+			lease.RetryCount, lease.Token, disposition, recordFailure, errorMessage, cancellationToken);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> RecordRecoveryDispositionAsync(
+		KeyedTenantPartition tenant, string messageId, string handlerType, int expectedRetryCount,
+		InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(tenant);
+		return RecordRecoveryDispositionCore(GetKey(tenant.TenantId, messageId, handlerType), messageId, handlerType,
+			expectedRetryCount, null, disposition, recordFailure, errorMessage, cancellationToken);
+	}
+
+	private ValueTask<bool> RecordRecoveryDispositionCore(
+		InboxKey key, string messageId, string handlerType, int expectedRetryCount, LeaseToken? lease,
+		InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+		ArgumentNullException.ThrowIfNull(errorMessage);
+		ArgumentOutOfRangeException.ThrowIfNegative(expectedRetryCount);
+		if (disposition is not (InboxRecoveryDisposition.DeadLetterAcknowledged or InboxRecoveryDisposition.Discarded))
+		{
+			throw new ArgumentOutOfRangeException(nameof(disposition));
+		}
+
+		if (recordFailure && expectedRetryCount == int.MaxValue)
+		{
+			throw new ArgumentOutOfRangeException(nameof(expectedRetryCount));
+		}
+
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		cancellationToken.ThrowIfCancellationRequested();
+		lock (_stateLock)
+		{
+			if (!_entries.TryGetValue(key, out var entry)
+				|| entry.Status is not (InboxStatus.Failed or InboxStatus.Processing)
+				|| entry.RetryCount != expectedRetryCount
+				|| entry.RecoveryDisposition != InboxRecoveryDisposition.None
+				|| (lease is { } token && (entry.Status != InboxStatus.Processing || !HoldsLease(key, token))))
+			{
+				return new(false);
+			}
+
+			if (recordFailure)
+			{
+				entry.RetryCount = checked(expectedRetryCount + 1);
+				entry.LastAttemptAt = _timeProvider.GetUtcNow();
+			}
+
+			entry.Status = InboxStatus.Failed;
+			entry.RecoveryDisposition = disposition;
+			entry.LastError = errorMessage;
+			entry.NextAttemptAt = null;
+			_ = _leases.Remove(key);
+			return new(true);
+		}
+	}
+
+	private InboxRetryLease? TryAcquireLeaseCore(
+		string messageId, string handlerType, TimeSpan leaseDuration, int? maxAttempts,
+		DateTimeOffset lastAttemptBefore, bool recoveryOnly, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
 		ObjectDisposedException.ThrowIf(_disposed, this);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		var key = GetKey(messageId, handlerType);
-		var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 
 		// Single atomic lease CAS under the store lock: claim IFF absent, Received, Failed, or a Processing
 		// entry whose lease has run out (reclaiming a dead processor). A live claim, leased or not, and a
 		// terminal Processed entry are denied.
 		lock (_stateLock)
 		{
+			var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
 			var exists = _entries.TryGetValue(key, out var existing);
 
 			// A Processing entry with NO lease record was taken through the lease-less overload, which is
@@ -354,18 +475,26 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 			// infinitely long ago": reading the miss as expiry would hand a message to a second caller
 			// while the first caller's handler is still running. Only a real expiry, actually in the past,
 			// makes a claim reclaimable.
-			var claimable = !exists
-				|| existing!.Status == InboxStatus.Received
-				|| existing.Status == InboxStatus.Failed
-				|| (existing.Status == InboxStatus.Processing
+			var backgroundAdmission = maxAttempts.HasValue || recoveryOnly;
+			var claimable = (!backgroundAdmission && (!exists || existing!.Status == InboxStatus.Received))
+				|| (exists && existing!.Status == InboxStatus.Failed)
+				|| (exists && existing!.Status == InboxStatus.Processing
 					&& _leases.TryGetValue(key, out var expiry)
 					&& expiry.ExpiresAtUnixMs < nowMs);
+
+			if (backgroundAdmission)
+			{
+				claimable = claimable && exists
+					&& (!maxAttempts.HasValue || existing!.RetryCount < maxAttempts.Value)
+					&& (!recoveryOnly || existing!.RecoveryDisposition == InboxRecoveryDisposition.None)
+					&& (!existing!.LastAttemptAt.HasValue || existing.LastAttemptAt.Value < lastAttemptBefore);
+			}
 
 			if (!claimable)
 			{
 				_logger.LogDebug("Lease-claim denied (live lease or processed) for message {MessageId} and handler {HandlerType}",
 					messageId, handlerType);
-				return new ValueTask<LeaseToken?>((LeaseToken?)null);
+				return null;
 			}
 
 			if (exists)
@@ -379,6 +508,7 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 				// (MarkFailedAsync/FailAsync) remains the single monotonic incrementer, so the count is still
 				// exactly-once per attempt.
 				existing!.Status = InboxStatus.Processing;
+				existing.RecoveryDisposition = InboxRecoveryDisposition.None;
 			}
 			else
 			{
@@ -417,7 +547,7 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 			//
 			// A monotonic serial makes distinct acquisitions distinct by construction rather than by a
 			// timing argument, which is the invariant the contract actually needs.
-			return new ValueTask<LeaseToken?>(ToLeaseToken(state));
+			return new InboxRetryLease(ToLeaseToken(state), _entries[key].RetryCount);
 		}
 	}
 
@@ -462,12 +592,31 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 		string handlerType,
 		LeaseToken lease,
 		string errorMessage,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken) =>
+		FailCore(messageId, handlerType, lease, null, errorMessage, cancellationToken);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId, string handlerType, InboxRetryLease lease, string errorMessage,
+		DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken)
+	{
+		if (nextAttemptAt.HasValue)
+		{
+			throw new NotSupportedException("The in-memory inbox store does not persist retry schedules.");
+		}
+
+		return FailCore(messageId, handlerType, lease.Token, lease.RetryCount, errorMessage, cancellationToken);
+	}
+
+	private ValueTask<bool> FailCore(
+		string messageId, string handlerType, LeaseToken lease, int? expectedRetryCount,
+		string errorMessage, CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentNullException.ThrowIfNull(errorMessage);
 		ObjectDisposedException.ThrowIf(_disposed, this);
+		cancellationToken.ThrowIfCancellationRequested();
 
 		using var activity = InboxActivitySource.StartMarkFailedActivity(messageId, handlerType);
 
@@ -475,14 +624,20 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 
 		lock (_stateLock)
 		{
-			if (!HoldsLease(key, lease) || !_entries.TryGetValue(key, out var entry))
+			if (!HoldsLease(key, lease) || !_entries.TryGetValue(key, out var entry)
+				|| entry.Status != InboxStatus.Processing
+				|| (expectedRetryCount.HasValue && entry.RetryCount != expectedRetryCount.Value))
 			{
 				_logger.LogDebug("Lease-fenced fail rejected (term lapsed) for message {MessageId} and handler {HandlerType}",
 					messageId, handlerType);
 				return new ValueTask<bool>(false);
 			}
 
-			entry.MarkFailed(errorMessage);
+			entry.Status = InboxStatus.Failed;
+			entry.RecoveryDisposition = InboxRecoveryDisposition.None;
+			entry.LastError = errorMessage;
+			entry.RetryCount++;
+			entry.LastAttemptAt = _timeProvider.GetUtcNow();
 
 			// The attempt is over; its lease goes with it, so a Failed entry never carries an expiry that
 			// could be compared against a later claim on the same key.
@@ -496,7 +651,7 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 	}
 
 	/// <summary>
-	/// Renders a lease expiry as the opaque ownership term handed back to the caller.
+	/// Renders a lease serial as the opaque ownership term handed back to the caller.
 	/// </summary>
 	private static LeaseToken ToLeaseToken(LeaseState state) =>
 		new(state.Serial.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -666,6 +821,7 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 			// Set the retry count EXACTLY (no increment) so a transient short-circuit (e.g. an open circuit
 			// breaker) leaves the entry re-admittable without consuming a delivery attempt.
 			entry.Status = InboxStatus.Failed;
+			entry.RecoveryDisposition = InboxRecoveryDisposition.None;
 			entry.LastError = errorMessage;
 			entry.RetryCount = retryCount;
 			entry.LastAttemptAt = _timeProvider.GetUtcNow();
@@ -691,6 +847,29 @@ internal sealed class InMemoryInboxStore : IInboxStore, IProcessingTrackingInbox
 		lock (_stateLock)
 		{
 			return SelectFailedEntriesUnderLock(maxRetries, olderThan, batchSize);
+		}
+	}
+
+	/// <inheritdoc/>
+	public ValueTask<IEnumerable<InboxEntry>> GetAllTenantsRecoveryEntriesAsync(
+		DateTimeOffset? olderThan, int batchSize, CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		cancellationToken.ThrowIfCancellationRequested();
+		lock (_stateLock)
+		{
+			var nowMs = _timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
+			IEnumerable<InboxEntry> result = _entries
+				.Where(pair => IsRetryEligibleUnderLock(pair.Key, pair.Value, nowMs)
+					&& pair.Value.RecoveryDisposition == InboxRecoveryDisposition.None
+					&& (!olderThan.HasValue || !pair.Value.LastAttemptAt.HasValue || pair.Value.LastAttemptAt < olderThan))
+				.Select(static pair => pair.Value)
+				.OrderBy(static entry => entry.RetryCount)
+				.ThenBy(static entry => entry.LastAttemptAt)
+				.Take(batchSize)
+				.ToArray();
+			return new(result);
 		}
 	}
 

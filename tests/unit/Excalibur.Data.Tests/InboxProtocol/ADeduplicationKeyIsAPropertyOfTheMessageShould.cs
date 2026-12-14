@@ -78,10 +78,17 @@ public sealed class ADeduplicationKeyIsAPropertyOfTheMessageShould
 	[Fact]
 	public async Task ResolveADomainEventsOwnEventIdRatherThanItsCorrelationId()
 	{
-		// A correlation id names a CONVERSATION. The resolver's reflective fallback looked for a
-		// MessageId property and then for a CorrelationId property -- and DomainEvent exposes EventId,
-		// CorrelationId and CausationId and no MessageId at all, so for a domain event it resolved the
-		// conversation.
+		// A correlation id names a CONVERSATION, and a domain event must key on its own EventId instead.
+		//
+		// What protects THIS case is the domain-event branch, which runs before any reflective lookup --
+		// not the removal of the reflective CorrelationId fallback. Restoring that fallback leaves this
+		// arm GREEN, because a DomainEvent never reaches it. Proven: the mutant that reddens
+		// NotFallBackToACorrelationIdPropertyWhenTheMessageCarriesNoOtherIdentity leaves this arm and its
+		// sibling below passing.
+		//
+		// So this arm is sound and it is NOT coverage of the reflective fallback. The only shape that
+		// discriminates there is a message that reaches the reflective step AND carries a correlation id
+		// -- see ProbeCorrelatedCommand and the arm named above.
 		var message = new ProbeEvent { EventId = KnownEventId, CorrelationOverride = SharedCorrelation };
 
 		var asked = await ResolveKeyAsync(message, assignContextMessageId: null).ConfigureAwait(false);
@@ -93,9 +100,13 @@ public sealed class ADeduplicationKeyIsAPropertyOfTheMessageShould
 	[Fact]
 	public async Task NotCollapseTwoDistinctEventsThatShareACorrelationId()
 	{
-		// Invariant J2, and the consumer-visible shape of the arm above: keying on the conversation made
-		// the second event in it a duplicate of the first, so it was never handled and nothing recorded
-		// that a message had been dropped.
+		// Invariant J2, and the consumer-visible shape of the arm above: keying on the conversation would
+		// make the second event in it a duplicate of the first, so it would never be handled and nothing
+		// would record that a message had been dropped.
+		//
+		// Same scope note as the arm above: these are DomainEvents, so the domain-event branch answers
+		// first and the reflective lookup is never consulted. This arm survives the restore-the-fallback
+		// mutant, and is therefore not evidence about that fallback.
 		var first = new ProbeEvent { EventId = "zz-event-identity-A", CorrelationOverride = SharedCorrelation };
 		var second = new ProbeEvent { EventId = "zz-event-identity-B", CorrelationOverride = SharedCorrelation };
 
@@ -103,6 +114,45 @@ public sealed class ADeduplicationKeyIsAPropertyOfTheMessageShould
 		var secondKey = await ResolveKeyAsync(second, assignContextMessageId: null).ConfigureAwait(false);
 
 		secondKey.ShouldNotBe(firstKey);
+	}
+
+	/// <summary>
+	/// SAFETY: the reflective fallback reads a <c>MessageId</c> property and NOTHING else. A
+	/// <c>CorrelationId</c> property must never be adopted as the deduplication key.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the arm that binds the removal of the <c>?? GetProperty("CorrelationId")</c> fallback, and
+	/// it is NOT covered by the two arms above despite their names. Both of those use a
+	/// <see cref="DomainEvent" />, which is an <see cref="IDomainEvent" />, so the resolver returns
+	/// <c>EventId</c> from its FIRST arm and the reflective fallback is never reached — restoring the
+	/// correlation fallback leaves both of them green. <c>ProbeCommand</c> reaches the fallback but
+	/// declares no <c>CorrelationId</c> property, so it is blind to it too. A message that reaches the
+	/// reflective arm AND carries a correlation id is the only shape that discriminates, and nothing
+	/// constructed one.
+	/// </para>
+	/// <para>
+	/// Why it matters: a correlation id names a CONVERSATION, not a message. Keying on it collapses every
+	/// message in one conversation to a single entry, so all but the first are suppressed as duplicates —
+	/// silently dropped, with the dispatch reporting success.
+	/// </para>
+	/// <para>
+	/// Non-vacuity: restore the removed fallback —
+	/// <c>GetProperty("MessageId") ?? GetProperty("CorrelationId")</c> — and this arm goes RED because the
+	/// store is then asked about <c>SharedCorrelation</c>.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task NotFallBackToACorrelationIdPropertyWhenTheMessageCarriesNoOtherIdentity()
+	{
+		var message = new ProbeCorrelatedCommand { CorrelationId = SharedCorrelation };
+
+		var asked = await ResolveKeyAsync(message, assignContextMessageId: null).ConfigureAwait(false);
+
+		asked.ShouldBeNull(
+			"a correlation id names a conversation, so adopting it as the deduplication key makes every "
+			+ "later message in that conversation a duplicate of the first and drops it silently. The "
+			+ "message is unkeyable and must pass through undeduplicated instead.");
 	}
 
 	[Fact]
@@ -184,6 +234,8 @@ public sealed class ADeduplicationKeyIsAPropertyOfTheMessageShould
 			store,
 			deduplicator: null,
 			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()),
 			meterFactory);
 
 		var context = new MessageContext();
@@ -211,6 +263,14 @@ public sealed class ADeduplicationKeyIsAPropertyOfTheMessageShould
 	}
 
 	private sealed record ProbeCommand : IDispatchMessage;
+
+	// Reaches the reflective fallback (not an IDomainEvent, no MessageId property) while carrying a
+	// correlation id. ProbeEvent cannot reach it and ProbeCommand declares no correlation id, so neither
+	// of them can see the fallback this shape exists to bind.
+	private sealed record ProbeCorrelatedCommand : IDispatchMessage
+	{
+		public string? CorrelationId { get; init; }
+	}
 
 	/// <summary>
 	/// SAFETY: a message the inbox cannot key is RECORDED as bypassing deduplication.

@@ -21,12 +21,13 @@
 Excalibur.Dispatch.Transport.Aws.AwsSqsFifoOptions
 # DispatchPatternsJsonOptions: get-only SerializerOptions + optional SerializerContext — nothing to reject.
 Excalibur.Dispatch.Patterns.DispatchPatternsJsonOptions
-# IndexManagementOptions: REMOVED from the baseline — it now has a real IValidateOptions<T>.
-# The entry's original rationale was "nested option objects that self-validate", and that was not the
-# case: none of DefaultTemplateOptions, LifecycleManagementOptions, OptimizationOptions or
-# EnvironmentOptions had a validator or any in-type check. The values are bound from configuration, so
-# a shard count of zero or a non-positive refresh interval could reach Elasticsearch and fail at
-# index-creation time instead of at startup. IndexManagementOptionsValidator now rejects those.
+# IndexManagementOptions: the type is GONE, along with DefaultTemplateOptions,
+# LifecycleManagementOptions, OptimizationOptions, EnvironmentOptions and the validator. It was removed
+# from this baseline earlier for having gained a real IValidateOptions<T>; the validator then turned out
+# to be the ONLY reader of every member of the tree, while the four managers it claimed to configure
+# take their configuration per call. Validating a value and then discarding it is worse than not
+# offering it, so the tree was deleted rather than validated harder. Kept as a comment because the
+# superseded rationale above it is the kind a later census would otherwise re-derive.
 # UpcastingOptions: single bool (EnableAutoUpcastOnReplay) — a bool cannot be invalid.
 Excalibur.Dispatch.Versioning.UpcastingOptions
 #

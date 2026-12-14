@@ -20,26 +20,6 @@ public sealed class IndexOptimizationOptionsShould
 	#region Default Value Tests
 
 	[Fact]
-	public void OptimizeRefreshInterval_DefaultsToTrue()
-	{
-		// Arrange & Act
-		var options = new IndexOptimizationOptions();
-
-		// Assert
-		options.OptimizeRefreshInterval.ShouldBeTrue();
-	}
-
-	[Fact]
-	public void OptimizeReplicaCount_DefaultsToTrue()
-	{
-		// Arrange & Act
-		var options = new IndexOptimizationOptions();
-
-		// Assert
-		options.OptimizeReplicaCount.ShouldBeTrue();
-	}
-
-	[Fact]
 	public void ForceMerge_DefaultsToFalse()
 	{
 		// Arrange & Act
@@ -69,15 +49,11 @@ public sealed class IndexOptimizationOptionsShould
 		// Arrange & Act
 		var options = new IndexOptimizationOptions
 		{
-			OptimizeRefreshInterval = false,
-			OptimizeReplicaCount = false,
 			ForceMerge = true,
 			TargetSegmentCount = 1
 		};
 
 		// Assert
-		options.OptimizeRefreshInterval.ShouldBeFalse();
-		options.OptimizeReplicaCount.ShouldBeFalse();
 		options.ForceMerge.ShouldBeTrue();
 		options.TargetSegmentCount.ShouldBe(1);
 	}

@@ -26,7 +26,7 @@ public sealed class TransportFailureInjectionShould
 	private static TransportReceivedMessage CreateReceivedMessage(string id = "rcv-1") =>
 		new()
 		{
-			Id = id,
+			DeliveryId = id,
 			Body = Encoding.UTF8.GetBytes($"payload-{id}"),
 			ContentType = "application/json",
 			MessageType = "TestEvent",

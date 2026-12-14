@@ -46,7 +46,8 @@ Sequence numbers compare as decimal numbers, not as text. The read, the comparis
 one compare-and-set: the `PutItem` is conditioned on the stored `positionData` being exactly the value
 that was read, and a lost condition re-reads; three lost conditions in a row report `Contended`. The
 typed `SavePositionAsync` overload does not throw on a refusal, because the stored position is already
-at or beyond the one offered.
+at or beyond the one offered — it RETURNS `RefusedAsStale`, and the processor's confirm advances its
+in-memory position only on `Advanced`, so a refused save leaves that position where it was.
 
 **What this does and does not buy with two processors under one name:** the one holding the checkpoint
 keeps advancing it; the trailing one's saves are refused until it overtakes on every shard. The

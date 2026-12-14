@@ -58,6 +58,17 @@ public sealed partial class ShipmentBookingSaga(
 
         State.Outcome = outcome.ToString();
         Console.WriteLine($"    => {outcome}");
+
+        // Unresumable is NOT a finish. A run stopped with a step in flight that owes no undo, so whether
+        // that step did its work is not known and nothing could be rolled back. Ask whether the saga may
+        // be completed rather than catching the refusal: an operator who has established what the step did
+        // records it with RecordStepEffectEstablished, and only then is completing the saga honest.
+        if (outcome == SagaStepsOutcome.Unresumable && !CanMarkCompleted)
+        {
+            Console.WriteLine("    => needs an operator: a step can be neither resumed nor undone");
+            return SagaEventOutcome.Declined;
+        }
+
         MarkCompleted();
         return SagaEventOutcome.Handled;
     }

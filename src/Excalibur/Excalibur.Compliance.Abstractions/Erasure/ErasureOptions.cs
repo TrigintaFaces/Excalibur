@@ -59,17 +59,34 @@ public sealed class ErasureOptions
 
 
 	/// <summary>
-	/// Gets or sets whether an erasure runs the data-inventory step.
-	/// Default: true.
+	/// Gets or sets whether FILING an erasure request consults the data inventory and reports what it
+	/// found on the returned result. Default: true.
 	/// </summary>
 	/// <remarks>
-	/// This gates whether <c>IDataInventoryService.DiscoverAsync</c> is CALLED during an erasure. It does
-	/// not make locations discoverable: discovery reports the locations a consumer has REGISTERED, and a
-	/// store that was never registered is invisible to it whatever this is set to. Turning it off means an
-	/// erasure proceeds without consulting the inventory at all, so nothing establishes which locations
-	/// were covered -- leave it on unless another mechanism answers that question.
+	/// <para>
+	/// This gates one step: the inventory lookup performed when a request is FILED, whose output is
+	/// <c>ErasureResult.InventorySummary</c>. Turning it off means filing reports no summary, so a caller
+	/// learns nothing at that point about which locations hold the subject's data.
+	/// </para>
+	/// <para>
+	/// <b>It does NOT stop an erasure consulting the inventory.</b> Executing an erasure reads the
+	/// inventory independently of this option — to resolve which per-subject keys to destroy, and to
+	/// derive the locations and exemptions a certificate records. Those are not optional: suppressing them
+	/// would make an erasure destroy fewer keys and certify coverage it had not established. So this
+	/// option controls a REPORT, not whether the inventory participates in erasure.
+	/// </para>
+	/// <para>
+	/// It also does not make locations discoverable: the inventory reports the locations a consumer has
+	/// REGISTERED, and a store that was never registered is invisible to it whatever this is set to.
+	/// </para>
+	/// <para>
+	/// <b>The name says LOOKUP rather than DISCOVERY deliberately.</b> Nothing in this framework scans for
+	/// stores or synthesises locations from <c>[PersonalData]</c> annotations, so a name promising
+	/// discovery described a capability the implementation does not have — and a consumer reading it in a
+	/// GDPR erasure path would reasonably believe it was the thing that finds their personal data.
+	/// </para>
 	/// </remarks>
-	public bool EnableAutoDiscovery { get; set; } = true;
+	public bool EnableDataInventoryLookup { get; set; } = true;
 
 	/// <summary>
 	/// Gets or sets a value indicating whether GDPR erasure is accepted as complete on the basis of

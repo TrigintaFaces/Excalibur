@@ -18,6 +18,14 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class PolymorphicEventDispatchShould
 {
+	public PolymorphicEventDispatchShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<OrderEvent, BaseHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<IAuditable, AuditHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<OrderShipped, ShippedHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<Unrelated, UnrelatedHandler>();
+	}
+
 	internal interface IAuditable : IDispatchEvent;
 
 	internal class OrderEvent : IDispatchEvent;

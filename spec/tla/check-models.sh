@@ -1942,10 +1942,107 @@ echo "-- outbox append/stage: the obligation between two stores with no shared a
 mkoutbox _O_NoSweeper     FALSE TRUE  "TypeOK" "EventuallyStaged"
 mkoutbox _O_StaleDeadline TRUE  FALSE "TypeOK" "EventuallyStaged"
 mkoutbox _O_Reach         TRUE  TRUE  "NeverStaged" ""
-run_arm OutboxAppendStageReconcile hold   "(outbox: sweeper over the event store, checkpoint advanced only on acceptance) <- DESIGN, not shipped" || fails=$((fails+1))
-run_arm _O_NoSweeper     Liveness         "(outbox: no reconciliation at all)              <- THE SHIPPED SHAPE, loses the message" || fails=$((fails+1))
+run_arm OutboxAppendStageReconcile hold   "(outbox: sweeper over the event store, checkpoint advanced only on acceptance) <- SHIPPED: OutboxReconciliationService, opt-in via AddOutboxReconciliation()" || fails=$((fails+1))
+run_arm _O_NoSweeper     Liveness         "(outbox: no reconciliation at all)              <- a host that does NOT opt in, which is the default: loses the message" || fails=$((fails+1))
 run_arm _O_StaleDeadline Liveness         "(outbox: sweeper derives its deadline from the EVENT) <- arrives expired, refused forever" || fails=$((fails+1))
 run_arm _O_Reach         NeverStaged      "(outbox: reach control, something is actually staged)"              || fails=$((fails+1))
+echo
+
+# A SECOND outbox model, with a NARROWER subject, because the one above cannot represent this state:
+# its Sweep requires phase = "dead" and nothing moves "done" to "dead", so the sweeper never runs after
+# a SUCCESSFUL stage; and its Stage adds to a set with no uniqueness constraint, so a refused insert has
+# no representation. Both established by case analysis over its actions and recorded in its SCOPE block.
+mkwitness() { # name primaryKey invariants properties
+    cp "$HERE/OutboxRowWithoutWitness.tla" "$HERE/$1.tla"
+    sed -i "s/MODULE OutboxRowWithoutWitness/MODULE $1/" "$HERE/$1.tla"
+    { echo "SPECIFICATION Spec"
+      echo "CONSTANTS"
+      echo "    Window = 2"
+      echo "    MaxClock = 4"
+      echo "    PrimaryKey = $2"
+      for inv in $3; do echo "INVARIANT $inv"; done
+      for prop in $4; do echo "PROPERTY $prop"; done
+    } > "$HERE/$1.cfg"
+}
+echo "-- outbox row without witness: an unsent row outlives the receipt that proves it was accepted"
+mkwitness _W_Reach TRUE  "TypeOK NeverRowWithoutWitness" ""
+mkwitness _W_NoPk  FALSE "TypeOK InvNoWitnessWithoutRow" "EventuallySettled"
+run_arm OutboxRowWithoutWitness Liveness "(witness: retention cleanup removes an unsent row's receipt, the reconciler's INSERT then hits the primary key) <- THE DEFECT, reproduced as a behaviour" || fails=$((fails+1))
+run_arm _W_Reach NeverRowWithoutWitness   "(witness: reach control, a row really does outlive its receipt)" || fails=$((fails+1))
+run_arm _W_NoPk  hold                     "(witness: same model with NO primary key) <- settles, so the stall is ATTRIBUTABLE to the key and not to stuttering" || fails=$((fails+1))
+echo
+
+# ---------------------------------------------------------------------------
+# CDC CHECKPOINT DURABILITY
+#
+# The manifest declares SEVEN cdc-* seams, every one blast_radius catastrophic with
+# R3 and R4 unmet, and cdc-core's `why` is "the shared fault decision is the only
+# thing between a handler throw and a checkpoint advanced past the change; a wrong
+# answer drops the change silently in every provider at once."
+#
+# The model asserts THREE predicates, and the order they fire in is the finding:
+# the CAUSE (the source no longer retains what the checkpoint points at) is violated
+# first with no restart at all; the LOSS (the read floor stands past an unhandled
+# change) follows at the next restart; the EVIDENCE (the checkpoint stands past an
+# unhandled change) is destroyed several states later. An earlier version of the
+# model asserted only the last of the three and reported HOLD on a system that had
+# already lost data -- and a version before that deleted the LOSS predicate as
+# "implied by" the EVIDENCE one, which it is not: it is the induction hypothesis the
+# gate's own correctness argument needs.
+mkcdc() { # name shape gate saveBefore readsOutcome acks recovery outcomes invariants
+    cp "$HERE/CdcCheckpointDurability.tla" "$HERE/$1.tla"
+    sed -i "s/MODULE CdcCheckpointDurability/MODULE $1/" "$HERE/$1.tla"
+    { echo "SPECIFICATION Spec"
+      echo "CONSTANTS"
+      echo "    N = 3"
+      echo "    BatchSize = 2"
+      echo "    Shape = \"$2\""
+      echo "    GateOnDecision = $3"
+      echo "    SaveBeforeHandler = $4"
+      echo "    ReadsOutcome = $5"
+      echo "    AcksSource = $6"
+      echo "    Recovery = \"$7\""
+      echo "    StoreOutcomes = $8"
+      echo "    MaxRestarts = 1"
+      for inv in $9; do echo "INVARIANT $inv"; done
+    } > "$HERE/$1.cfg"
+}
+ALL4='{"Advanced", "RefusedAsStale", "Contended", "Unknown"}'
+# What a LONE processor over a monotonic store can see from an empty checkpoint. Not
+# "the decided answers" -- Unknown is the UNDECIDED one and it is in this set. The two
+# excluded answers each presuppose something the lone-processor arm does not have:
+# RefusedAsStale means a later position is already stored, Contended means a second
+# writer. The arm using this set shows the finding does not rest on either.
+LONE_WRITER='{"Advanced", "Unknown"}'
+
+#     name                shape      gate  saveB reads acks recovery  outcomes     invariants
+mkcdc _C_NoGate          pollbatch  FALSE FALSE FALSE FALSE earliest "$ALL4"    "TypeOK InvCheckpointNeverPastUnhandled"
+mkcdc _C_SaveFirst       streaming  TRUE  TRUE  FALSE FALSE earliest "$ALL4"    "TypeOK InvCheckpointNeverPastUnhandled"
+mkcdc _C_Streaming       streaming  TRUE  FALSE FALSE FALSE earliest "$ALL4"    "TypeOK InvCheckpointNeverPastUnhandled InvNoSilentSkip InvRetentionCoversCheckpoint"
+mkcdc _C_AckDefault      streaming  TRUE  FALSE FALSE TRUE  earliest "$ALL4"    "TypeOK InvRetentionCoversCheckpoint"
+mkcdc _C_AckDefaultFixed streaming  TRUE  FALSE TRUE  TRUE  earliest "$ALL4"    "TypeOK InvCheckpointNeverPastUnhandled InvNoSilentSkip InvRetentionCoversCheckpoint"
+mkcdc _C_LoneWriter      streaming  TRUE  FALSE FALSE TRUE  earliest "$LONE_WRITER" "TypeOK InvRetentionCoversCheckpoint"
+mkcdc _C_AckLatestSkip   streaming  TRUE  FALSE FALSE TRUE  latest   "$ALL4"    "TypeOK InvNoSilentSkip"
+mkcdc _C_AckLatestEvid   streaming  TRUE  FALSE FALSE TRUE  latest   "$ALL4"    "TypeOK InvCheckpointNeverPastUnhandled"
+mkcdc _C_PollAckDefault  pollbatch  TRUE  FALSE FALSE TRUE  earliest "$ALL4"    "TypeOK InvRetentionCoversCheckpoint"
+mkcdc _C_Reach           pollbatch  TRUE  FALSE FALSE FALSE earliest "$ALL4"    "NeverUnknown"
+mkcdc _C_ReachDiscard    streaming  TRUE  FALSE FALSE TRUE  earliest "$ALL4"    "NeverDiscarded"
+mkcdc _C_ReachStale      streaming  TRUE  FALSE FALSE TRUE  latest   "$ALL4"    "NeverStalePosition"
+
+echo "-- cdc checkpoint durability: the checkpoint and the source's retained suffix are two independent durable facts"
+run_arm CdcCheckpointDurability hold "(cdc: poll-batch, gate on decision, outcome discarded, no source ack) <- SHIPPED Cosmos/DynamoDB: all three predicates HOLD" || fails=$((fails+1))
+run_arm _C_Streaming       hold                           "(cdc: streaming, save placed after the handler, no source ack) <- SHIPPED Mongo/Firestore: all three HOLD" || fails=$((fails+1))
+run_arm _C_NoGate          InvCheckpointNeverPastUnhandled "(cdc: the \`if (true)\` mutant of the poll-batch gate)        <- the gate is load-bearing" || fails=$((fails+1))
+run_arm _C_SaveFirst       InvCheckpointNeverPastUnhandled "(cdc: streaming save placed BEFORE the handler)              <- the placement is load-bearing" || fails=$((fails+1))
+run_arm _C_AckDefault      InvRetentionCoversCheckpoint    "(cdc: source ack on an answer never read, DEFAULT recovery)  <- THE FINDING: 6 states, no restart, shipped Postgres" || fails=$((fails+1))
+run_arm _C_AckDefaultFixed hold                            "(cdc: the same arm with the answer READ)                     <- the fix, and the differential is ONLY ReadsOutcome" || fails=$((fails+1))
+run_arm _C_LoneWriter      InvRetentionCoversCheckpoint    "(cdc: same finding for a LONE writer over a monotonic store)  <- it rests on no second writer and no already-later position" || fails=$((fails+1))
+run_arm _C_PollAckDefault  InvRetentionCoversCheckpoint    "(cdc: the same cause in the POLL-BATCH shape)                <- the gate does not protect retention" || fails=$((fails+1))
+run_arm _C_AckLatestSkip   InvNoSilentSkip                 "(cdc: stale jump past an unhandled change, FallbackToLatest) <- THE LOSS, while the checkpoint is still behind it" || fails=$((fails+1))
+run_arm _C_AckLatestEvid   InvCheckpointNeverPastUnhandled "(cdc: the later save that checkpoints OVER the skipped change)<- THE EVIDENCE destroyed, 3 states after the loss" || fails=$((fails+1))
+run_arm _C_Reach           NeverUnknown                    "(cdc: reach control, the undecided save really happens)" || fails=$((fails+1))
+run_arm _C_ReachDiscard    NeverDiscarded                  "(cdc: reach control, the source really discards what was acked)" || fails=$((fails+1))
+run_arm _C_ReachStale      NeverStalePosition              "(cdc: reach control, a restart really finds its checkpoint unservable) <- and it HOLDS when the answer is read, so it licenses only this arm" || fails=$((fails+1))
 echo
 
 if [ "$fails" -eq 0 ] && [ "$refused" -eq 0 ]; then

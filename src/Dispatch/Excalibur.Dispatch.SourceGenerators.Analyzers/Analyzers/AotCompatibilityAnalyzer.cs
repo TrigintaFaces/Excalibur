@@ -33,18 +33,20 @@ public sealed class AotCompatibilityAnalyzer : DiagnosticAnalyzer
 	/// <summary>
 	/// Methods that require AOT annotations when used.
 	/// </summary>
-	private static readonly ImmutableHashSet<string> ReflectionMethods = ImmutableHashSet.Create(
+	private static readonly ImmutableHashSet<string> ReflectionMethods =
+	[
 		"System.Type.GetType",
 		"System.Type.MakeGenericType",
 		"System.Reflection.MethodInfo.MakeGenericMethod",
 		"System.Activator.CreateInstance",
-		"System.Reflection.Assembly.GetType");
+		"System.Reflection.Assembly.GetType",
+	];
 
 	/// <summary>
 	/// Gets the supported diagnostics for this analyzer.
 	/// </summary>
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DiagnosticDescriptors.ReflectionWithoutAotAnnotation);
+		[DiagnosticDescriptors.ReflectionWithoutAotAnnotation];
 
 	/// <summary>
 	/// Initializes the analyzer context.

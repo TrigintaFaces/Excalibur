@@ -164,8 +164,7 @@ public sealed class DynamoDbStreamsSubscriptionDocumentSerializationShould
 		var harness = new Harness([ImageRecord("2")], [ShardId, OtherShardId]);
 		var startingToken = DynamoDbStreamsContinuationToken.Encode(new Dictionary<string, string>
 		{ [ShardId] = "1", [OtherShardId] = "9" });
-		A.CallTo(() => harness.Options.StartPosition).Returns(ChangeFeedStartPosition.FromContinuationToken);
-		A.CallTo(() => harness.Options.ContinuationToken).Returns(startingToken);
+		A.CallTo(() => harness.Options.Position).Returns(ChangeFeedPosition.FromContinuation(startingToken));
 		await using var subscription = harness.Create();
 		await subscription.StartAsync(CancellationToken.None);
 		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -178,8 +177,7 @@ public sealed class DynamoDbStreamsSubscriptionDocumentSerializationShould
 		subscription.CurrentContinuationToken.ShouldBe(offered);
 
 		var resumed = new Harness([ImageRecord("3")], [ShardId, OtherShardId]);
-		A.CallTo(() => resumed.Options.StartPosition).Returns(ChangeFeedStartPosition.FromContinuationToken);
-		A.CallTo(() => resumed.Options.ContinuationToken).Returns(offered);
+		A.CallTo(() => resumed.Options.Position).Returns(ChangeFeedPosition.FromContinuation(offered));
 		await using var resumedSubscription = resumed.Create();
 		await resumedSubscription.StartAsync(CancellationToken.None);
 		await using var resumedReader = resumedSubscription.ReadChangesAsync(timeout.Token).GetAsyncEnumerator(timeout.Token);
@@ -281,7 +279,7 @@ public sealed class DynamoDbStreamsSubscriptionDocumentSerializationShould
 			Options = A.Fake<IChangeFeedOptions>();
 			A.CallTo(() => Options.MaxBatchSize).Returns(100);
 			A.CallTo(() => Options.PollingInterval).Returns(TimeSpan.FromMilliseconds(1));
-			A.CallTo(() => Options.StartPosition).Returns(ChangeFeedStartPosition.Beginning);
+			A.CallTo(() => Options.Position).Returns(ChangeFeedPosition.Beginning);
 			A.CallTo(() => Client.DescribeTableAsync("table", A<CancellationToken>._)).Returns(new Amazon.DynamoDBv2.Model.DescribeTableResponse
 			{ Table = new Amazon.DynamoDBv2.Model.TableDescription { LatestStreamArn = StreamArn } });
 			A.CallTo(() => Streams.DescribeStreamAsync(A<DescribeStreamRequest>._, A<CancellationToken>._)).Returns(new DescribeStreamResponse

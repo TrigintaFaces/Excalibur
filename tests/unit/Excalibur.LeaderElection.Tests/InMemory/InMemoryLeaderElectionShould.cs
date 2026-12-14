@@ -509,12 +509,15 @@ public sealed class InMemoryLeaderElectionShould : UnitTestBase
 	}
 
 	[Fact]
-	public async Task UpdateHealthAsync_DoesNothing_WhenNotRunning()
+	public async Task UpdateHealthAsync_DoesNothing_AndReportsNotParticipating_WhenNotRunning()
 	{
 		// Act - should not throw
-		await _election.UpdateHealthAsync(isHealthy: true, metadata: null, CancellationToken.None);
+		var outcome = await _election.UpdateHealthAsync(isHealthy: true, metadata: null, CancellationToken.None);
 
-		// Assert
+		// Assert - the refusal is REPORTED, not merely silent: "declined" and "published" must not be the
+		// same observation to the caller. Goes RED if the never-started branch returns Applied.
+		outcome.ShouldBe(HealthUpdateOutcome.NotParticipating,
+			"a never-started candidate has no election to publish health against, and must say so");
 		var candidates = await _election.GetCandidateHealthAsync(CancellationToken.None);
 		candidates.ShouldBeEmpty();
 	}

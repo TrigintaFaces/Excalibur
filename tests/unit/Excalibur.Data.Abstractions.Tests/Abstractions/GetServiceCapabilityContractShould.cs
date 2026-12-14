@@ -74,7 +74,7 @@ public sealed class GetServiceCapabilityContractShould : UnitTestBase
 
 		public string ProviderType => "Test";
 
-		public Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken) =>
+		public Task InitializeAsync(CancellationToken cancellationToken) =>
 			Task.CompletedTask;
 
 		public void Dispose()
@@ -92,7 +92,7 @@ public sealed class GetServiceCapabilityContractShould : UnitTestBase
 
 		public bool IsAvailable => true;
 
-		public Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken) =>
+		public Task InitializeAsync(CancellationToken cancellationToken) =>
 			Task.CompletedTask;
 
 		public Task<bool> TestConnectionAsync(CancellationToken cancellationToken) => Task.FromResult(true);

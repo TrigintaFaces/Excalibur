@@ -25,6 +25,7 @@
     <PackageReference Include="Excalibur.Dispatch.Observability" Version="$(ExcaliburDispatchVersion)" />
     <!--#if (UseKafka) -->
     <PackageReference Include="Excalibur.Dispatch.Transport.Kafka" Version="$(ExcaliburDispatchVersion)" />
+    <PackageReference Include="Excalibur.Inbox.InMemory" Version="$(ExcaliburDispatchVersion)" />
     <!--#endif -->
     <!--#if (UseRabbitMQ) -->
     <PackageReference Include="Excalibur.Dispatch.Transport.RabbitMQ" Version="$(ExcaliburDispatchVersion)" />

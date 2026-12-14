@@ -234,8 +234,7 @@ public sealed class InboxPayloadSerializerRoundTripShould
 	private static IInboxStore DrainStoreFor(InboxEntry entry)
 	{
 		var store = A.Fake<IInboxStore>(o => o.Implements<IInboxStoreAdmin>());
-		_ = A.CallTo(() => ((IInboxStoreAdmin)store).GetAllTenantsFailedEntriesAsync(
-				A<int>._,
+		_ = A.CallTo(() => ((IInboxStoreAdmin)store).GetAllTenantsRecoveryEntriesAsync(
 				A<DateTimeOffset?>._,
 				A<int>._,
 				A<CancellationToken>._))

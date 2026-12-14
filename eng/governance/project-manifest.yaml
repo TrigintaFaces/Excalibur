@@ -427,7 +427,17 @@ projects:
     classification: Sample
     in_solution: true
 
+  - path: samples/09-advanced/cdc/SqlServerBackfill/SqlServerBackfill.csproj
+    classification: Sample
+    in_solution: true
+    framework_owner: Excalibur
+
   - path: samples/10-aot/BulkDataProcessing/BulkDataProcessing.csproj
+    classification: Sample
+    in_solution: true
+    framework_owner: Excalibur
+
+  - path: samples/10-aot/CdcBackfillCutover/CdcBackfillCutover.csproj
     classification: Sample
     in_solution: true
     framework_owner: Excalibur
@@ -498,6 +508,12 @@ projects:
     framework_owner: Excalibur
 
   - path: src/Dispatch/Excalibur.Dispatch.Caching/Excalibur.Dispatch.Caching.csproj
+    classification: Shipping
+    in_solution: true
+    tier: Extension
+    framework_owner: Excalibur
+
+  - path: src/Dispatch/Excalibur.Dispatch.CloudEvents/Excalibur.Dispatch.CloudEvents.csproj
     classification: Shipping
     in_solution: true
     tier: Extension
@@ -1971,6 +1987,76 @@ projects:
     category: NativeAOT
     framework_owner: Dispatch
     notes: "Executable NativeAOT cache invalidation probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/ActivityGroupStoreAotProbe/ActivityGroupStoreAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable NativeAOT activity-group-store probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/EnvelopeAdmissionAotProbe/EnvelopeAdmissionAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT envelope-admission probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/InboxMetadataReadbackAotProbe/InboxMetadataReadbackAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT inbox-metadata-readback probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/InvocationContractAotProbe/InvocationContractAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT invocation-contract probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/InvocationContractAotProbe/Contracts/InvocationContractAotProbe.Contracts.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Support LIBRARY for the invocation-contract probe, not a probe itself: it supplies the contract types the probe publishes against, so it has no entry point and runs nothing on its own. Keep this note on ONE line: eng/validate-solution.ps1 reads this file line by line and hands a quoted value to JsonDocument.Parse, so a multi-line double-quoted scalar is valid YAML and an unterminated JSON string"
+
+  - path: tests/harnesses/KafkaDeadLetterConfirmationAotProbe/KafkaDeadLetterConfirmationAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT Kafka dead-letter-confirmation probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/KafkaDeadLetterEndpointIsolationAotProbe/KafkaDeadLetterEndpointIsolationAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT Kafka dead-letter endpoint-isolation probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/KafkaNamedReceiveAotProbe/KafkaNamedReceiveAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT Kafka named-receive probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/KafkaSharedConsumerAotProbe/KafkaSharedConsumerAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Dispatch
+    notes: "Executable NativeAOT Kafka shared-consumer probe; not independently xUnit discoverable"
+
+  - path: tests/harnesses/RedisInboxPreservationAotProbe/RedisInboxPreservationAotProbe.csproj
+    classification: Test
+    in_solution: true
+    category: NativeAOT
+    framework_owner: Excalibur
+    notes: "Executable NativeAOT Redis inbox-preservation probe; not independently xUnit discoverable"
 
   - path: tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj
     classification: Test

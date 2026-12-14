@@ -70,7 +70,7 @@ public sealed class PubSubPayloadGuardShould
         var messages = await CreateReceiver(client, hasDeadLetterPolicy: true).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m2");
+        messages[0].DeliveryId.ShouldBe("m2");
         // ujrnr4: the oversized poison message is NACKed (ack deadline set to 0), NOT acked — a Pub/Sub
         // dead-letter policy only routes a message that exhausts delivery attempts, never an acked one.
         // Nacking lets the policy dead-letter it (converges with the streaming subscriber's nack-on-oversized).
@@ -93,7 +93,7 @@ public sealed class PubSubPayloadGuardShould
         var messages = await CreateReceiver(client).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m3");
+        messages[0].DeliveryId.ShouldBe("m3");
         A.CallTo(() => client.AcknowledgeAsync(A<string>._, A<IEnumerable<string>>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
@@ -108,7 +108,7 @@ public sealed class PubSubPayloadGuardShould
         var messages = await CreateReceiver(client, max: null).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m4");
+        messages[0].DeliveryId.ShouldBe("m4");
         A.CallTo(() => client.AcknowledgeAsync(A<string>._, A<IEnumerable<string>>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
@@ -132,7 +132,7 @@ public sealed class PubSubPayloadGuardShould
         var handled = new List<string>();
         using var cts = new CancellationTokenSource();
         var subscribeTask = CreateSubscriber(client, hasDeadLetterPolicy: true).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         (await WaitAsync(started.Task)).ShouldBeTrue("subscriber should register its handler");
@@ -168,7 +168,7 @@ public sealed class PubSubPayloadGuardShould
         var handled = new List<string>();
         using var cts = new CancellationTokenSource();
         var subscribeTask = CreateSubscriber(client, max: null).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         (await WaitAsync(started.Task)).ShouldBeTrue("subscriber should register its handler");

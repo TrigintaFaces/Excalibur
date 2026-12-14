@@ -985,4 +985,83 @@ public sealed class MessageEnvelopeShould : IDisposable
 	}
 
 	#endregion
+
+	#region MessageId provenance
+
+	// Each arm below has a liveness twin, because "MessageIdWasAssigned is false" is satisfied by a
+	// property hard-coded to false -- which would silently disable deduplication for every producer
+	// that does supply an identity. Safety alone cannot see that.
+	//
+	// RED-proven, each mutation run and reverted:
+	//   constructor assigns through the property instead of the field -> arm 1 RED
+	//   the setter omits the flag assignment                          -> arm 2 RED
+	//   Reset omits the explicit flag clear                           -> arm 3 RED
+	//   Clone omits the provenance copy                               -> arm 4 RED (and ONLY arm 4;
+	//     arm 5 stays green under it, because the initializer's setter happens to leave the flag true,
+	//     which is the right answer for an assigned source and the wrong answer for a minted one)
+
+	[Fact]
+	public void NotAttestAnIdentityItMintedItself()
+	{
+		var envelope = new MessageEnvelope();
+
+		envelope.MessageId.ShouldNotBeNullOrEmpty();
+		envelope.MessageIdWasAssigned.ShouldBeFalse(
+			"a constructor-minted identity is not evidence of anything: it is freshly generated on every "
+			+ "receive, so deduplicating on it admits the duplicate AND reports a distinct claim.");
+	}
+
+	[Fact]
+	public void AttestAnIdentityAProducerSupplied()
+	{
+		var envelope = new MessageEnvelope { MessageId = "producer-supplied-id" };
+
+		envelope.MessageId.ShouldBe("producer-supplied-id");
+		envelope.MessageIdWasAssigned.ShouldBeTrue(
+			"the liveness half: a producer who sets MessageId explicitly MUST get deduplication, or the "
+			+ "provenance bit has merely disabled the feature for everyone.");
+	}
+
+	[Fact]
+	public void NotCarryAnAttestationAcrossAPooledReset()
+	{
+		var envelope = new MessageEnvelope { MessageId = "producer-supplied-id" };
+		envelope.MessageIdWasAssigned.ShouldBeTrue();
+
+		envelope.Reset();
+
+		envelope.MessageIdWasAssigned.ShouldBeFalse(
+			"Reset recycles the instance for a new message and mints a fresh identity. Carrying the "
+			+ "previous tenant's attestation would attest a value this type minted one line earlier.");
+	}
+
+	[Fact]
+	public void NotFabricateAnAttestationWhenCloningAMintedEnvelope()
+	{
+		var source = new MessageEnvelope();
+		source.MessageIdWasAssigned.ShouldBeFalse();
+
+		var clone = source.Clone();
+
+		clone.MessageId.ShouldBe(source.MessageId);
+		clone.MessageIdWasAssigned.ShouldBeFalse(
+			"Clone's initializer assigns MessageId through the public setter, which attests "
+			+ "unconditionally. Provenance must be COPIED, never re-derived -- otherwise cloning "
+			+ "manufactures an attestation that no producer ever made.");
+	}
+
+	[Fact]
+	public void PreserveAnAttestationWhenCloningAnAssignedEnvelope()
+	{
+		var source = new MessageEnvelope { MessageId = "producer-supplied-id" };
+
+		var clone = source.Clone();
+
+		clone.MessageId.ShouldBe("producer-supplied-id");
+		clone.MessageIdWasAssigned.ShouldBeTrue(
+			"the liveness half of the clone rule: copying provenance must not DROP a real attestation "
+			+ "either, or a cloned envelope silently loses deduplication.");
+	}
+
+	#endregion
 }

@@ -114,7 +114,7 @@ public sealed class GrpcTransportSubscriberDepthShould : IAsyncDisposable
 		var result = (TransportReceivedMessage)mapMethod.Invoke(NewSubscriber(), [grpcMsg])!;
 
 		// Assert
-		result.Id.ShouldBe("sub-recv-1");
+		result.DeliveryId.ShouldBe("sub-recv-1");
 		result.Body.ToArray().ShouldBe(new byte[] { 5, 6, 7, 8 });
 		result.ContentType.ShouldBe("application/xml");
 		result.MessageType.ShouldBe("PaymentEvent");

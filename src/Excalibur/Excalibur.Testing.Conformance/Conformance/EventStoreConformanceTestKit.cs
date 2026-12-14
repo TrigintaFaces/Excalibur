@@ -5,6 +5,7 @@
 #pragma warning disable IDE0007 // Use implicit type (var)
 #pragma warning disable IDE0270 // Null check can be simplified
 
+using System.Data;
 using System.Globalization;
 using System.Text.Json.Serialization.Metadata;
 
@@ -277,7 +278,398 @@ public abstract class EventStoreConformanceTestKit : ConformanceTestKit
 	/// <returns>A unique aggregate identifier.</returns>
 	protected virtual string GenerateAggregateId() => Guid.NewGuid().ToString();
 
+	#region Transactional Outbox Staging Tests
+
+	// Appending events and staging outbox messages as ONE atomic unit is an OPTIONAL capability, declared
+	// by ITransactionalEventStore. A store without it is fully conforming -- the repository falls back to
+	// appending and letting the outbox processor stage separately -- so each arm below is gated and records
+	// its decline in the ledger rather than returning silently.
+	//
+	// THE GATE IS THE CAPABILITY PROBE, NOT A TYPE TEST, and that choice decides whether these arms run
+	// where the capability matters most. IEventStore derives from IServiceProvider precisely so an optional
+	// capability survives decoration: a decorator's interface list is fixed when it compiles, while the
+	// capabilities of the store it wraps are known only at run time. Every shipping decorator -- telemetry,
+	// tenant scoping, encryption, tiered storage -- answers for the store beneath it through GetService and
+	// is NOT itself assignable to ITransactionalEventStore. A type test on the resolved instance would
+	// therefore report the decorator's own interface list, decline on every decorated transactional store,
+	// and present that silence as conformance.
+	//
+	// WHAT THESE ARMS ASSERT IS THE COUPLING, NEVER TWO PRESENCES. "The events arrived and a message was
+	// staged" is satisfied by a store with no atomicity whatsoever: one that appends, commits, stages and
+	// commits again succeeds on the happy path exactly as an atomic one does. The property is that the two
+	// outcomes cannot be observed apart -- so the failure direction is the one that discriminates, and it is
+	// induced here by a staging callback that faults after the store has handed it the transaction.
+	//
+	// WHAT THEY DELIBERATELY DO NOT ASSERT is the fate of the staged rows themselves. The staged artifact is
+	// the consumer's own outbox table, written by the callback through a provider-specific command, so a
+	// provider-agnostic kit can neither write nor count it. The half of the coupling every provider CAN be
+	// held to here is the events half: once staging has failed, no event may remain. A provider's own
+	// integration suite owns the staged-row half, where the table is known -- and that half is what catches
+	// a store which stages on a separately committed transaction before appending.
+
+	/// <summary>Resolves the transactional staging capability, or <see langword="null"/> when unavailable.</summary>
+	/// <param name="store">The store resolved for the arm.</param>
+	/// <returns>The capability, or <see langword="null"/>.</returns>
+	/// <remarks>
+	/// Goes through <see cref="IServiceProvider.GetService"/> rather than testing the type, which is what
+	/// <see cref="IEventStore"/> documents for an optional capability: the default implementation answers for
+	/// a store that implements it directly, and a decorator answers for the store it wraps.
+	/// </remarks>
+	private static ITransactionalEventStore? ResolveStagingCapability(IEventStore store) =>
+		store.GetService(typeof(ITransactionalEventStore)) as ITransactionalEventStore;
+
+	/// <summary>Builds serialized fixture events for a staging arm.</summary>
+	/// <param name="count">How many events to build.</param>
+	/// <returns>Events with distinct identities, ready to append.</returns>
+	private static IReadOnlyList<EventData> CreateStagingEvents(int count) =>
+		Enumerable.Range(0, count)
+			.Select(static _ => new EventData(
+				$"event-{Guid.NewGuid():N}",
+				"Excalibur.Testing.TestDomainEvent",
+				DateTimeOffset.UnixEpoch,
+				new byte[] { 1 },
+				null))
+			.ToArray();
+
+	/// <summary>
+	/// Verifies that a successful atomic append persists its events and stages exactly once.
+	/// </summary>
+	/// <returns>A task that completes when the successful direction has been checked.</returns>
+	/// <exception cref="TestFixtureAssertionException">
+	/// The append reported failure, the callback ran a number of times other than once, it received no
+	/// transaction to enlist on, or the events did not persist.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// The liveness half of the atomicity contract. Asserting only that a failed staging leaves nothing
+	/// behind would be satisfied by a store that persists nothing under any circumstances, which is the
+	/// cheapest possible way to be safe and the most expensive way to be wrong.
+	/// </para>
+	/// <para>
+	/// The callback must be invoked exactly once and must receive a transaction. A store handing it
+	/// <see langword="null"/> gives a consumer nothing to enlist a staging write on, so the capability is
+	/// unusable however well the append itself behaves. The transaction's own connection state is
+	/// deliberately not asserted: <see cref="IDbTransaction.Connection"/> is null once the transaction
+	/// completes, so binding it would assert a lifecycle detail rather than the contract.
+	/// </para>
+	/// </remarks>
+	public virtual async Task AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		if (ResolveStagingCapability(store) is not { } transactional)
+		{
+			SkipArm(
+				nameof(AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds),
+				typeof(ITransactionalEventStore),
+				"The store does not provide transactional outbox staging, so it has no atomic unit to join.");
+			return;
+		}
+
+		RecordArmExecuted(nameof(AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds));
+
+		var aggregateId = GenerateAggregateId();
+		var events = CreateStagingEvents(2);
+		var invocations = 0;
+		IDbTransaction? handedToCallback = null;
+
+		var appended = await transactional.AppendWithOutboxStagingAsync(
+			aggregateId,
+			DefaultAggregateType,
+			events,
+			-1,
+			(transaction, _) =>
+			{
+				invocations++;
+				handedToCallback = transaction;
+				return ValueTask.CompletedTask;
+			},
+			CancellationToken.None).ConfigureAwait(false);
+
+		if (!appended.Success)
+		{
+			throw new TestFixtureAssertionException(
+				$"An atomic append whose staging succeeded must succeed: {appended.ErrorMessage}");
+		}
+
+		if (invocations != 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"The staging callback ran {invocations} time(s); the contract invokes it exactly once. Running "
+				+ "it twice stages a consumer's message twice for one append, and never running it stages "
+				+ "nothing while reporting a completed unit of work.");
+		}
+
+		if (handedToCallback is null)
+		{
+			throw new TestFixtureAssertionException(
+				"The staging callback received no transaction, so a consumer has nothing to enlist its outbox "
+				+ "writes on and the capability is unusable. Atomicity requires the callback's writes to join "
+				+ "the transaction the append commits.");
+		}
+
+		var stored = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (stored.Count != events.Count)
+		{
+			throw new TestFixtureAssertionException(
+				$"A committed atomic append must persist its events: expected {events.Count}, loaded "
+				+ $"{stored.Count}. A store reporting success without writing has lost the events half of the "
+				+ "unit of work while the consumer's outbox carries a message announcing them.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that no event persists when outbox staging fails.
+	/// </summary>
+	/// <returns>A task that completes when the failure direction has been checked.</returns>
+	/// <exception cref="TestFixtureAssertionException">
+	/// The callback never ran, its fault did not propagate, or events persisted after staging failed.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// The arm that distinguishes a transactional implementation from a sequential one. Both succeed
+	/// identically on the happy path, so only a failure induced after the store has handed out its
+	/// transaction can tell them apart: a store that appended and committed before invoking the callback
+	/// leaves its events behind, and this arm reads them.
+	/// </para>
+	/// <para>
+	/// It asserts the callback actually ran before trusting an empty stream. Without that, a store which
+	/// never invokes staging at all -- or refuses every append -- would satisfy the arm by never reaching
+	/// the failure it exists to induce, which is the same empty read for the opposite reason.
+	/// </para>
+	/// <para>
+	/// The mutant that reddens this arm: append the events and commit them, then invoke the staging
+	/// callback and commit again. Every type stays present and both members remain intact. Re-run it before
+	/// trusting this paragraph.
+	/// </para>
+	/// </remarks>
+	public virtual async Task AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		if (ResolveStagingCapability(store) is not { } transactional)
+		{
+			SkipArm(
+				nameof(AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails),
+				typeof(ITransactionalEventStore),
+				"The store does not provide transactional outbox staging, so there is no shared unit of work "
+				+ "for a staging failure to roll back.");
+			return;
+		}
+
+		RecordArmExecuted(nameof(AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails));
+
+		var aggregateId = GenerateAggregateId();
+		var refusal = $"staging-refused-{Guid.NewGuid():N}";
+		var callbackRan = false;
+		Exception? propagated = null;
+
+		try
+		{
+			_ = await transactional.AppendWithOutboxStagingAsync(
+				aggregateId,
+				DefaultAggregateType,
+				CreateStagingEvents(3),
+				-1,
+				(_, _) =>
+				{
+					callbackRan = true;
+					throw new InvalidOperationException(refusal);
+				},
+				CancellationToken.None).ConfigureAwait(false);
+		}
+		catch (Exception ex) when (ex.Message.Contains(refusal, StringComparison.Ordinal))
+		{
+			propagated = ex;
+		}
+
+		if (!callbackRan)
+		{
+			throw new TestFixtureAssertionException(
+				"The staging callback never ran, so this arm never reached the failure it exists to induce. A "
+				+ "store that does not invoke staging cannot be atomic with it, and an empty stream here "
+				+ "would otherwise read as a successful rollback.");
+		}
+
+		if (propagated is null)
+		{
+			throw new TestFixtureAssertionException(
+				"A fault raised by the staging callback must reach the caller. Swallowing it reports a "
+				+ "completed unit of work whose outbox half never happened, and the caller cannot tell that "
+				+ "from a committed one.");
+		}
+
+		var stored = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (stored.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				$"{stored.Count} event(s) persisted after outbox staging failed. The append and the staging "
+				+ "must share one unit of work, so a staging fault discards both -- events that survive it "
+				+ "were committed on a transaction the staging never joined, and the messages announcing "
+				+ "them will never be sent.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a refused version check does not stage anything.
+	/// </summary>
+	/// <returns>A task that completes when the concurrency-conflict path has been checked.</returns>
+	/// <exception cref="TestFixtureAssertionException">
+	/// The stale append was not reported as a concurrency conflict, staging ran for it, or the stream no
+	/// longer holds exactly the seeded event.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Staging is invoked only once the version check has passed. A store that stages first and checks
+	/// afterwards leaves the consumer's outbox carrying a message for events the store then refused to
+	/// write -- a message announcing a state change that never happened, which no consumer can detect by
+	/// reading its own outbox.
+	/// </para>
+	/// <para>
+	/// The conflict is reported as a result rather than raised, matching
+	/// <see cref="IEventStore.AppendAsync"/> on the same provider.
+	/// </para>
+	/// </remarks>
+	public virtual async Task AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		if (ResolveStagingCapability(store) is not { } transactional)
+		{
+			SkipArm(
+				nameof(AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails),
+				typeof(ITransactionalEventStore),
+				"The store does not provide transactional outbox staging, so it has no staging callback to "
+				+ "withhold on a refused append.");
+			return;
+		}
+
+		RecordArmExecuted(nameof(AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails));
+
+		var aggregateId = GenerateAggregateId();
+
+		var seeded = await transactional.AppendWithOutboxStagingAsync(
+			aggregateId,
+			DefaultAggregateType,
+			CreateStagingEvents(1),
+			-1,
+			static (_, _) => ValueTask.CompletedTask,
+			CancellationToken.None).ConfigureAwait(false);
+
+		if (!seeded.Success)
+		{
+			throw new TestFixtureAssertionException(
+				$"The seeding append must succeed before a stale one can conflict with it: {seeded.ErrorMessage}");
+		}
+
+		var callbackRan = false;
+
+		// The same expectedVersion the seed used, which the seed has now moved past.
+		var conflicted = await transactional.AppendWithOutboxStagingAsync(
+			aggregateId,
+			DefaultAggregateType,
+			CreateStagingEvents(1),
+			-1,
+			(_, _) =>
+			{
+				callbackRan = true;
+				return ValueTask.CompletedTask;
+			},
+			CancellationToken.None).ConfigureAwait(false);
+
+		if (!conflicted.IsConcurrencyConflict)
+		{
+			throw new TestFixtureAssertionException(
+				"An append presenting a version the stream has moved past must report a concurrency conflict, "
+				+ "matching AppendAsync on the same provider.");
+		}
+
+		if (callbackRan)
+		{
+			throw new TestFixtureAssertionException(
+				"Outbox staging ran for an append the store then refused. The consumer's outbox would carry a "
+				+ "message for events that were never written, announcing a state change that did not happen.");
+		}
+
+		var stored = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (stored.Count != 1)
+		{
+			throw new TestFixtureAssertionException(
+				$"A refused append must leave the stream as it was: expected the 1 seeded event, loaded "
+				+ $"{stored.Count}.");
+		}
+	}
+
+	#endregion Transactional Outbox Staging Tests
+
 	#region Append Tests
+
+	/// <summary>
+	/// Verifies that duplicate event identities reject the whole append, while ordinally distinct identities remain valid.
+	/// </summary>
+	/// <returns>A task that completes when both duplicate representations and the valid control have been checked.</returns>
+	/// <exception cref="TestFixtureAssertionException">The store accepts duplicate identities, writes a rejected batch, or rejects valid events.</exception>
+	public virtual async Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		foreach (var sameObject in new[] { true, false })
+		{
+			var aggregateId = GenerateAggregateId();
+			var eventId = $"event-{Guid.NewGuid():N}";
+			var first = new EventData(eventId, "Excalibur.Testing.TestDomainEvent", DateTimeOffset.UnixEpoch, new byte[] { 1 }, null);
+			var duplicate = sameObject ? first
+				: new EventData(eventId, first.EventType, DateTimeOffset.UnixEpoch, new byte[] { 2 }, null);
+			ArgumentException? rejection = null;
+			try
+			{
+				_ = await store.AppendAsync(aggregateId, DefaultAggregateType, new[] { first, duplicate }, -1,
+					CancellationToken.None).ConfigureAwait(false);
+			}
+			catch (ArgumentException ex)
+			{
+				rejection = ex;
+			}
+
+			if (rejection?.ParamName != "events")
+			{
+				throw new TestFixtureAssertionException(
+					$"Duplicate identities (same object: {sameObject}) must throw ArgumentException naming events.");
+			}
+
+			var rejectedStream = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
+				.ConfigureAwait(false);
+			if (rejectedStream.Count != 0)
+			{
+				throw new TestFixtureAssertionException("Rejecting duplicate identities must leave the stream empty.");
+			}
+
+			var distinct = new EventData(eventId.ToUpperInvariant(), first.EventType, DateTimeOffset.UnixEpoch,
+				new byte[] { 2 }, null);
+			var appended = await store.AppendAsync(aggregateId, DefaultAggregateType, new[] { first, distinct }, -1,
+				CancellationToken.None).ConfigureAwait(false);
+			if (!appended.Success || appended.NextExpectedVersion != 1)
+			{
+				throw new TestFixtureAssertionException(
+					$"Ordinally distinct identities must append after a rejected batch: {appended.ErrorMessage}");
+			}
+
+			var persisted = await store.LoadAsync(aggregateId, DefaultAggregateType, CancellationToken.None)
+				.ConfigureAwait(false);
+			if (persisted.Count != 2 || persisted[0].EventId != first.EventId || persisted[1].EventId != distinct.EventId ||
+				persisted[0].Version != 0 || persisted[1].Version != 1 ||
+				!persisted[0].EventData.AsSpan().SequenceEqual(first.Data.Span) ||
+				!persisted[1].EventData.AsSpan().SequenceEqual(distinct.Data.Span))
+			{
+				throw new TestFixtureAssertionException("The valid append must preserve both identities, versions, order and payloads.");
+			}
+		}
+	}
 
 	/// <summary>
 	/// Verifies that appending events to a new stream succeeds.

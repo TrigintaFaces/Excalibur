@@ -20,13 +20,20 @@ namespace Excalibur.Integration.Tests.Data.Saga;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Why this differs from the existing retention conformance suite.</b>
-/// <see cref="Tests.Shared.Conformance.Saga.SagaStoreRetentionConformanceTestBase"/> already proves tenant
-/// confinement on <c>PurgeCompletedBeforeAsync</c> — but its <c>CreateStoreAsync</c> does <c>new
-/// SqlServerSagaStore(...)</c> directly. That proves the STORE'S own predicate; it does not prove the
-/// production WIRING — that <c>AddMultiTenancy</c> actually decorates the DI-registered <c>ISagaStore</c>
-/// with the fail-closed tenant-scoping guard a real host gets. This lock resolves <c>ISagaStore</c> from a
-/// real <see cref="ServiceProvider"/> exactly as a consumer's composition root does.
+/// <b>Why this differs from the retention conformance arms.</b> The shipped
+/// <c>SagaStoreConformanceTestKit</c> proves tenant confinement on <c>PurgeCompletedBeforeAsync</c>, and it
+/// does resolve the store from a real container built from the provider's own registration. What its
+/// container does NOT register is <c>AddMultiTenancy</c> — it registers the store alone, so it proves the
+/// STORE'S own predicate; it does not prove the production WIRING, that <c>AddMultiTenancy</c> actually
+/// decorates the DI-registered <c>ISagaStore</c> with the fail-closed tenant-scoping guard a real host
+/// gets. This lock registers both and resolves <c>ISagaStore</c> from a real
+/// <see cref="ServiceProvider"/> exactly as a consumer's composition root does.
+/// <para>
+/// This paragraph previously pointed at a conformance base under <c>tests/</c> whose <c>CreateStoreAsync</c>
+/// constructed the store by hand. That base is gone: its arms now ship on the kit, which resolves rather
+/// than receives, so the hand-built-store half of the old distinction no longer exists and only the
+/// multi-tenancy-wiring half remains.
+/// </para>
 /// </para>
 /// <para>
 /// <b>Same saga id, two tenants — the sharp case.</b> Per <c>Excalibur.Saga/ARCHITECTURE.md</c>, a saga id is

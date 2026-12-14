@@ -92,6 +92,8 @@ tests/unit/Excalibur.Testing.Conformance.Tests/Excalibur.Testing.Conformance.Tes
 tests/unit/Excalibur.Testing.Conformance.Tests/Excalibur.Testing.Conformance.Tests.csproj|Excalibur.Tests.Testing.Conformance::EventStoreTenantArmsBindShould+ContextHijackingProbe
 # source: tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/EventStoreTenantArmsBindShould.cs:322; base: EventStoreConformanceTestKit
 tests/unit/Excalibur.Testing.Conformance.Tests/Excalibur.Testing.Conformance.Tests.csproj|Excalibur.Tests.Testing.Conformance::EventStoreTenantArmsBindShould+ArmProbe
+# source: tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/EventStoreTransactionalStagingArmsShould.cs:186; base: EventStoreConformanceTestKit
+tests/unit/Excalibur.Testing.Conformance.Tests/Excalibur.Testing.Conformance.Tests.csproj|Excalibur.Tests.Testing.Conformance::EventStoreTransactionalStagingArmsShould+StagingProbe
 # source: tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/FencingHighWaterSurvivesTwoKitRunsShould.cs:144; base: OutboxStoreConformanceTestKit
 tests/unit/Excalibur.Testing.Conformance.Tests/Excalibur.Testing.Conformance.Tests.csproj|Excalibur.Testing.Conformance.Tests.Testing.Conformance::OneKitRun
 # source: tests/unit/Excalibur.Testing.Conformance.Tests/Testing/Conformance/InboxStoreConcurrencyArmBindsShould.cs:171; base: InboxStoreConformanceTestKit

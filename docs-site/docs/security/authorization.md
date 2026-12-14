@@ -201,6 +201,12 @@ Two tenants may each own a group with the same name, and those are separate grou
 tenant would make the second tenant's group collide with the first. Keep the tenant in the key if you
 adapt the table.
 
+`CreateActivityGroupAsync` returns `1` when it inserts a `(tenant, group, activity)` membership and `0`
+when that membership already exists. On SQL Server, the result describes the membership insert even
+with `SET NOCOUNT ON` or an `AFTER INSERT` audit trigger that writes other rows. The store preserves the
+caller's `NOCOUNT` setting and waits for command completion; trigger failures and cancellation propagate
+instead of returning an insertion count. This does not commit a caller-owned transaction.
+
 **Grants** (`003_CreateGrantSchema.sql`). `authz.Grant` holds the grants in force; `authz.GrantHistory`
 records every revocation. On PostgreSQL the tables are `authz."grant"` (`grant` is a reserved word) and
 `authz.grant_history`, with the snake_case column names shown.
@@ -1123,8 +1129,32 @@ When a campaign expires with unreviewed items, the configured `AccessReviewExpir
 | Policy | Behavior |
 |--------|----------|
 | `DoNothing` | Mark expired for audit, leave access unchanged |
-| `RevokeUnreviewed` | Revoke the campaign's scope when no item was decided (with retry + exponential backoff). A campaign with some items decided revokes nothing and stays open, logging a warning on each sweep: the campaign record carries counts, not per-item decisions, so revoking its scope would also revoke grants reviewers approved |
+| `RevokeUnreviewed` | Revoke the grants nobody decided, with retry and exponential backoff. **What it can revoke depends on what your store reports** — see the note below |
 | `NotifyAndExtend` | Notify reviewers and extend the deadline |
+
+:::warning Your store decides whether `RevokeUnreviewed` can be precise
+
+`RevokeUnreviewed` has two paths, and which one runs is determined by **your**
+`IAccessReviewStore` implementation — not by configuration.
+
+**If your store populates the campaign summary's per-item collection**, the sweep revokes *exactly the
+items nobody decided* and leaves every grant a reviewer approved in place. A partly reviewed campaign is
+handled correctly: approved access survives, undecided access is revoked.
+
+**If your store reports only counts**, there is no per-item data to act on, so the sweep falls back to
+revoking the campaign's whole scope — and it does that **only while no item has been decided**, because
+revoking the scope of a partly reviewed campaign would also revoke what reviewers approved. A partly
+reviewed campaign then revokes nothing, stays open, and logs a warning on every sweep. That warning is
+your only signal, so treat it as a prompt to populate the per-item collection rather than as noise.
+
+**Either path also needs your grant store to offer grant querying.** If it does not, nothing is revoked
+and the sweep logs that instead — access stays in place exactly as it would with no policy at all.
+
+If you are sizing a compliance process around this, size it on the first path and make your store report
+per-item decisions. A manual remediation step for partly reviewed campaigns is only necessary on the
+count-only path.
+
+:::
 
 **Configuration:**
 

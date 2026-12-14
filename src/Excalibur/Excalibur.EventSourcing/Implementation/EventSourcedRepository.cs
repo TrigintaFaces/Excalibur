@@ -101,6 +101,30 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	private readonly bool _enableAutoSnapshotUpgrade;
 	private readonly int _targetSnapshotVersion;
 	private readonly Func<TKey, TAggregate> _aggregateFactory;
+
+	// The category this repository addresses, resolved ONCE from the type it was registered for.
+	//
+	// Registration validates typeof(TAggregate); every read of the property resolves the instance's own
+	// type. Those agree only while the instance is exactly the registered type, so a subclass declaring
+	// its own category made the write address one stream and the read another, for one key, with no error:
+	// the aggregate came back at version 0 and the next save landed somewhere else again. Resolving here
+	// makes the repository's category a property of its registration rather than of whatever instance it
+	// is handed, and the guard below turns a divergence into a refusal at the call that causes it.
+	//
+	// It also removes the property from the per-operation path, where it was read more than twenty times
+	// across a save.
+	//
+	// NULL for a type that implements the aggregate contracts DIRECTLY instead of deriving the framework
+	// base. Registration deliberately exempts those -- they supply their own category per instance and are
+	// never asked for an attribute -- so requiring one here would have refused a supported registration
+	// while the gate admitted it. The category is then latched from the first instance seen, which keeps
+	// the one-repository-one-category invariant without demanding a declaration the type does not use.
+	private readonly string? _streamCategory;
+
+	// The latched category for a direct implementor. Only written once, under the lock, so two threads
+	// racing the first operation cannot latch different values and each believe its own is the category.
+	private readonly System.Threading.Lock _latchGate = new();
+	private string? _latchedCategory;
 	private readonly IOptionsMonitor<AutoSnapshotOptions>? _autoSnapshotOptions;
 	private readonly IEventNotificationBroker? _eventNotificationBroker;
 	private readonly TimeProvider _timeProvider;
@@ -314,6 +338,20 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		ArgumentNullException.ThrowIfNull(aggregateFactory);
 		ArgumentNullException.ThrowIfNull(options);
 
+		// Resolved before anything else uses it, and only for a type whose category comes from the
+		// attribute. The predicate is the registration gate's own, so the two cannot disagree about which
+		// types owe a declaration. Registration already refuses an undeclared one, so this throw is
+		// reachable only for a repository constructed directly, and it surfaces here with a real stack
+		// rather than on the first save.
+		_streamCategory = DependencyInjection.AggregateStreamIdentity.TakesCategoryFromAttribute(typeof(TAggregate))
+			? StreamNameAttribute.GetDeclaredName(typeof(TAggregate))
+				?? throw new InvalidOperationException(
+					$"Aggregate type '{typeof(TAggregate)}' declares no stream name, so this repository has "
+					+ $"no stream category to address. Add [StreamName(\"...\")] to "
+					+ $"'{typeof(TAggregate).Name}'. The name addresses the aggregate's stream in the event "
+					+ "store, so it must not change when the class is renamed or moved.")
+			: null;
+
 		_eventStore = eventStore;
 		_outboxPayloadSerializer = outboxPayloadSerializer;
 		_tenantContext = tenantContext;
@@ -346,7 +384,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		ArgumentNullException.ThrowIfNull(aggregateId);
 
 		var aggregate = _aggregateFactory(aggregateId);
-		var aggregateType = aggregate.AggregateType;
+		var aggregateType = RefuseForeignStreamCategory(aggregate, "the registered factory");
 		var stringId = StreamId(aggregate);
 
 		// Try to load from snapshot first
@@ -514,7 +552,22 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	public async Task<SaveResult> SaveAsync(TAggregate aggregate, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(aggregate);
-		RefusePaddedStreamKey(aggregate);
+
+		// THE CATEGORY IS CAPTURED FIRST, before any other guard reads it. The padding guard used to run
+		// ahead of this and read the property itself, so a varying category was sampled TWICE before the
+		// save began -- the padding guard judged one value and the category guard latched the next.
+		// CAPTURED ONCE, then used for the rest of this save. The guard returns the authoritative category
+		// and this call used to discard it, while the save went on to read aggregate.AggregateType afresh
+		// at every point that needed it -- including the staging key, the captured save, and
+		// EventDataEncoder.Encode, which is the storage address itself.
+		//
+		// That made the guard a SAMPLE rather than a check. For a type deriving the framework base the
+		// category is an attribute lookup and cannot vary, so the reads agreed; for a type implementing
+		// the contracts directly it is arbitrary consumer code, and a property that returned a different
+		// value on a later read would have passed the guard and then supplied a different address to the
+		// events. A check on a value that is read again is not a check on the value that gets used.
+		var streamCategory = RefuseForeignStreamCategory(aggregate, "the instance passed to SaveAsync");
+		RefusePaddedStreamKey(aggregate, streamCategory);
 		var entryTenant = _tenantContext is null ? (TenantScope?)null : TenantScope.FromContext(_tenantContext);
 
 		var rawEvents = aggregate.GetUncommittedEvents();
@@ -532,16 +585,16 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		var stringId = StreamId(aggregate);
 
 		PendingStageKey? pendingKey = entryTenant is { } tenant
-			? new PendingStageKey(tenant, aggregate.AggregateType, stringId) : null;
-		var capturedSave = new CapturedSave(pendingKey, stringId, aggregate.AggregateType, aggregate.Version,
-			uncommittedEvents.Select(static e => e.EventId).ToArray());
+			? new PendingStageKey(tenant, streamCategory, stringId) : null;
+		var capturedSave = new CapturedSave(pendingKey, stringId, streamCategory, aggregate.Version,
+			[.. uncommittedEvents.Select(static e => e.EventId)]);
 
 		// Propagate CorrelationId/TenantId from current Activity into event metadata
 		EnrichEventsWithActivityContext(uncommittedEvents);
 
 		// Serialize every event before anything is written: a payload the serializer refuses must fail the
 		// save while nothing has been appended or staged. The store persists these bytes exactly.
-		var eventData = EventDataEncoder.Encode(uncommittedEvents, stringId, aggregate.AggregateType);
+		var eventData = EventDataEncoder.Encode(uncommittedEvents, stringId, streamCategory);
 
 		// Calculate expected version for optimistic concurrency: Version represents count of committed events (0 = none, 5 = five events
 		// committed) Event store expects the max version of stored events (-1 = no events, 4 = five events with versions 0-4)
@@ -600,14 +653,17 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 				// disabled admission expiry for any consumer supplying a TimeProvider.
 				//
 				// Recomputability is not needed: a reconciling sweeper does not have to match this
-				// identity. The receipt and the message row are inserted in one conditional write, so a
+				// identity. The receipt and the message row are inserted in ONE SERIALIZABLE TRANSACTION,
+				// with the receipt written second -- not one conditional write, which this said until the
+				// distinction was found to matter. The implication is unchanged and is what the sweeper
+				// relies on: they share a commit, so a
 				// receipt existing means this message was accepted -- which makes Staged, AlreadyStaged
 				// AND Conflict all mean "accepted" from a sweeper's seat. A sweeper presenting a fresh
 				// deadline is always admissible (floor < E) and can treat Conflict as already handled.
 				pending.AdmissionExpiresAt = _timeProvider.GetUtcNow() + _outboxAdmissionWindow;
 			}
 			var preparedMessages = pending?.Submissions is not null ? Array.Empty<OutboundMessage>()
-				: willStage ? PrepareIntegrationMessages(uncommittedEvents, stringId, aggregate.AggregateType)
+				: willStage ? PrepareIntegrationMessages(uncommittedEvents, stringId, streamCategory)
 				: Array.Empty<OutboundMessage>();
 			if (pending is not null && pending.Submissions is null)
 			{
@@ -625,7 +681,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 			// Ask the store for the capability rather than testing its type: a decorated store -- telemetry,
 			// tenant scoping, encryption, tiered storage -- does not itself implement ITransactionalEventStore
 			// even when the store beneath it does, and a type test would silently drop us off the atomic path.
-			if (TransactionalProjections?.Handles(aggregate.AggregateType) == true)
+			if (TransactionalProjections?.Handles(streamCategory) == true)
 			{
 				if (strategy == OutboxStagingStrategy.Transactional && _transactionalOutboxWriter is null)
 				{
@@ -637,7 +693,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 					throw new InvalidOperationException("TransactionalInline with integration outbox staging requires Transactional or Deferred staging.");
 				}
 
-				var result = await TransactionalProjections.AppendAsync(_eventStore, stringId, aggregate.AggregateType,
+				var result = await TransactionalProjections.AppendAsync(_eventStore, stringId, streamCategory,
 					uncommittedEvents, eventData, expectedVersion,
 					stored => DeserializeEvent(stored)
 						?? throw new InvalidOperationException("Transactional projection history contains an erased event."),
@@ -672,7 +728,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 				if (txResult.Outcome == AppendOutcome.AlreadyCommitted)
 				{
-					await RefuseRepublicationIfErasedAsync(stringId, aggregate.AggregateType, pendingKey, pending, cancellationToken)
+					await RefuseRepublicationIfErasedAsync(stringId, streamCategory, pendingKey, pending, cancellationToken)
 						.ConfigureAwait(false);
 				}
 			}
@@ -712,7 +768,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 					if (pending is not null) { pending.MayHaveCommitted = true; }
 					var result = await _eventStore.AppendAsync(
 						stringId,
-						aggregate.AggregateType,
+						streamCategory,
 						eventData,
 						expectedVersion,
 						cancellationToken).ConfigureAwait(false);
@@ -743,7 +799,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 				if (recognisedRetry)
 				{
-					await RefuseRepublicationIfErasedAsync(stringId, aggregate.AggregateType, pendingKey, pending, cancellationToken)
+					await RefuseRepublicationIfErasedAsync(stringId, streamCategory, pendingKey, pending, cancellationToken)
 						.ConfigureAwait(false);
 				}
 
@@ -765,7 +821,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 			// Update ETag to reflect the new version
 			// Format: "{AggregateType}:{Id}:v{Version}" provides deterministic, version-linked ETags
-			aggregate.ETag = $"{aggregate.AggregateType}:{StreamId(aggregate)}:v{aggregate.Version}";
+			aggregate.ETag = $"{streamCategory}:{StreamId(aggregate)}:v{aggregate.Version}";
 
 			// Notify the registered event notification handlers.
 			// Events are already committed -- the broker handles failure per the configured policy.
@@ -777,7 +833,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 			{
 				var context = new EventNotificationContext(
 					stringId,
-					aggregate.AggregateType,
+					streamCategory,
 					aggregate.Version,
 					_timeProvider.GetUtcNow(), GlobalPosition: sessionToken);
 
@@ -836,7 +892,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 			{
 				try
 				{
-					var autoOptions = _autoSnapshotOptions.Get(aggregate.AggregateType);
+					var autoOptions = _autoSnapshotOptions.Get(streamCategory);
 
 					// Skip evaluation when no thresholds are configured (zero overhead)
 					if (autoOptions.EventCountThreshold is not null
@@ -851,7 +907,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 						var eventsSinceSnapshot = checked(aggregate.Version - (lastVersion ?? 0));
 						var decisionContext = new SnapshotDecisionContext(
 							stringId,
-							aggregate.AggregateType,
+							streamCategory,
 							aggregate.Version,
 							lastVersion,
 							lastTimestamp,
@@ -930,6 +986,7 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 		ArgumentNullException.ThrowIfNull(aggregateId);
 
 		var aggregate = _aggregateFactory(aggregateId);
+		_ = RefuseForeignStreamCategory(aggregate, "the registered factory");
 		var stringId = StreamId(aggregate);
 
 		// A store that can report the stream's highest version answers without loading the stream.
@@ -970,8 +1027,11 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	}
 
 	/// <summary>
-	/// Refuses a padded stream key before a write mints identity with it.
+	/// Refuses a padded stream key before a write mints identity with it, judging the category this
+	/// operation has already captured.
 	/// </summary>
+	/// <param name="aggregate">The aggregate whose key is checked.</param>
+	/// <param name="streamCategory">The category captured for this operation.</param>
 	/// <remarks>
 	/// <para>
 	/// Applied to the WRITE path only, and that asymmetry is the contract rather than an oversight. An
@@ -987,12 +1047,105 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 	/// refused and the caller is told. <c>IsNullOrWhiteSpace</c> does not catch this: it rejects a value
 	/// made only of whitespace, never one that merely ends in a space.
 	/// </para>
+	/// <para>
+	/// The category is a PARAMETER rather than read from the aggregate, and that is the point: this guard
+	/// used to read the property itself, so it sampled one value while the category guard sampled another
+	/// and the save used a third. A check on a value that is read again is not a check on the value that
+	/// gets used.
+	/// </para>
 	/// </remarks>
-	private static void RefusePaddedStreamKey(TAggregate aggregate)
+	private static void RefusePaddedStreamKey(TAggregate aggregate, string streamCategory)
 	{
 		StreamIdentity.ThrowIfSurroundingWhitespace(
 			((Domain.Model.IAggregateRoot)aggregate).Id, "aggregateId");
-		StreamIdentity.ThrowIfSurroundingWhitespace(aggregate.AggregateType, "aggregateType");
+		StreamIdentity.ThrowIfSurroundingWhitespace(streamCategory, "aggregateType");
+	}
+
+	/// <summary>
+	/// Refuses an instance whose category is not the one this repository addresses.
+	/// </summary>
+	/// <param name="aggregate">The instance entering or leaving the repository.</param>
+	/// <param name="origin">Where the instance came from, named in the message.</param>
+	/// <remarks>
+	/// A repository addresses the category of the type it was registered for. An instance reporting another
+	/// one -- a subclass declaring its own, or a factory returning a subtype -- would have its events
+	/// written under a category this repository's own reads never address. That loss is not recoverable by
+	/// retrying: the key reads as empty forever while the events exist under the other name. Refusing at
+	/// the call that causes it is the only outcome a caller can act on.
+	/// </remarks>
+	private string RefuseForeignStreamCategory(TAggregate aggregate, string origin)
+	{
+		var reported = aggregate.AggregateType;
+		var expected = _streamCategory ?? LatchCategory(reported);
+
+		if (string.Equals(reported, expected, StringComparison.Ordinal))
+		{
+			// Returned rather than discarded, so a caller needing the category takes the authoritative one
+			// from the guard that just validated it instead of re-reading a nullable field.
+			return expected;
+		}
+
+		var source = _streamCategory is null
+			? "was established by the first instance this repository saw"
+			: $"is declared on '{typeof(TAggregate).Name}'";
+
+		// THE REMEDY DEPENDS ON WHICH MISTAKE THIS IS, and naming the wrong one sends the caller to debug
+		// the wrong thing. A DIFFERENT type reporting a different category is a subtype or a registration
+		// mistake. The SAME type reporting a different category cannot be either: the category is then a
+		// function of something that varies between instances, and the key is the thing it is usually a
+		// function of -- returning a per-key category so each aggregate gets "its own stream" is the most
+		// likely wrong implementation and the one a subtype-shaped message would hide.
+		var remedy = aggregate.GetType() == typeof(TAggregate)
+			? $"'{typeof(TAggregate).Name}' is the type this repository was registered for, so this is not "
+				+ "a subtype or registration mistake: the category is varying between instances of one "
+				+ "type. It must be a constant of the type -- most often this is a category derived from "
+				+ "the aggregate's own key, which is unnecessary because a stream is already addressed by "
+				+ "the category TOGETHER WITH the key, and harmful because it routes one aggregate's "
+				+ "history across several categories."
+			: $"Register a repository for '{aggregate.GetType().Name}' and use that one, or remove the "
+				+ "stream name declared on it so it shares its base's category.";
+
+		throw new InvalidOperationException(
+			$"This repository addresses the stream category '{expected}', which {source}, but {origin} "
+			+ $"reports '{reported}' (type '{aggregate.GetType().Name}'). A repository reads and writes one "
+			+ $"category, so proceeding would store events under '{reported}' that no read through this "
+			+ $"repository would ever address. {remedy}");
+	}
+
+	/// <summary>
+	/// Latches the category of a type that supplies its own, so later instances are held to it.
+	/// </summary>
+	/// <param name="reported">The category the first instance reports.</param>
+	/// <returns>The latched category.</returns>
+	/// <remarks>
+	/// Only reached for a type implementing the aggregate contracts directly, where the category is not
+	/// knowable from the type. Latching keeps the one-repository-one-category invariant for those without
+	/// demanding an attribute they do not use. It is written once under a lock, because two threads racing
+	/// the repository's first operation would otherwise each latch their own value and each conclude it was
+	/// the category -- which is the divergence this guard exists to refuse, arriving by a different route.
+	/// </remarks>
+	private string LatchCategory(string reported)
+	{
+		lock (_latchGate)
+		{
+			if (_latchedCategory is null)
+			{
+				// VALIDATED BEFORE IT IS LATCHED, and this is the half that was missing. A direct
+				// implementor's category is a plain interface implementation that nothing checks: the
+				// attribute's validation never runs for it, and the only other guard on the value refuses
+				// a whitespace-surrounded string while passing "", "   " and null by documented design.
+				//
+				// Unvalidated here is worse than unvalidated on the old overridable property, because the
+				// latch burns the FIRST instance's value in as this repository's storage address for every
+				// later operation -- including operations on instances that would have reported something
+				// valid. And a latched null is the silent case: the divergence check is a string
+				// comparison, and two instances both reporting null compare as AGREEING.
+				StreamNameAttribute.ThrowIfNotAddressable(reported, nameof(IAggregateSnapshotSupport.AggregateType));
+				_latchedCategory = reported;
+			}
+
+			return _latchedCategory;
+		}
 	}
 
 	/// <summary>
@@ -1427,13 +1580,19 @@ public class EventSourcedRepository<TAggregate, TKey> : IEventSourcedRepository<
 
 			if (_outboxPayloadSerializer is null)
 			{
-				throw new InvalidOperationException("Integration-event outbox staging requires a registered IPayloadSerializer.");
+				// No event has been appended when this is thrown: every integration message is framed first.
+				throw new InvalidOperationException(
+					$"This aggregate raised an integration event ({domainEvent.GetType().Name}), and no " +
+					$"{nameof(IPayloadSerializer)} is registered to frame it for the outbox. Nothing was saved. " +
+					"Register one with services.AddPluggableSerializer(SerializerIds.SystemTextJson, " +
+					"SystemTextJsonSerializer.Create(YourJsonContext.Default), setAsCurrent: true), or use " +
+					"OutboxStagingStrategy.Deferred and publish integration events yourself.");
 			}
 
 			(messages ??= []).Add(CreateOutboundMessage(domainEvent, aggregateId, aggregateType));
 		}
 
-		return messages ?? (IReadOnlyList<OutboundMessage>)Array.Empty<OutboundMessage>();
+		return messages is null ? (OutboundMessage[])[] : messages;
 	}
 
 	// Delegates to the shared factory rather than building the message here. A reconciling sweeper

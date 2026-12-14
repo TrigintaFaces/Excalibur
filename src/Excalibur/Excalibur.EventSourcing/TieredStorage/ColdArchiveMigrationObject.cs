@@ -21,6 +21,6 @@ internal sealed class ColdArchiveMigrationObject
 
 	internal string Revision { get; }
 	internal string Sha256 { get; }
-	internal byte[] CopyContent() => _content.ToArray();
+	internal byte[] CopyContent() => [.. _content];
 	internal bool HasSameContent(ColdArchiveMigrationObject other) => _content.AsSpan().SequenceEqual(other._content);
 }

@@ -294,8 +294,53 @@ public sealed class FirestoreInboxStoreKitConformanceShould : InboxStoreConforma
 		ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
 
 	[Fact]
+	public Task RetryAdmission_MustNotRecreateAnAbsentEntry_Test() => RetryAdmission_MustNotRecreateAnAbsentEntry();
+
+	[Fact]
+	public Task RetryAdmission_MustUseCurrentRetryState_Test() => RetryAdmission_MustUseCurrentRetryState();
+
+	[Fact]
+	public Task RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts_Test() => RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts();
+
+	[Fact]
+	public Task RetryFailure_MustRespectBackoffCapability_Test() => RetryFailure_MustRespectBackoffCapability();
+
+	[Fact]
 	public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() =>
 		FailedEntry_MustBeReAdmittedByTheLeasePath();
+
+	[Fact]
+	public Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath_Test() =>
+		FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath();
+
+	/// <summary>
+	/// Builds the Failed-while-the-term-is-live state through this store's ordinary failure writer.
+	/// </summary>
+	/// <param name="store">The store under test.</param>
+	/// <param name="messageId">The entry's message id.</param>
+	/// <param name="handlerType">The entry's second key term.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns>Always <see langword="true"/>: this store always has such a writer.</returns>
+	/// <remarks>
+	/// The kit's default uses the backoff member, which this store does not implement. It does not need
+	/// it: both <c>MarkFailedAsync</c> overloads build an update dictionary of status, recovery
+	/// disposition, last error, last attempt and retry count, and none of the three
+	/// <c>FieldValue.Delete</c> calls that <c>FailLeaseAsync</c> makes — so they leave
+	/// <c>leaseStartedAt</c>, <c>leaseMs</c> and <c>leaseToken</c> standing. The ordinary unfenced failure
+	/// writer is therefore the constructor here, which is what makes the state consumer-reachable rather
+	/// than exotic.
+	/// </remarks>
+	protected override async Task<bool> TryMarkFailedPreservingTheLeaseAsync(
+		IInboxStore store, string messageId, string handlerType, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(store);
+
+		_ = await store.MarkFailedAsync(
+				messageId, handlerType, "failed while this entry's lease was still live", cancellationToken)
+			.ConfigureAwait(false);
+
+		return true;
+	}
 
 	[Fact]
 	public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() =>
@@ -318,4 +363,19 @@ public sealed class FirestoreInboxStoreKitConformanceShould : InboxStoreConforma
 		ConformanceSuite_ShouldWireEveryArm();
 
 	#endregion Suite wiring
+	[Fact]
+	public Task RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged_Test() => RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged();
+
+	[Fact]
+	public Task RecoveryDisposition_MustBindAdministrativeTenantAndCount_Test() => RecoveryDisposition_MustBindAdministrativeTenantAndCount();
+
+	[Fact]
+	public Task RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership_Test() => RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership();
+
+	[Fact]
+	public Task RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart_Test() => RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart();
+
+	[Fact]
+	public Task RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation_Test() => RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation();
+
 }

@@ -417,7 +417,7 @@ public sealed class EventSourcedRepositoryErasedRepublicationShould
 		public string Payload { get; init; } = string.Empty;
 	}
 
-	[MessageName("ErasureOutboxAggregate")]
+	[StreamName("ErasureOutboxAggregate")]
 	internal sealed class ErasureOutboxAggregate : AggregateRoot
 	{
 		public ErasureOutboxAggregate() { }

@@ -75,7 +75,7 @@ class ActualSbomAdmissionControls(unittest.TestCase):
             destination.mkdir(parents=True)
             shutil.copyfile(helper, destination / helper.name)
         self.env = os.environ.copy()
-        self.env.update(FIXTURE_EXPECTED_GH=str(self.bin / 'gh'), PATH=str(self.bin) + os.pathsep + self.env['PATH'], GH_TOKEN='offline-fixture-no-token',
+        self.env.update(FIXTURE_EXPECTED_GH=str(self.native_gh()), PATH=str(self.bin) + os.pathsep + self.env['PATH'], GH_TOKEN='offline-fixture-no-token',
                         GITHUB_TOKEN='offline-fixture-no-token', GITHUB_REPOSITORY=REPOSITORY,
                         GITHUB_SERVER_URL='https://github.com', PROMOTION_SHA=SHA, EXPECTED_SOURCE_SHA=SHA,
                         RESOLVED_RUN_ID=RUN, RESOLVED_RUN_ATTEMPT=ATTEMPT, EXPECTED_RUN_ID=RUN,
@@ -127,6 +127,18 @@ class ActualSbomAdmissionControls(unittest.TestCase):
         executable.write_bytes(('#!/usr/bin/env bash\nexec ' + shlex.quote(sys.executable.replace('\\', '/')) + ' ' +
                               shlex.quote(str(python).replace('\\', '/')) + ' "$@"\n').encode('utf-8'))
         executable.chmod(0o755)
+        # Windows resolves an executable through PATHEXT, which has no entry for an extensionless file.
+        # So the Bash shim above is found by `command -v gh` and is INVISIBLE to shutil.which('gh') --
+        # which then finds the developer's REAL gh and the native probe below reports "SETUP wrong
+        # native gh". Emit a .cmd forwarder to the same fixture so BOTH lookups intercept, and let
+        # native_gh() name whichever one the platform will actually resolve.
+        if os.name == 'nt':
+            (self.bin / 'gh.cmd').write_text(
+                '@echo off\r\n"{}" "{}" %*\r\n'.format(sys.executable, python), encoding='utf-8')
+
+    def native_gh(self):
+        """The fixture path a native (non-Bash) executable lookup will resolve for 'gh'."""
+        return self.bin / ('gh.cmd' if os.name == 'nt' else 'gh')
 
     def run_step(self, step, ordinal):
         # The code under test is the actual checked-in workflow run block, not a copied imagined future check.
@@ -187,6 +199,18 @@ class ActualSbomAdmissionControls(unittest.TestCase):
             self.assertEqual(output.splitlines().count('SETUP-NATIVE-OFFLINE-GH-VERIFIED'), 1, 'SETUP native Python interception not proved; ' + output)
         self.preflight_count += 1
         self.logs.append((step['name'], output))
+        # The production helper REFUSES rather than runs when it is not on a supported host
+        # ("Hosted release verifier is supported on Linux only, before resolving or invoking gh").
+        # A REFUSE means NOTHING WAS MEASURED, and it must not be read as either outcome:
+        #   - the assertTrue arms saw a non-zero exit and reported the admission boundary as FAILING
+        #   - the assertFalse arms saw the same non-zero exit and reported a successful REFUSAL,
+        #     which is the dangerous half -- on an unsupported host those arms CANNOT FAIL, because
+        #     a declined run and a working security control are byte-identical in their result.
+        # So surface it as the third state the gate discipline already names, PASS/FAIL/REFUSE, and
+        # let the arm skip visibly instead of certifying a control it never exercised.
+        if 'REFUSE SBOM binding: Hosted release verifier is supported on' in output:
+            self.skipTest('SBOM binding helper refuses on this host, so neither outcome is '
+                          'established here: ' + step['name'])
         return code
 
     def boundary(self, job, hook):
@@ -241,8 +265,19 @@ class ActualSbomAdmissionControls(unittest.TestCase):
                     extra = self.bom.parent / ('nested' if kind == 'nested' else 'unsigned.' + kind)
                     if kind == 'nested': extra.mkdir()
                     elif kind == 'symlink':
+                        # A missing OS privilege is REFUSE, not FAIL. Creating a symlink on Windows
+                        # needs SeCreateSymbolicLinkPrivilege (Developer Mode or elevation); without it
+                        # symlink_to raises WinError 1314 and self.fail() reported it as a security
+                        # arm going red -- indistinguishable, in the output, from this admission
+                        # control actually failing to refuse an unsigned symlink. The arm cannot be
+                        # constructed here, so it must say so rather than accuse the gate. It still
+                        # FAILS for any other OSError, and it still runs for real wherever the
+                        # privilege exists, which includes CI.
                         try: extra.symlink_to(self.bom)
-                        except OSError as error: self.fail('SETUP symlink mutation unavailable: ' + str(error))
+                        except OSError as error:
+                            if getattr(error, 'winerror', None) == 1314:
+                                self.skipTest('symlink arm needs SeCreateSymbolicLinkPrivilege: ' + str(error))
+                            self.fail('SETUP symlink mutation unavailable: ' + str(error))
                     else: extra.write_bytes(b'unsigned attachment')
                     try:
                         self.assertFalse(self.boundary(job, hook), self.logs)
@@ -271,4 +306,19 @@ class ActualSbomAdmissionControls(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    # Three states, matching spec/tla/check-models.sh, because a skipped security arm is NOT a pass:
+    #   0  PASS     every arm ran and the admission controls behaved
+    #   1  FAIL     an arm ran and the control did not refuse what it must refuse
+    #   2  REFUSE   arms could not be constructed on this host, so NOTHING was measured
+    # unittest exits 0 on an all-skipped run, which reads as verification and is the reason this
+    # wrapper exists: a green with 15 skips is the vacuous-pass failure mode, not a clean gate.
+    result = unittest.main(exit=False).result
+    if result.skipped and not (result.failures or result.errors):
+        sys.stderr.write(
+            '\nREFUSE: {} arm(s) were SKIPPED and nothing was measured. This is NOT a pass.\n'
+            'Do not cite this run as evidence the SBOM binding controls work.\n'.format(len(result.skipped)))
+        for case, reason in result.skipped:
+            sys.stderr.write('  SKIPPED {}: {}\n'.format(case.id().rsplit('.', 1)[-1], reason))
+        sys.stderr.write('Run it on a host where the helper is supported to get a real verdict.\n')
+        sys.exit(2)
+    sys.exit(1 if (result.failures or result.errors) else 0)

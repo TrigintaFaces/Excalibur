@@ -63,7 +63,7 @@ metadata have their own retention policies; a stream of fresh keys can still gro
 those populations. Fresh-key writer benchmarks therefore require separate
 resource-growth classification rather than a stationary latency claim.
 
-## Current verification and historical evidence
+## Verification and historical evidence — November 22, 2026 {/* #current-verification-and-historical-evidence */}
 
 The November 22, 2026 retrospective audit reran the owning caching suite:
 247 Release tests passed, including ten adaptive-history cases. The durable

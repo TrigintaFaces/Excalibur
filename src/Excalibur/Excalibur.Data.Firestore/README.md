@@ -126,7 +126,7 @@ public async Task SubscribeToChangesAsync(CancellationToken cancellationToken)
         "orders",
         new ChangeFeedOptions
         {
-            StartPosition = ChangeFeedStartPosition.Now,
+            Position = ChangeFeedPosition.Now,
             MaxBatchSize = 100
         },
         cancellationToken);

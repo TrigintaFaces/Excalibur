@@ -23,6 +23,12 @@ This package provides Apache Kafka integration for Excalibur.Dispatch, enabling:
 - **Compression**: Multiple algorithms (Snappy, LZ4, ZSTD, GZIP)
 - **TLS Security**: Secure connections with SSL/SASL authentication
 
+This package does not declare NativeAOT compatibility. With the pinned Confluent.Kafka 2.14.0 dependency,
+a strict publish of the shared-consumer probe reports IL2091 in `Internal.Util.Marshal.PtrToStructure<T>`
+and IL2067 in `Impl.Librdkafka.SetDelegates` for missing interop metadata annotations. Source-generated
+payload serialization does not remove those dependency requirements. The managed receive path and the
+native publish gate are validated separately.
+
 ## Installation
 
 ```bash
@@ -58,11 +64,12 @@ services.AddKafkaTransport(kafka =>
 {
     kafka.BootstrapServers("kafka.example.com:9093")
          .UseSecurityProtocol(SecurityProtocol.SaslSsl)
-         .ConfigureConsumer(consumer => consumer.GroupId("my-consumer-group"));
+         .ConfigureConsumer(consumer => consumer.GroupId("my-consumer-group"))
+         .MapTopic<OrderCreated>("orders-events");
 });
 ```
 
-Pass a name to run more than one Kafka cluster in the same host:
+Pass a name to identify the transport configuration:
 
 ```csharp
 services.AddKafkaTransport("analytics", kafka =>
@@ -79,10 +86,112 @@ services.AddKafkaTransport("analytics", kafka =>
 > explicitly with `kafka.RequireTls(false)` on the builder, or `options.RequireTls = false` on
 > `KafkaOptions`. See [Security Best Practices](#security-best-practices).
 
+## Receive lifecycle
+
+Receive topics come from `MapTopic<T>()` and the named `KafkaOptions.Topic` setting.
+The consumer group identifies group membership; it is not a topic fallback. Configure
+at least one topic before receiving or subscribing. Each received message's `Source`
+identifies its actual Kafka topic.
+
+The receiver and subscriber for a registration share the consumer and its offset progress.
+If both run, they compete for records; they do not each receive a copy. Stopping or disposing
+the subscriber drains its own work without closing the consumer used by the receiver.
+Service-provider disposal drains entered receive operations and subscriptions before closing
+the consumer created by the framework. It does not wait for acknowledgements of every message
+already returned to a receiver caller; unsettled messages remain eligible for broker redelivery.
+
+If you register your own native consumer, the framework drains its receive operations without
+calling `Close()` on that supplied handle. DI still disposes results of your service factories;
+preconstructed singleton instances remain caller-owned. Your native consumer's graceful close
+behavior is your responsibility.
+
+Subscription cancellation lets an active handler finish its decision. Explicit asynchronous
+disposal also signals cancellation to active handler and dead-letter work, then waits for them
+to finish. This requires cooperative cancellation: a handler that ignores its token can delay
+disposal. Call disposal from outside the active handler. A handler that needs to stop its
+subscription should cancel the subscription token instead of awaiting its own disposal.
+
+`GetService(typeof(IConsumer<string, byte[]>))` exposes the native client for interoperability.
+Native subscription, polling, offset and lifetime calls bypass the framework's progress and
+ownership rules; do not interleave them with framework receiving.
+
+## Dead-letter inspection and replay
+
+Kafka DLQ reads and statistics preserve records for later inspection on the same manager. Each
+read returns fresh message/body copies; editing or dropping one returned list does not change the
+retained snapshot. Statistics sample the bounded local inventory and are not a complete broker count.
+
+`ReprocessOptions.RemoveFromDlq = false` publishes while retaining the source record. With `true`,
+removal requires a receipt issued by the current manager and partition assignment. Keep the returned
+metadata when cloning a message. Constructed, imported or stale messages can still be published, but
+unconfirmed removal produces one `ReprocessFailure`: the destination copy may exist, and retrying can
+publish a duplicate. The same partial outcome applies to a successfully published record behind an
+earlier unresolved record in its partition. Results are classified after the batch's prefix commit;
+reordered input can therefore succeed when the complete prefix is confirmed before return.
+
+Each explicit reprocess call is a new publication request, even for a previously used receipt.
+Internal commit recovery does not publish again. Failed, filtered, unselected, retained and malformed
+records prevent a later success from committing past them. Different partitions can progress independently.
+
+`KafkaDeadLetterOptions` bounds retained content with `MaxTrackedRecords` (10,000), `MaxRetainedBytes`
+(64 MiB), and `MaxRetainedRecordBytes` (4 MiB). Accounting includes fixed record/header charges,
+UTF-16 string content and byte arrays; it is not an exact process-heap, native-buffer or caller-owned
+DTO limit. Existing snapshots remain readable at capacity. An oversized record is refused without
+committing it; raise the configured limit before constructing a new manager, or explicitly purge it.
+The record limit must be at least 1,024 bytes and fit within the aggregate budget.
+
+Holding snapshots does not maintain Kafka group membership. After a commit failure, the next read
+can retry only the previously earned prefix. If that fails or the assignment changed, the manager
+retires its old assignment before rejoining from broker-confirmed offsets. A retirement timeout or
+native poll error leaves recovery pending; retry the read on the same manager. `ConsumeTimeout` must
+be positive and fit in 32-bit milliseconds, and bounds each retirement-drain attempt.
+
+Explicit purge accepts raw records with usable source coordinates, including malformed or oversized
+records, and advances this DLQ consumer group's offsets. A decode failure without usable coordinates
+requires retiring the assignment before further progress. Purge does not physically delete the Kafka
+topic's records. It streams batches until an empty poll or cancellation, so it is not an atomic
+fixed-horizon clear when producers continue to append.
+
+Register `AddKafkaDeadLetterQueue("kafka", ...)` with the exact, case-sensitive transport name.
+Each keyed manager owns a private reader and writer and captures the matching named `KafkaOptions`,
+`KafkaCloudEventOptions`, and `KafkaDeadLetterOptions` before constructing either native client.
+Set `Configure<KafkaOptions>("kafka", options => options.Topic = "orders")` to select
+`orders.dead-letter` for administration; `MapTopic<T>` alone does not select that topic.
+Resolve the manager with `GetRequiredKeyedService<IDeadLetterQueueManager>("kafka")`.
+Use distinct DLQ consumer group IDs for independent progress on the same broker and topic.
+
+**Named-options migration:** named DLQ callbacks now affect only the matching named options.
+Move unnamed configuration to that name. The no-name overload retains unnamed options under the
+service key `"default"` for direct administration. An inbound transport literally named `"default"`
+requires the explicit named overload; it refuses a framework legacy unnamed manager before receiving.
+Framework registration preserves an existing custom manager for the exact key. Later custom
+registrations follow normal DI precedence and remain a trusted boundary.
+
+The DLQ writer uses a private, nontransactional producer for both dead-letter copies and
+reprocessing. It inherits its manager's `KafkaOptions` connection/security settings and
+`KafkaCloudEventOptions` producer settings, then forces `acks=all`, delivery reports with persistence
+status, and background polling. It removes the inherited transaction ID and accepts only a
+`PersistenceStatus.Persisted` result. Business transaction aborts therefore do not undo these copies.
+Unconfirmed results, native failures and cancellation leave the source unsettled; an unknown
+acknowledgement can still mean a copy exists, so retries can duplicate it.
+
+**Migration:** a globally registered `IProducer<string, byte[]>` no longer supplies the default DLQ
+writer. Configure its broker and credentials through the matching named Kafka options. Business-bus producer
+overrides retain their existing behavior. An internally supplied producer remains borrowed and trusted:
+it must provide reliable acknowledgements and must not return a delivery subject to an open
+transaction. `Persisted` alone cannot prove an external transaction committed. The wrapper disposes its
+private native producer once; this is not an in-flight operation drain guarantee.
+
+For poison records, a permanent size refusal triggers a body-less tombstone. Only the
+tombstone's own permanent size refusal permits deliberate discard. Missing topics, ACL failures and
+unconfirmed tombstone writes keep the source owed. The NativeAOT dependency limitation above is unchanged.
+
 ## Configuration
 
 The fluent builder above is the supported way to configure the transport. `services.Configure<T>`
 is available for settings the builder does not expose, and for binding from `IConfiguration`.
+The examples below configure the default transport name, `"kafka"`; substitute the exact name used
+in your `AddKafkaTransport` registration when configuring another transport.
 
 > **Ordering matters.** `AddKafkaTransport` registers its own `KafkaOptions` configuration
 > delegate, which sets `BootstrapServers`, `SecurityProtocol`, `RequireTls` and the consumer
@@ -94,7 +203,7 @@ is available for settings the builder does not expose, and for binding from `ICo
 #### Basic Configuration
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "localhost:9092";
     options.Topic = "my-events";
@@ -109,7 +218,7 @@ services.Configure<KafkaOptions>(options =>
 #### Multiple Brokers
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "broker1:9092,broker2:9092,broker3:9092";
     options.Topic = "my-events";
@@ -129,7 +238,7 @@ KAFKA__CONSUMER__MAXBATCHSIZE=100
 ```
 
 ```csharp
-services.Configure<KafkaOptions>(configuration.GetSection("Kafka"));
+services.Configure<KafkaOptions>("kafka", configuration.GetSection("Kafka"));
 ```
 
 ### Authentication
@@ -137,7 +246,7 @@ services.Configure<KafkaOptions>(configuration.GetSection("Kafka"));
 #### SASL/PLAIN (Username/Password)
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
     options.AdditionalConfig["security.protocol"] = "SASL_SSL";
@@ -150,7 +259,7 @@ services.Configure<KafkaOptions>(options =>
 #### SASL/SCRAM (Recommended for Production)
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
     options.AdditionalConfig["security.protocol"] = "SASL_SSL";
@@ -163,7 +272,7 @@ services.Configure<KafkaOptions>(options =>
 #### TLS/SSL Only (No SASL)
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
     options.AdditionalConfig["security.protocol"] = "SSL";
@@ -177,7 +286,7 @@ services.Configure<KafkaOptions>(options =>
 #### AWS MSK with IAM Authentication
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "b-1.mycluster.abc123.kafka.us-east-1.amazonaws.com:9098";
     options.AdditionalConfig["security.protocol"] = "SASL_SSL";
@@ -192,7 +301,7 @@ services.Configure<KafkaOptions>(options =>
 #### Consumer Settings
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     // Connection
     options.BootstrapServers = "localhost:9092";
@@ -235,7 +344,7 @@ Broker/consumer settings live on `KafkaOptions`; CloudEvent publishing settings
 nested `Producer` object.
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
     options.ConsumerGroup = "my-consumer-group";
@@ -243,7 +352,7 @@ services.Configure<KafkaOptions>(options =>
 ```
 
 ```csharp
-services.Configure<KafkaCloudEventOptions>(options =>
+services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     // Partitioning
     options.PartitioningStrategy = KafkaPartitioningStrategy.RoundRobin;
@@ -257,7 +366,7 @@ services.Configure<KafkaCloudEventOptions>(options =>
 #### CloudEvents Configuration
 
 ```csharp
-services.Configure<KafkaCloudEventOptions>(options =>
+services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     // Topic settings
     options.DefaultTopic = "cloud-events";
@@ -327,7 +436,7 @@ Measure CPU use, payload size, and throughput with your messages before selectin
 ### Retry Policies
 
 ```csharp
-services.Configure<KafkaCloudEventOptions>(options =>
+services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     options.Producer.RetrySettings = new KafkaRetryOptions
     {
@@ -379,7 +488,7 @@ metadata. Register the transport before the health check so that a producer exis
 
 ```csharp
 // Partitioning configuration example
-services.Configure<KafkaCloudEventOptions>(options =>
+services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     options.DefaultPartitionCount = 12;          // More partitions for parallelism
     options.DefaultReplicationFactor = 3;        // High availability
@@ -400,7 +509,7 @@ services.Configure<KafkaCloudEventOptions>(options =>
 These settings are illustrations, not measured throughput recommendations. Evaluate completed processing, memory use and recovery under the application's ordering requirements before changing batch or prefetch sizes.
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.Consumer.MaxBatchSize = 500;          // Larger batches
     options.Consumer.MaxBatchWaitMs = 50;         // Batch wait setting
@@ -409,7 +518,7 @@ services.Configure<KafkaOptions>(options =>
 ```
 
 ```csharp
-services.Configure<KafkaCloudEventOptions>(options =>
+services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     options.Producer.AcknowledgmentLevel = KafkaAckLevel.Leader;  // Weaker acknowledgment requirement
     options.Producer.EnableCompression = true;
@@ -423,7 +532,7 @@ The producer example above weakens delivery guarantees. It is not a behavior-pre
 #### Consumer Timing Configuration Example
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.Consumer.MaxBatchSize = 1;            // One record per batch
     options.Consumer.MaxBatchWaitMs = 0;          // No batching delay
@@ -437,7 +546,7 @@ These values do not establish an end-to-end latency bound. Ensure poll and sessi
 #### Transaction-Related Configuration
 
 ```csharp
-services.Configure<KafkaCloudEventOptions>(options =>
+services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     options.Producer.EnableIdempotentProducer = true;    // Idempotent writes
     options.Producer.EnableTransactions = true;          // Enable producer transactions
@@ -447,7 +556,7 @@ services.Configure<KafkaCloudEventOptions>(options =>
 ```
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.Consumer.EnableAutoCommit = false;    // Manual offset commits
 });
@@ -612,7 +721,7 @@ posture and the consumer tuning; `KafkaCloudEventOptions` carries the CloudEvent
 partitioning and producer settings.
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+services.Configure<KafkaOptions>("kafka", options =>
 {
     // Connection
     options.BootstrapServers = "kafka.example.com:9093";
@@ -654,7 +763,7 @@ services.Configure<KafkaOptions>(options =>
 ```
 
 ```csharp
-services.Configure<KafkaCloudEventOptions>(options =>
+services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     // Topics
     options.DefaultTopic = "cloud-events";

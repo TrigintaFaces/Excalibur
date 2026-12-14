@@ -236,7 +236,7 @@ public sealed class TelemetryTransportSubscriberShould : IDisposable
 	private static TransportReceivedMessage CreateTestMessage() =>
 		new()
 		{
-			Id = "msg-1",
+			DeliveryId = "msg-1",
 			Body = "hello"u8.ToArray(),
 			Source = "test-subscription",
 		};

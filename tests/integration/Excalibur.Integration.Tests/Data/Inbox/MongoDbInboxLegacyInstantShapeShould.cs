@@ -157,7 +157,7 @@ public sealed class MongoDbInboxLegacyInstantShapeShould : IClassFixture<MongoDb
 
 		var raw = await Database()
 			.GetCollection<BsonDocument>(InboxCollectionName)
-			.Find(new BsonDocument("_id", id))
+			.Find(new BsonDocument("_id", document.Id))
 			.FirstAsync()
 			.ConfigureAwait(false);
 
@@ -309,6 +309,79 @@ public sealed class MongoDbInboxLegacyInstantShapeShould : IClassFixture<MongoDb
 
 		returned.ShouldContain(aged, "a legacy failed entry whose last attempt has aged past the bound must be retryable");
 		returned.ShouldNotContain(fresh, "a legacy failed entry attempted moments ago has not aged past the bound");
+	}
+
+	/// <summary>
+	/// Atomic retry admission applies the strict last-attempt bound to the legacy timestamp shape and
+	/// preserves the entry while granting ownership and its authoritative retry count.
+	/// </summary>
+	[Fact]
+	[Trait("Pattern", "Regression")]
+	public async Task AdmitALegacyRetryOnlyAfterTheLastAttemptCutoffAndPreserveTheEntry()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue("legacy retry admission must be verified against MongoDB — never skipped");
+		await _fixture.CleanupAsync().ConfigureAwait(false);
+
+		const string messageId = "legacy-retry-admission";
+		const string messageType = "legacy.retry.message";
+		byte[] payload = [3, 1, 4, 1, 5];
+		var lastAttemptAt = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(3));
+		var store = NewStore();
+		var collection = Database().GetCollection<BsonDocument>(InboxCollectionName);
+		var byMessageId = new BsonDocument("messageId", messageId);
+		var ct = CancellationToken.None;
+
+		// Obtain the store's actual partitioned identity, then use the legacy serializer for the entry.
+		// The inventory-only fixtures use arbitrary IDs; this arm must reach the keyed admission path.
+		_ = await store.CreateEntryAsync(messageId, HandlerType, messageType, payload,
+			new Dictionary<string, object>(StringComparer.Ordinal), ct).ConfigureAwait(false);
+		var current = await collection.Find(byMessageId).SingleAsync(ct).ConfigureAwait(false);
+		_ = await collection.DeleteOneAsync(byMessageId, ct).ConfigureAwait(false);
+		_ = await StageLegacyAsync(messageId, d =>
+		{
+			d.Id = current["_id"].AsString;
+			d.MessageType = messageType;
+			d.Payload = payload;
+			d.Metadata["legacy-marker"] = "preserve-me";
+			d.ReceivedAt = lastAttemptAt.AddDays(-1);
+			d.Status = (int)InboxStatus.Failed;
+			d.RetryCount = 2;
+			d.LastError = "previous failure";
+			d.LastAttemptAt = lastAttemptAt;
+		}).ConfigureAwait(false);
+
+		var before = await collection.Find(byMessageId).SingleAsync(ct).ConfigureAwait(false);
+		before["lastAttemptAt"].BsonType.ShouldBe(BsonType.Document);
+		before["lastAttemptAt"]["DateTime"].BsonType.ShouldBe(BsonType.DateTime);
+		foreach (var cutoff in new[] { lastAttemptAt.AddMilliseconds(-1), lastAttemptAt })
+		{
+			(await store.TryAcquireRetryLeaseAsync(messageId, HandlerType, TimeSpan.FromMinutes(1), 3, cutoff, ct)
+				.ConfigureAwait(false)).ShouldBeNull("the last attempt must be strictly before the cutoff, including legacy instants");
+			(await collection.Find(byMessageId).SingleAsync(ct).ConfigureAwait(false)).ShouldBe(before,
+				"refused admission must not mutate the entry");
+		}
+
+		var receipt = (await store.TryAcquireRetryLeaseAsync(messageId, HandlerType, TimeSpan.FromMinutes(1),
+			3, lastAttemptAt.AddMilliseconds(1), ct).ConfigureAwait(false)).ShouldNotBeNull();
+		receipt.RetryCount.ShouldBe(2, "admission returns the stored count without recording a failure");
+
+		var after = await collection.Find(byMessageId).SingleAsync(ct).ConfigureAwait(false);
+		after["status"].AsInt32.ShouldBe((int)InboxStatus.Processing);
+		foreach (var field in new[]
+		{
+			"_id", "messageId", "handlerType", "messageType", "payload", "metadata", "receivedAt",
+			"processedAt", "lastError", "retryCount", "lastAttemptAt",
+		})
+		{
+			after[field].ShouldBe(before[field], $"admission must preserve '{field}' and its existing encoding");
+		}
+
+		var entry = (await store.GetEntryAsync(messageId, HandlerType, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		entry.Status.ShouldBe(InboxStatus.Processing);
+		entry.RetryCount.ShouldBe(receipt.RetryCount);
+		entry.Payload.ShouldBe(payload);
+		entry.MessageType.ShouldBe(messageType);
+		entry.LastAttemptAt.ShouldBe(lastAttemptAt);
 	}
 
 	/// <summary>

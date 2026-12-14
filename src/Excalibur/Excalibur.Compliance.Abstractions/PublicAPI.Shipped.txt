@@ -2939,7 +2939,6 @@ Excalibur.Compliance.VerificationFailure.Subject.init -> void
 Excalibur.Compliance.VerificationMethod
 Excalibur.Compliance.VerificationMethod.AuditLog = 1 -> Excalibur.Compliance.VerificationMethod
 Excalibur.Compliance.VerificationMethod.DecryptionFailure = 8 -> Excalibur.Compliance.VerificationMethod
-Excalibur.Compliance.VerificationMethod.HsmAttestation = 4 -> Excalibur.Compliance.VerificationMethod
 Excalibur.Compliance.VerificationMethod.KeyManagementSystem = 2 -> Excalibur.Compliance.VerificationMethod
 Excalibur.Compliance.VerificationMethod.None = 0 -> Excalibur.Compliance.VerificationMethod
 Excalibur.Compliance.VerificationReport
@@ -3057,6 +3056,7 @@ const Excalibur.Compliance.CanonicalAuditProjection.ApplicationNameFieldName = "
 const Excalibur.Compliance.CanonicalAuditProjection.MetadataFieldName = "metadata" -> string!
 const Excalibur.Compliance.CanonicalAuditProjection.TimestampFieldName = "timestamp" -> string!
 const Excalibur.Compliance.EncryptedData.CurrentFormatVersion = 2 -> int
+const Excalibur.Compliance.EncryptedData.CurrentFrameVersion = 1 -> byte
 const Excalibur.Compliance.EncryptedFieldBinding.MaxEncodedEnvelopeLength = 1048576 -> int
 const Excalibur.Compliance.EncryptedFieldBinding.StringEnvelopePrefix = "EXCR1:" -> string!
 const Excalibur.Compliance.EncryptedFieldBinding.SupportedTypeNames = "string, byte[]" -> string!
@@ -3116,6 +3116,7 @@ static Excalibur.Compliance.EncryptedData.IsFieldEncrypted(byte[]? data) -> bool
 static Excalibur.Compliance.EncryptedData.MagicBytes.get -> System.ReadOnlySpan<byte>
 static Excalibur.Compliance.EncryptedData.TryParse(System.ReadOnlySpan<byte> framed, out Excalibur.Compliance.EncryptedData? envelope) -> bool
 static Excalibur.Compliance.EncryptedData.UnwrapEnvelope(System.ReadOnlySpan<byte> framed) -> System.ReadOnlySpan<byte>
+static Excalibur.Compliance.EncryptedData.WrapEnvelope(System.ReadOnlySpan<byte> body) -> byte[]!
 static Excalibur.Compliance.EncryptedFieldBinding.Inspect(System.Type! type, out System.Collections.Generic.IReadOnlyList<string!>! unhonourable) -> System.Reflection.PropertyInfo![]!
 static Excalibur.Compliance.EncryptedFieldBinding.IsMarkedEncrypted(System.Reflection.PropertyInfo! property, object! instance) -> bool
 static Excalibur.Compliance.EncryptedFieldBinding.IsSupported(System.Type! propertyType) -> bool

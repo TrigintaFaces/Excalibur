@@ -196,7 +196,7 @@ public sealed class AggregateRootDepthShould
 		aggregate.AggregateType.ShouldBe(nameof(TestAggregate));
 	}
 
-	[MessageName("TestAggregate")]
+	[StreamName("TestAggregate")]
 	private sealed class TestAggregate : AggregateRoot
 	{
 		// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
@@ -224,14 +224,14 @@ public sealed class AggregateRootDepthShould
 		}
 	}
 
-	[MessageName("TestGuidAggregate")]
+	[StreamName("TestGuidAggregate")]
 	private sealed class TestGuidAggregate : AggregateRoot<Guid>
 	{
 		public void SetId(Guid id) => Id = id;
 		protected override bool ApplyEventInternal(IDomainEvent @event) => false; // totality: recognizes no events => unhandled.
 	}
 
-	[MessageName("TestSnapshotAggregate")]
+	[StreamName("TestSnapshotAggregate")]
 	private sealed class TestSnapshotAggregate : AggregateRoot
 	{
 		protected override bool ApplyEventInternal(IDomainEvent @event) => @event switch

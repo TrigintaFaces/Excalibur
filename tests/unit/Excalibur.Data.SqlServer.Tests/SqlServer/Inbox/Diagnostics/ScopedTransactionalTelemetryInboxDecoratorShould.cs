@@ -190,20 +190,30 @@ public sealed class ScopedTransactionalTelemetryInboxDecoratorShould
 	// ----- harness -----
 
 	private const string MessageId = "scoped-telemetry-msg";
-	private static readonly string HandlerType = typeof(ScopedProbeMessage).FullName!;
+	// The middleware's second key term is the name the message DECLARES, not its CLR type name.
+	internal const string ScopedProbeMessageName = "zz.probe.telemetry-scoped";
+
+	private const string HandlerType = ScopedProbeMessageName;
 
 	private static InboxMiddleware CreateMiddleware(IInboxStore store) => new(
 		Options.Create(new InboxConfigurationOptions { Enabled = true }),
 		store,
 		deduplicator: null,
-		NullLogger<InboxMiddleware>.Instance);
+		NullLogger<InboxMiddleware>.Instance,
+		Excalibur.Dispatch.UntenantedContext.Instance,
+		Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 	private static async Task<IMessageResult> InvokeAsync(InboxMiddleware middleware, Func<IMessageContext, bool> handler)
 	{
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		_ = A.CallTo(() => context.Features).Returns(new Dictionary<Type, object>());
+		// The identifier is deliberate setup, so the fixture must also say it was SUPPLIED rather than
+		// minted. A context that states no provenance offers no deduplication identity, which would make
+		// the message unkeyable and bypass the inbox before any store is selected -- so these arms would
+		// report that the decorator was not selected, for a reason that has nothing to do with it.
 		_ = A.CallTo(() => context.MessageId).Returns(MessageId);
+		_ = A.CallTo(() => context.MessageIdWasAssigned).Returns(true);
 
 		DispatchRequestDelegate next = (_, ctx, _) =>
 		{
@@ -221,4 +231,5 @@ public sealed class ScopedTransactionalTelemetryInboxDecoratorShould
 }
 
 /// <summary>A message whose type name is the handler-type key the middleware derives.</summary>
+[MessageName(ScopedTransactionalTelemetryInboxDecoratorShould.ScopedProbeMessageName)]
 internal sealed class ScopedProbeMessage : IDispatchMessage;

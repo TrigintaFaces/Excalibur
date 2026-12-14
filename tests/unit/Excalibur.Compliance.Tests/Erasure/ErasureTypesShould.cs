@@ -122,6 +122,7 @@ public sealed class ErasureStatusShould
 		var erasureStatus = new ErasureStatus
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = Guid.NewGuid(),
 			DataSubjectIdHash = "hash",
 			IdType = DataSubjectIdType.UserId,
@@ -147,6 +148,7 @@ public sealed class ErasureStatusShould
 		var erasureStatus = new ErasureStatus
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = Guid.NewGuid(),
 			DataSubjectIdHash = "hash",
 			IdType = DataSubjectIdType.UserId,
@@ -170,6 +172,7 @@ public sealed class ErasureStatusShould
 		var erasureStatus = new ErasureStatus
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = Guid.NewGuid(),
 			DataSubjectIdHash = "hash",
 			IdType = DataSubjectIdType.UserId,
@@ -191,6 +194,7 @@ public sealed class ErasureStatusShould
 		var erasureStatus = new ErasureStatus
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = Guid.NewGuid(),
 			DataSubjectIdHash = "hash",
 			IdType = DataSubjectIdType.UserId,

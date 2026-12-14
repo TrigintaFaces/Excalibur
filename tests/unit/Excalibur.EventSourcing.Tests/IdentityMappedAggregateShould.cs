@@ -156,7 +156,7 @@ public sealed class IdentityMappedAggregateShould
 }
 
 /// <summary>Minimal aggregate for the arms above; top-level so a dynamic proxy can reference it.</summary>
-[MessageName("IdentityMappedTestAggregate")]
+[StreamName("IdentityMappedTestAggregate")]
 public sealed class IdentityMappedTestAggregate : AggregateRoot<Guid>
 {
 	public IdentityMappedTestAggregate()

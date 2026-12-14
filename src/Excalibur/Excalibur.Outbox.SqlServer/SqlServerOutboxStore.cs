@@ -55,6 +55,7 @@ public sealed partial class SqlServerOutboxStore : IOutboxPayloadTransformStore,
 
 	private readonly Func<SqlConnection> _connectionFactory;
 	private readonly SqlServerOutboxOptions _options;
+	private readonly SqlServerOutboxSchemaProbe _schemaProbe;
 	private readonly SqlServerInboxOptions? _inboxOptions;
 	private readonly SqlServerInboxSchema? _inboxSchema;
 	private readonly ILogger<SqlServerOutboxStore> _logger;
@@ -326,6 +327,15 @@ public sealed partial class SqlServerOutboxStore : IOutboxPayloadTransformStore,
 		ArgumentNullException.ThrowIfNull(logger);
 		_connectionFactory = connectionFactory;
 		_options = options;
+
+		// Built here, from the same connection factory and the same qualified name this store's statements
+		// use, so the capability cannot be advertised for a store wired against another table.
+		_schemaProbe = new SqlServerOutboxSchemaProbe(
+			connectionFactory,
+			new OutboxSchemaRequirement(
+				options.Tables.QualifiedOutboxTableName,
+				SqlServerOutboxSchema.MessageColumns,
+				SqlServerOutboxSchema.Script));
 		_inboxOptions = inboxOptions is null ? null : new SqlServerInboxOptions
 		{
 			ConnectionString = inboxOptions.ConnectionString,
@@ -906,9 +916,9 @@ public sealed partial class SqlServerOutboxStore : IOutboxPayloadTransformStore,
 			// Step 2: Insert inbox entry for deduplication
 			var insertInboxSql = $"""
 			                      INSERT INTO {_inboxOptions!.QualifiedTableName}
-			                      	(MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount, CorrelationId, Source{tenantColumn})
+			                          (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount, CorrelationId, Source{tenantColumn})
 			                      VALUES
-			                      	(@MessageId, @HandlerType, @MessageType, @Payload, @Metadata, @ReceivedAt, @ProcessedAt, @Status, @RetryCount, @CorrelationId, @Source{tenantValue})
+			                          (@MessageId, @HandlerType, @MessageType, @Payload, @Metadata, @ReceivedAt, @ProcessedAt, @Status, 0, @RetryCount, @CorrelationId, @Source{tenantValue})
 			                      """;
 
 

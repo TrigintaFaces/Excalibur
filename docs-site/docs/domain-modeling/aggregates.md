@@ -1,4 +1,4 @@
-﻿---
+---
 sidebar_position: 1
 title: Aggregates
 description: Model domain boundaries with aggregate roots
@@ -24,7 +24,7 @@ Excalibur provides `AggregateRoot<TId>` as the base class for all aggregates:
 ```csharp
 using Excalibur.Domain.Model;
 
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     // Your aggregate implementation
@@ -57,7 +57,7 @@ public class Order : AggregateRoot<Guid>
 Always emit events in constructors rather than setting state directly:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -178,7 +178,7 @@ Excalibur supports multiple ID types:
 ### String Keys (Default)
 
 ```csharp
-[MessageName("Customer")]
+[StreamName("Customer")]
 public class Customer : AggregateRoot
 {
     // Id is string by default
@@ -188,7 +188,7 @@ public class Customer : AggregateRoot
 ### GUID Keys
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     // Id is Guid
@@ -208,7 +208,7 @@ public readonly record struct OrderId(Guid Value)
 }
 
 // Use in aggregate
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<OrderId>
 {
     public Order(OrderId id, string customerId)
@@ -227,7 +227,7 @@ var order = new Order(orderId, "CUST-123");
 For aggregates that want zero-argument repository registration and built-in factory methods, use the CRTP (Curiously Recurring Template Pattern) base class:
 
 ```csharp
-[MessageName("OrderAggregate")]
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<OrderAggregate, Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -323,7 +323,7 @@ Include only what's needed for invariant enforcement:
 
 ```csharp
 // Good: Order contains only what it needs
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; }  // Reference by ID
@@ -331,7 +331,7 @@ public class Order : AggregateRoot<Guid>
 }
 
 // Avoid: Don't embed entire related aggregates
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public Customer Customer { get; }  // Wrong: Customer is its own aggregate
@@ -341,7 +341,7 @@ public class Order : AggregateRoot<Guid>
 ### Reference Other Aggregates by ID
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; }      // ID reference
@@ -356,7 +356,7 @@ public class Order : AggregateRoot<Guid>
 Use private setters and expose read-only collections:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderLine> _lines = new();

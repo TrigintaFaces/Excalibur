@@ -103,7 +103,7 @@ public record OrderCancelled(Guid OrderId, string Reason) : DomainEvent;
 ### 2. Create an Aggregate
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;

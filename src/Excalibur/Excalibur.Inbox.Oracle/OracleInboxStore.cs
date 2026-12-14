@@ -1,8 +1,7 @@
-﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Data;
-using System.Globalization;
 
 using Dapper;
 
@@ -41,7 +40,7 @@ namespace Excalibur.Inbox.Oracle;
 /// positionally by default; distinct names keep parameter order unambiguous).
 /// </para>
 /// </remarks>
-public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IBackoffSchedulableInboxStore, ITransactionalInboxStore, IScopedTransactionalInboxStore, IInboxStoreCapabilities, IInboxSchemaValidator
+public sealed partial class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IBackoffSchedulableInboxStore, ITransactionalInboxStore, IScopedTransactionalInboxStore, IInboxStoreCapabilities, IInboxSchemaValidator
 {
 	// ORA-00001: unique constraint violated.
 	private const int OracleUniqueViolation = 1;
@@ -265,6 +264,32 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		_hasTenantColumn = InboxSchemaContract.Verify(
 			Table, _requireTenant, primaryKeyColumns, tenantIdIsNullable,
 			"MessageId", "HandlerType", "TenantId");
+		var leaseTokenColumns = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+			"""
+			SELECT COUNT(*) FROM user_tab_columns
+			WHERE table_name = :TableName AND column_name = 'LEASETOKEN'
+			  AND data_type = 'VARCHAR2' AND char_length = 32 AND nullable = 'Y'
+			""",
+			new { TableName = tableName },
+			commandTimeout: _options.CommandTimeoutSeconds,
+			cancellationToken: cancellationToken)).ConfigureAwait(false);
+		if (leaseTokenColumns != 1)
+		{
+			throw new InvalidOperationException($"Inbox table {Table} requires LeaseToken VARCHAR2(32) NULL. Apply Scripts/002_AddLeaseToken.sql before processing messages.");
+		}
+		var recoveryColumns = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+			"""
+			SELECT COUNT(*) FROM user_tab_columns
+			WHERE table_name = :TableName AND column_name = 'RECOVERYDISPOSITION'
+			  AND data_type = 'NUMBER' AND data_precision = 10 AND data_scale = 0 AND nullable = 'N'
+			""",
+			new { TableName = tableName },
+			commandTimeout: _options.CommandTimeoutSeconds,
+			cancellationToken: cancellationToken)).ConfigureAwait(false);
+		if (recoveryColumns != 1)
+		{
+			throw new InvalidOperationException($"Inbox table {Table} requires RecoveryDisposition NUMBER(10) NOT NULL. Apply Scripts/003_AddRecoveryDisposition.sql before processing messages.");
+		}
 		_schemaContractVerified = true;
 		return _hasTenantColumn;
 	}
@@ -300,9 +325,9 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 
 		var sql = $"""
 		           INSERT INTO {Table}
-		           	(MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, Status, RetryCount, CorrelationId, Source{tenantColumn})
+		               (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, Status, RecoveryDisposition, RetryCount, CorrelationId, Source{tenantColumn})
 		           VALUES
-		           	(:MessageId, :HandlerType, :MessageType, :Payload, :Metadata, :ReceivedAt, :Status, :RetryCount, :CorrelationId, :Source{tenantValue})
+		               (:MessageId, :HandlerType, :MessageType, :Payload, :Metadata, :ReceivedAt, :Status, 0, :RetryCount, :CorrelationId, :Source{tenantValue})
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -351,7 +376,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var tenantPredicate = hasTenantColumn ? " AND TenantId = :TenantId" : string.Empty;
 		var sql = $"""
 		           UPDATE {Table}
-		           SET Status = :ProcessedStatus, ProcessedAt = :ProcessedAt, LastAttemptAt = :LastAttemptAt, LastError = NULL
+		           SET Status = :ProcessedStatus, RecoveryDisposition = 0, ProcessedAt = :ProcessedAt, LastAttemptAt = :LastAttemptAt, LastError = NULL
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType AND Status <> :ProcessedStatusFilter{tenantPredicate}
 		           """;
 
@@ -436,7 +461,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 			_ = await connection.ExecuteAsync(new CommandDefinition(
 				$"""
 				 UPDATE {Table}
-				 SET Status = :ProcessedStatus, ProcessedAt = :ProcessedAt, LastAttemptAt = :LastAttemptAt, LastError = NULL
+				 SET Status = :ProcessedStatus, RecoveryDisposition = 0, ProcessedAt = :ProcessedAt, LastAttemptAt = :LastAttemptAt, LastError = NULL
 				 WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
 				 """,
 				new { ProcessedStatus = (int)InboxStatus.Processed, ProcessedAt = now, LastAttemptAt = now, MessageId = messageId, HandlerType = handlerType, TenantId = TenantTerm },
@@ -496,6 +521,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var sql = $"""
 		           UPDATE {Table}
 		           SET Status = CASE WHEN Status = :ProcessedStatus THEN Status ELSE :ProcessingStatus END,
+		               RecoveryDisposition = CASE WHEN Status = :ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		               LastAttemptAt = CASE WHEN Status = :ProcessedStatus THEN LastAttemptAt ELSE :LastAttemptAt END
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
 		           """;
@@ -545,9 +571,9 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var insertTenantVal = hasTenantColumn ? ", :TenantId" : string.Empty;
 		var sql = $"""
 		           INSERT INTO {Table}
-		           	(MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount{insertTenantCol})
+		               (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount{insertTenantCol})
 		           VALUES
-		           	(:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, :ReceivedAt, :ProcessedAt, :ProcessedStatus, 0{insertTenantVal})
+		               (:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, :ReceivedAt, :ProcessedAt, :ProcessedStatus, 0, 0{insertTenantVal})
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -587,9 +613,9 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var insertTenantVal = hasTenantColumn ? ", :TenantId" : string.Empty;
 		var sql = $"""
 		           INSERT INTO {Table}
-		           	(MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount{insertTenantCol})
+		               (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount{insertTenantCol})
 		           VALUES
-		           	(:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, :ReceivedAt, NULL, :ProcessingStatus, 0{insertTenantVal})
+		               (:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, :ReceivedAt, NULL, :ProcessingStatus, 0, 0{insertTenantVal})
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -619,26 +645,40 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		string handlerType,
 		TimeSpan leaseDuration,
 		CancellationToken cancellationToken)
+		=> (await AcquireLeaseAsync(messageId, handlerType, leaseDuration, null, default, false, cancellationToken).ConfigureAwait(false))?.Token;
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxAttempts, 0);
+		return AcquireLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, false, cancellationToken);
+	}
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		bool recovery,
+		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
 
-		// Lease CAS in two steps that together are equivalent to the SqlServer MERGE lease claim:
-		//   (1) try INSERT the claim row with a fresh lease (the absent-row case) — success => claimed;
-		//   (2) on ORA-00001 the row exists => conditional UPDATE that re-claims IFF the row is Received,
-		//       Failed, or a Processing row whose lease has expired. Affected-rows > 0 => claimed; a live
-		//       lease or a terminal Processed row matches no predicate => 0 => not claimed.
-		// The lease-expiry comparison uses the SERVER clock (SYS_EXTRACT_UTC(SYSTIMESTAMP)) so competing app
-		// instances never decide expiry with a skewed local clock.
-		//
-		// Both statements append RETURNING LeaseExpiresAtUtc INTO an output parameter so the term returned to
-		// the caller is read back from the SAME DML that wrote it — no separate SELECT, so there is no window
-		// in which another writer could interleave between the write and the read (Oracle has no `MERGE ...
-		// OUTPUT`/multi-row RETURNING equivalent, so a plain Dapper CommandDefinition can't express this; a
-		// raw OracleCommand with an output OracleParameter is the mechanism, mirroring
-		// InsertEventsBatchRequest's identical INSERT ... RETURNING POSITION INTO need).
+		// Ordinary delivery may insert. Retry admission skips insertion and gates the existing row in
+		// one UPDATE. RETURNING carries the authoritative count and ownership identity from that DML.
+		// Keep server-now timezone-aware: SYS_EXTRACT_UTC returns a plain TIMESTAMP that Oracle
+		// reinterprets in SESSIONTIMEZONE when assigned to or compared with our TSTZ columns.
 		var leaseSeconds = leaseDuration.TotalSeconds;
+		var leaseToken = Guid.NewGuid().ToString("N");
 
 		// When scoped, the ambient tenant joins the composite key on the INSERT (so two tenants sharing a
 		// message id lease independently) and the UPDATE re-claim predicate (so a reclaim only ever touches
@@ -650,89 +690,137 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 
 		var insertSql = $"""
 		                 INSERT INTO {Table}
-		                 	(MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount, LeaseExpiresAtUtc{insertTenantCol})
+		                     (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount, LeaseExpiresAtUtc, LeaseToken{insertTenantCol})
 		                 VALUES
-		                 	(:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, SYS_EXTRACT_UTC(SYSTIMESTAMP), NULL, :ProcessingStatus, 0,
-		                 	 SYS_EXTRACT_UTC(SYSTIMESTAMP) + NUMTODSINTERVAL(:LeaseSeconds, 'SECOND'){insertTenantVal})
-		                 RETURNING LeaseExpiresAtUtc INTO :OutLease
+		                     (:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, (SYSTIMESTAMP AT TIME ZONE 'UTC'), NULL, :ProcessingStatus, 0, 0,
+		                      (SYSTIMESTAMP AT TIME ZONE 'UTC') + NUMTODSINTERVAL(:LeaseSeconds, 'SECOND'), :LeaseToken{insertTenantVal})
+		                 RETURNING LeaseToken, RetryCount INTO :OutToken, :OutRetryCount
 		                 """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
-		try
+		if (!maxAttempts.HasValue && !recovery)
 		{
-			await using var insertCommand = connection.CreateCommand();
+			try
+			{
+				await using var insertCommand = connection.CreateCommand();
 #pragma warning disable CA2100 // insertSql is built from the configured Table/tenant-column shape; no user input.
-			insertCommand.CommandText = insertSql;
+				insertCommand.CommandText = insertSql;
 #pragma warning restore CA2100
-			insertCommand.BindByName = true;
-			insertCommand.CommandTimeout = _options.CommandTimeoutSeconds;
+				insertCommand.BindByName = true;
+				insertCommand.CommandTimeout = _options.CommandTimeoutSeconds;
 
-			_ = insertCommand.Parameters.Add(new OracleParameter("MessageId", messageId));
-			_ = insertCommand.Parameters.Add(new OracleParameter("HandlerType", handlerType));
-			_ = insertCommand.Parameters.Add(new OracleParameter("EmptyJson", "{}"));
-			_ = insertCommand.Parameters.Add(IntParameter("ProcessingStatus", (int)InboxStatus.Processing));
-			_ = insertCommand.Parameters.Add(new OracleParameter("LeaseSeconds", leaseSeconds));
-			if (hasTenantColumn)
-			{
-				_ = insertCommand.Parameters.Add(new OracleParameter("TenantId", TenantTerm));
+				_ = insertCommand.Parameters.Add(new OracleParameter("MessageId", messageId));
+				_ = insertCommand.Parameters.Add(new OracleParameter("HandlerType", handlerType));
+				_ = insertCommand.Parameters.Add(new OracleParameter("EmptyJson", "{}"));
+				_ = insertCommand.Parameters.Add(IntParameter("ProcessingStatus", (int)InboxStatus.Processing));
+				_ = insertCommand.Parameters.Add(new OracleParameter("LeaseSeconds", leaseSeconds));
+				_ = insertCommand.Parameters.Add(new OracleParameter("LeaseToken", leaseToken));
+				if (hasTenantColumn)
+				{
+					_ = insertCommand.Parameters.Add(new OracleParameter("TenantId", TenantTerm));
+				}
+
+				var insertOutToken = new OracleParameter("OutToken", OracleDbType.Varchar2, 32) { Direction = ParameterDirection.Output };
+				var insertOutCount = new OracleParameter("OutRetryCount", OracleDbType.Int32) { Direction = ParameterDirection.Output };
+				_ = insertCommand.Parameters.Add(insertOutToken);
+				_ = insertCommand.Parameters.Add(insertOutCount);
+
+				_ = await insertCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+				_logger.LogDebug("Lease-claimed (new) inbox entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+				return ReadRetryLease(insertOutToken.Value, insertOutCount.Value);
 			}
-
-			var insertOutLease = new OracleParameter("OutLease", OracleDbType.TimeStampTZ) { Direction = ParameterDirection.Output };
-			_ = insertCommand.Parameters.Add(insertOutLease);
-
-			_ = await insertCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-			_logger.LogDebug("Lease-claimed (new) inbox entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-			return ToLeaseToken(ReadLeaseTimestamp(insertOutLease.Value));
+			catch (OracleException ex) when (ex.Number == OracleUniqueViolation)
+			{
+				// The existing row is claimed below only if its current state permits it.
+			}
 		}
-		catch (OracleException ex) when (ex.Number == OracleUniqueViolation)
-		{
-			var updateSql = $"""
-			                 UPDATE {Table}
-			                 SET Status = :NewStatus,
-			                 	LeaseExpiresAtUtc = SYS_EXTRACT_UTC(SYSTIMESTAMP) + NUMTODSINTERVAL(:LeaseSeconds, 'SECOND'),
-			                 	LastAttemptAt = SYS_EXTRACT_UTC(SYSTIMESTAMP)
-			                 WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
-			                 	AND (Status = :ReceivedStatus
-			                 		OR Status = :FailedStatus
-			                 		OR (Status = :ProcessingStatusFilter AND LeaseExpiresAtUtc < SYS_EXTRACT_UTC(SYSTIMESTAMP)))
-			                 RETURNING LeaseExpiresAtUtc INTO :OutLease
-			                 """;
 
-			await using var updateCommand = connection.CreateCommand();
+		var receivedPredicate = (maxAttempts.HasValue || recovery) ? string.Empty : "Status = :ReceivedStatus OR ";
+		var retryPredicate = recovery
+			? " AND RecoveryDisposition = 0 AND (LastAttemptAt IS NULL OR LastAttemptAt < :LastAttemptBefore) AND (NextAttemptAt IS NULL OR NextAttemptAt <= (SYSTIMESTAMP AT TIME ZONE 'UTC'))"
+			: maxAttempts.HasValue
+			? " AND RetryCount < :MaxAttempts AND (LastAttemptAt IS NULL OR LastAttemptAt < :LastAttemptBefore) AND (NextAttemptAt IS NULL OR NextAttemptAt <= (SYSTIMESTAMP AT TIME ZONE 'UTC'))"
+			: string.Empty;
+
+		// THE FAILED DISJUNCT TESTS THE LEASE, AND THAT TERM IS LOAD-BEARING RATHER THAN DEFENSIVE.
+		// Without it one write of Status = Failed admits a second processor while a lease holder is still
+		// inside its handler, whatever that write left in the lease column -- so exactly-one-handler would
+		// rest on having enumerated every writer of Failed and found each clearing the term. That is a
+		// claim over a population; this is a property of the admit step.
+		//
+		// The state is reachable on THIS store specifically, and MarkFailedWithBackoffAsync below is how:
+		// it deliberately preserves the lease column on the premise that it serves only the non-lease
+		// claim and processing-tracking paths. That premise does not hold here, because this store
+		// declares BOTH the lease protocol and backoff scheduling -- see the corrected note at that
+		// method. A caller may acquire a lease and then schedule a backoff, and the row that results is
+		// what this term now refuses.
+		//
+		// IS NULL must stay admissible: every other Failed-writer clears the column, so dropping that
+		// half would strand every legitimately failed entry rather than only refusing the dangerous one.
+		// Both halves are bound by InboxStoreConformanceTestKit
+		// .FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath, which fails under two distinct
+		// mutations -- replacing the lease test with a tautology, and dropping the IS NULL half.
+		var updateSql = $"""
+		                 UPDATE {Table}
+		                 SET Status = :NewStatus, RecoveryDisposition = 0,
+		                     LeaseExpiresAtUtc = (SYSTIMESTAMP AT TIME ZONE 'UTC') + NUMTODSINTERVAL(:LeaseSeconds, 'SECOND'),
+		                     LeaseToken = :LeaseToken,
+		                     LastAttemptAt = (SYSTIMESTAMP AT TIME ZONE 'UTC')
+		                 WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
+		                     AND ({receivedPredicate}(Status = :FailedStatus AND (LeaseExpiresAtUtc IS NULL OR LeaseExpiresAtUtc < (SYSTIMESTAMP AT TIME ZONE 'UTC')))
+		                         OR (Status = :ProcessingStatusFilter AND LeaseExpiresAtUtc < (SYSTIMESTAMP AT TIME ZONE 'UTC'))){retryPredicate}
+		                 RETURNING LeaseToken, RetryCount INTO :OutToken, :OutRetryCount
+		                 """;
+
+		await using var updateCommand = connection.CreateCommand();
 #pragma warning disable CA2100 // updateSql is built from the configured Table/tenant-column shape; no user input.
-			updateCommand.CommandText = updateSql;
+		updateCommand.CommandText = updateSql;
 #pragma warning restore CA2100
-			updateCommand.BindByName = true;
-			updateCommand.CommandTimeout = _options.CommandTimeoutSeconds;
+		updateCommand.BindByName = true;
+		updateCommand.CommandTimeout = _options.CommandTimeoutSeconds;
 
-			_ = updateCommand.Parameters.Add(IntParameter("NewStatus", (int)InboxStatus.Processing));
-			_ = updateCommand.Parameters.Add(new OracleParameter("LeaseSeconds", leaseSeconds));
-			_ = updateCommand.Parameters.Add(new OracleParameter("MessageId", messageId));
-			_ = updateCommand.Parameters.Add(new OracleParameter("HandlerType", handlerType));
-			_ = updateCommand.Parameters.Add(IntParameter("ReceivedStatus", (int)InboxStatus.Received));
-			_ = updateCommand.Parameters.Add(IntParameter("FailedStatus", (int)InboxStatus.Failed));
-			_ = updateCommand.Parameters.Add(IntParameter("ProcessingStatusFilter", (int)InboxStatus.Processing));
-			if (hasTenantColumn)
+		_ = updateCommand.Parameters.Add(IntParameter("NewStatus", (int)InboxStatus.Processing));
+		_ = updateCommand.Parameters.Add(new OracleParameter("LeaseSeconds", leaseSeconds));
+		_ = updateCommand.Parameters.Add(new OracleParameter("LeaseToken", leaseToken));
+		_ = updateCommand.Parameters.Add(new OracleParameter("MessageId", messageId));
+		_ = updateCommand.Parameters.Add(new OracleParameter("HandlerType", handlerType));
+		if (maxAttempts.HasValue || recovery)
+		{
+			if (maxAttempts.HasValue)
 			{
-				_ = updateCommand.Parameters.Add(new OracleParameter("TenantId", TenantTerm));
+				_ = updateCommand.Parameters.Add(IntParameter("MaxAttempts", maxAttempts.Value));
 			}
-
-			var updateOutLease = new OracleParameter("OutLease", OracleDbType.TimeStampTZ) { Direction = ParameterDirection.Output };
-			_ = updateCommand.Parameters.Add(updateOutLease);
-
-			var affected = await updateCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-
-			if (affected == 0)
-			{
-				_logger.LogDebug("Lease-claim denied (live lease or processed) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-				return null;
-			}
-
-			_logger.LogDebug("Lease-claimed (reclaimed) inbox entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-			return ToLeaseToken(ReadLeaseTimestamp(updateOutLease.Value));
+			_ = updateCommand.Parameters.Add(new OracleParameter("LastAttemptBefore", OracleDbType.TimeStampTZ) { Value = new OracleTimeStampTZ(lastAttemptBefore.UtcDateTime, "+00:00") });
 		}
+		else
+		{
+			_ = updateCommand.Parameters.Add(IntParameter("ReceivedStatus", (int)InboxStatus.Received));
+		}
+
+		_ = updateCommand.Parameters.Add(IntParameter("FailedStatus", (int)InboxStatus.Failed));
+		_ = updateCommand.Parameters.Add(IntParameter("ProcessingStatusFilter", (int)InboxStatus.Processing));
+		if (hasTenantColumn)
+		{
+			_ = updateCommand.Parameters.Add(new OracleParameter("TenantId", TenantTerm));
+		}
+
+		var updateOutToken = new OracleParameter("OutToken", OracleDbType.Varchar2, 32) { Direction = ParameterDirection.Output };
+		var updateOutCount = new OracleParameter("OutRetryCount", OracleDbType.Int32) { Direction = ParameterDirection.Output };
+		_ = updateCommand.Parameters.Add(updateOutToken);
+		_ = updateCommand.Parameters.Add(updateOutCount);
+
+		var affected = await updateCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+		if (affected == 0)
+		{
+			_logger.LogDebug("Lease-claim denied (live lease or processed) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+			return null;
+		}
+
+		_logger.LogDebug("Lease-claimed (reclaimed) inbox entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+		return ReadRetryLease(updateOutToken.Value, updateOutCount.Value);
 	}
 
 	/// <inheritdoc/>
@@ -756,7 +844,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		           UPDATE {Table}
 		           SET ProcessedAt = CASE WHEN Status = :ProcessedStatusA THEN ProcessedAt ELSE :ProcessedAt END,
 		           	LastAttemptAt = CASE WHEN Status = :ProcessedStatusB THEN LastAttemptAt ELSE :LastAttemptAt END,
-		           	Status = :ProcessedStatus, LastError = NULL, LeaseExpiresAtUtc = NULL
+		               Status = :ProcessedStatus, RecoveryDisposition = 0, LastError = NULL, LeaseExpiresAtUtc = NULL, LeaseToken = NULL
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
 		           """;
 
@@ -800,6 +888,26 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		LeaseToken lease,
 		string errorMessage,
 		CancellationToken cancellationToken)
+		=> await FailLeaseAsync(messageId, handlerType, lease, null, errorMessage, null, cancellationToken).ConfigureAwait(false);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+		=> FailLeaseAsync(messageId, handlerType, lease.Token, lease.RetryCount, errorMessage, nextAttemptAt, cancellationToken);
+
+	private async ValueTask<bool> FailLeaseAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		int? expectedRetryCount,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
@@ -809,15 +917,13 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var tenantPredicate = hasTenantColumn ? " AND TenantId = :TenantId" : string.Empty;
-		// Clears the term on success: a failed entry has no holder, so it must not keep a term a later
-		// lease comparison (CompleteAsync/FailAsync) could match. Processed is absorbing: the predicate
-		// refuses the transition rather than demoting a finalized entry to Failed, which would make it
-		// re-admittable and run the handler again. The term is ADDITIONAL to that guard.
+		var retryPredicate = expectedRetryCount.HasValue ? " AND Status = :ProcessingStatus AND RetryCount = :ExpectedRetryCount" : string.Empty;
+		var scheduleAssignment = expectedRetryCount.HasValue ? ", NextAttemptAt = :NextAttemptAt" : string.Empty;
 		var sql = $"""
 		           UPDATE {Table}
-		           SET Status = :FailedStatus, LastError = :LastError, RetryCount = RetryCount + 1, LastAttemptAt = :LastAttemptAt, LeaseExpiresAtUtc = NULL
+		           SET Status = :FailedStatus, RecoveryDisposition = 0, LastError = :LastError, RetryCount = RetryCount + 1, LastAttemptAt = :LastAttemptAt, LeaseExpiresAtUtc = NULL, LeaseToken = NULL{scheduleAssignment}
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
-		           	AND Status <> :ProcessedStatus AND LeaseExpiresAtUtc = :Lease
+		               AND Status <> :ProcessedStatus AND LeaseToken = :Lease{retryPredicate}
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -833,7 +939,10 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 				MessageId = messageId,
 				HandlerType = handlerType,
 				TenantId = TenantTerm,
-				Lease = FromLeaseToken(lease)
+				Lease = lease.Value,
+				ProcessingStatus = (int)InboxStatus.Processing,
+				ExpectedRetryCount = expectedRetryCount,
+				NextAttemptAt = nextAttemptAt
 			},
 			commandTimeout: _options.CommandTimeoutSeconds,
 			cancellationToken: cancellationToken);
@@ -873,45 +982,23 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 	private static OracleParameter IntParameter(string name, int value)
 		=> new(name, OracleDbType.Int32) { Value = value };
 
-	/// <summary>
-	/// Encodes the server-written <c>LeaseExpiresAtUtc</c> value as the opaque <see cref="LeaseToken"/> term,
-	/// via <see cref="DateTimeOffset"/>'s round-trip (<c>"O"</c>) format.
-	/// </summary>
-	/// <remarks>
-	/// The column is <c>TIMESTAMP(7) WITH TIME ZONE</c> — 100-nanosecond precision, exactly matching
-	/// <see cref="DateTimeOffset"/>'s tick resolution — so the round trip through <c>"O"</c> (7 fractional
-	/// digits) loses nothing.
-	/// </remarks>
-	private static LeaseToken ToLeaseToken(DateTimeOffset leaseExpiresAtUtc)
-		=> new(leaseExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture));
-
-	/// <summary>
-	/// Decodes a <see cref="LeaseToken"/> back to the <c>DateTimeOffset</c> it was minted from, for binding
-	/// as a real timestamp parameter so Oracle compares it as <c>TIMESTAMP WITH TIME ZONE</c>, never as text.
-	/// </summary>
-	private static DateTimeOffset FromLeaseToken(LeaseToken lease)
-		=> DateTimeOffset.ParseExact(lease.Value, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-
-	/// <summary>
-	/// Converts a <c>RETURNING LeaseExpiresAtUtc INTO</c> output parameter's value to the CLR
-	/// <see cref="DateTimeOffset"/> the lease-token encoding uses.
-	/// </summary>
-	/// <remarks>
-	/// ODP.NET surfaces a <c>TIMESTAMP WITH TIME ZONE</c> RETURNING-INTO output as an
-	/// <see cref="OracleTimeStampTZ"/>. Built component-wise — never via <c>ToString</c>/<c>Parse</c> — so
-	/// the column's 100-nanosecond precision transfers exactly: <see cref="OracleTimeStampTZ.Nanosecond"/> is
-	/// always a multiple of 100 for a <c>TIMESTAMP(7)</c> column, so dividing by 100 is an exact tick count
-	/// with no rounding.
-	/// </remarks>
-	private static DateTimeOffset ReadLeaseTimestamp(object? value) => value switch
+	private static InboxRetryLease ReadRetryLease(object? token, object? retryCount)
 	{
-		OracleTimeStampTZ tz => new DateTimeOffset(tz.Year, tz.Month, tz.Day, tz.Hour, tz.Minute, tz.Second, tz.GetTimeZoneOffset())
-			.AddTicks(tz.Nanosecond / 100),
-		DateTimeOffset dto => dto,
-		DateTime dt => new DateTimeOffset(DateTime.SpecifyKind(dt, DateTimeKind.Utc)),
-		null => throw new InvalidOperationException("Lease acquisition's RETURNING LeaseExpiresAtUtc produced no value."),
-		_ => throw new InvalidOperationException($"Unexpected lease timestamp value type '{value.GetType()}'.")
-	};
+		var value = token switch
+		{
+			OracleString text when !text.IsNull => text.Value,
+			string text => text,
+			_ => throw new InvalidOperationException("Lease acquisition returned no ownership identity.")
+		};
+		var count = retryCount switch
+		{
+			OracleDecimal number when !number.IsNull => number.ToInt32(),
+			int number => number,
+			decimal number => checked((int)number),
+			_ => throw new InvalidOperationException("Lease acquisition returned no retry count.")
+		};
+		return new InboxRetryLease(new LeaseToken(value), count);
+	}
 
 	/// <inheritdoc/>
 	public async ValueTask ReleaseAsync(string messageId, string handlerType, CancellationToken cancellationToken)
@@ -980,7 +1067,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var tenantSelectColumn = hasTenantColumn ? ", TenantId" : string.Empty;
 		var sql = $"""
 		           SELECT MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt,
-		           	   Status, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
+		                  Status, RecoveryDisposition, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
 		           FROM {Table}
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
 		           """;
@@ -1031,10 +1118,12 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var sql = $"""
 		           UPDATE {Table}
 		           SET Status = CASE WHEN Status = :ProcessedStatus THEN Status ELSE :FailedStatus END,
+		               RecoveryDisposition = CASE WHEN Status = :ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		           	LastError = CASE WHEN Status = :ProcessedStatus THEN LastError ELSE :LastError END,
 		           	RetryCount = CASE WHEN Status = :ProcessedStatus THEN RetryCount ELSE RetryCount + 1 END,
 		           	LastAttemptAt = CASE WHEN Status = :ProcessedStatus THEN LastAttemptAt ELSE :LastAttemptAt END,
-		           	LeaseExpiresAtUtc = CASE WHEN Status = :ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END
+		               LeaseExpiresAtUtc = CASE WHEN Status = :ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END,
+		               LeaseToken = CASE WHEN Status = :ProcessedStatus THEN LeaseToken ELSE NULL END
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
 		           RETURNING Status INTO :OutStatus
 		           """;
@@ -1127,10 +1216,12 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var sql = $"""
 		           UPDATE {Table}
 		           SET Status = CASE WHEN Status = :ProcessedStatus THEN Status ELSE :FailedStatus END,
+		               RecoveryDisposition = CASE WHEN Status = :ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		           	LastError = CASE WHEN Status = :ProcessedStatus THEN LastError ELSE :LastError END,
 		           	RetryCount = CASE WHEN Status = :ProcessedStatus THEN RetryCount ELSE :RetryCount END,
 		           	LastAttemptAt = CASE WHEN Status = :ProcessedStatus THEN LastAttemptAt ELSE :LastAttemptAt END,
-		           	LeaseExpiresAtUtc = CASE WHEN Status = :ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END
+		               LeaseExpiresAtUtc = CASE WHEN Status = :ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END,
+		               LeaseToken = CASE WHEN Status = :ProcessedStatus THEN LeaseToken ELSE NULL END
 		           WHERE MessageId = :MessageId AND HandlerType = :HandlerType{tenantPredicate}
 		           RETURNING Status INTO :OutStatus
 		           """;
@@ -1215,10 +1306,22 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 
 		// Deliberately does NOT clear LeaseExpiresAtUtc, unlike the two MarkFailedAsync overloads above.
 		// This method belongs to IBackoffSchedulableInboxStore, a separate capability from the leased-claim
-		// protocol (ILeasedInboxStore) -- it schedules a NextAttemptAt for the non-lease claim/processing-
-		// tracking paths, which never populate the lease column in the first place. Left untouched to keep
-		// this store consistent with SqlServerInboxStore.MarkFailedWithBackoffAsync, which makes the same
-		// scope call for the same reason.
+		// protocol (ILeasedInboxStore), and it schedules a NextAttemptAt. Left untouched to keep this store
+		// consistent with SqlServerInboxStore.MarkFailedWithBackoffAsync, which makes the same scope call.
+		//
+		// ⚠ THE REASON THIS IS SAFE IS NOT THE REASON ORIGINALLY GIVEN. The superseded wording is quoted
+		// so anyone who absorbed it recognises it: this method "schedules a NextAttemptAt for the non-lease
+		// claim/processing-tracking paths, WHICH NEVER POPULATE THE LEASE COLUMN IN THE FIRST PLACE."
+		// That premise is false on this store, and the type declarations are what falsify it: this store
+		// declares BOTH ILeasedInboxStore and IBackoffSchedulableInboxStore, so a caller may acquire a
+		// lease -- populating the column -- and then call this member, which preserves it. The resulting
+		// (Failed, live term) row was therefore reachable, and the acquire statement used to admit it to a
+		// second processor while the holder was still running.
+		//
+		// What makes the preservation safe NOW is the acquire statement, not an argument about callers:
+		// its Failed disjunct tests the lease term, so a Failed row carrying a live term is refused until
+		// that term elapses. Preserving the column here is consequently inert rather than dangerous, and
+		// clearing it would be a behaviour change this member does not need to make.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var tenantPredicate = hasTenantColumn ? " AND TenantId = :TenantId" : string.Empty;
 
@@ -1243,6 +1346,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var sql = $"""
 		           UPDATE {Table}
 		           SET Status = CASE WHEN Status = :ProcessedStatus THEN Status ELSE :FailedStatus END,
+		               RecoveryDisposition = CASE WHEN Status = :ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		           	LastError = CASE WHEN Status = :ProcessedStatus THEN LastError ELSE :LastError END,
 		           	RetryCount = CASE WHEN Status = :ProcessedStatus THEN RetryCount ELSE :RetryCount END,
 		           	LastAttemptAt = CASE WHEN Status = :ProcessedStatus THEN LastAttemptAt ELSE :LastAttemptAt END,
@@ -1306,11 +1410,11 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var tenantSelectColumn = hasTenantColumn ? ", TenantId" : string.Empty;
 		var sql = $"""
 		           SELECT MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt,
-		           	Status, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
+		               Status, RecoveryDisposition, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
 		           FROM {Table}
 		           WHERE (Status = :FailedStatus
 		           		OR (Status = :ProcessingStatus AND LeaseExpiresAtUtc IS NOT NULL
-		           			AND LeaseExpiresAtUtc < SYS_EXTRACT_UTC(SYSTIMESTAMP)))
+		                       AND LeaseExpiresAtUtc < (SYSTIMESTAMP AT TIME ZONE 'UTC')))
 		           	AND RetryCount < :MaxRetries
 		           	AND (:OlderThan IS NULL OR LastAttemptAt < :OlderThanFilter)
 		           	AND (NextAttemptAt IS NULL OR NextAttemptAt <= :Now)
@@ -1346,7 +1450,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var tenantSelectColumn = hasTenantColumn ? ", TenantId" : string.Empty;
 		var sql = $"""
 		           SELECT MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt,
-		           	   Status, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
+		                  Status, RecoveryDisposition, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
 		           FROM {Table}
 		           ORDER BY ReceivedAt DESC
 		           """;
@@ -1432,9 +1536,9 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		var insertTenantVal = hasTenantColumn ? ", :TenantId" : string.Empty;
 		var sql = $"""
 		           INSERT INTO {Table}
-		           	(MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount{insertTenantCol})
+		               (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount{insertTenantCol})
 		           VALUES
-		           	(:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, :ReceivedAt, NULL, :ProcessingStatus, 0{insertTenantVal})
+		               (:MessageId, :HandlerType, NULL, EMPTY_BLOB(), :EmptyJson, :ReceivedAt, NULL, :ProcessingStatus, 0, 0{insertTenantVal})
 		           """;
 
 		try
@@ -1473,9 +1577,11 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 			HandlerType = row.HandlerType,
 			MessageType = row.MessageType ?? string.Empty,
 			Payload = row.Payload ?? [],
+			Metadata = OracleInboxMetadataJson.Deserialize(row.Metadata),
 			ReceivedAt = row.ReceivedAt,
 			ProcessedAt = row.ProcessedAt,
 			Status = (InboxStatus)row.Status,
+			RecoveryDisposition = (InboxRecoveryDisposition)row.RecoveryDisposition,
 			LastError = row.LastError,
 			RetryCount = row.RetryCount,
 			LastAttemptAt = row.LastAttemptAt,
@@ -1496,6 +1602,7 @@ public sealed class OracleInboxStore : IInboxStore, IProcessingTrackingInboxStor
 		public DateTimeOffset ReceivedAt { get; set; }
 		public DateTimeOffset? ProcessedAt { get; set; }
 		public int Status { get; set; }
+		public int RecoveryDisposition { get; set; }
 		public string? LastError { get; set; }
 		public int RetryCount { get; set; }
 		public DateTimeOffset? LastAttemptAt { get; set; }

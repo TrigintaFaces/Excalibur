@@ -11,6 +11,7 @@ namespace Excalibur.Dispatch.Transport.Tests.Kafka.Diagnostics;
 /// </summary>
 [Trait("Category", TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Kafka)]
+[Trait("Pattern", "Transport")]
 [Trait("Priority", "0")]
 public sealed class KafkaEventIdShould : UnitTestBase
 {
@@ -415,7 +416,10 @@ public sealed class KafkaEventIdShould : UnitTestBase
 			KafkaEventId.MessagePublished,
 			KafkaEventId.BatchPublishStarted,
 			KafkaEventId.BatchPublishCompleted,
-			KafkaEventId.DeliveryReportReceived
+			KafkaEventId.DeliveryReportReceived,
+
+			// Dead-letter queue (22600-22699)
+			KafkaEventId.DlqProducerDisposeFailed
 		];
 	}
 

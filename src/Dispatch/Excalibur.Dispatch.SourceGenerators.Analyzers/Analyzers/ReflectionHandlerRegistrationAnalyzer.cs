@@ -37,7 +37,7 @@ public sealed class ReflectionHandlerRegistrationAnalyzer : DiagnosticAnalyzer
 
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DiagnosticDescriptors.ReflectionHandlerRegistrationInTrimmedProject);
+		[DiagnosticDescriptors.ReflectionHandlerRegistrationInTrimmedProject];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

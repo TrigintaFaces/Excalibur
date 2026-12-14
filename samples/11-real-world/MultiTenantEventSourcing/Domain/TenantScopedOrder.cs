@@ -18,7 +18,7 @@ namespace MultiTenantEventSourcing.Domain;
 ///    per operation.
 /// This sample uses approach (2) and keeps the aggregate id tenant-free.
 /// </remarks>
-[MessageName("TenantScopedOrder")]
+[StreamName("TenantScopedOrder")]
 public sealed class TenantScopedOrder : AggregateRoot<Guid>
 {
 	public TenantScopedOrder() { }

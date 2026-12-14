@@ -499,6 +499,321 @@ public abstract partial class ErasureStoreConformanceTestKit : ConformanceTestKi
 		}
 	}
 
+	/// <summary>
+	/// Verifies that the tenant PARTITION a store assigns to a request survives a fresh read unchanged.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>Why this arm exists, and why it is a round-trip rather than a value check.</b> An erasure request
+	/// carries two tenancy facts that are different values: the tenant IDENTITY it was filed as, which
+	/// decides which key decrypts the data, and the tenant PARTITION, which decides whose legal
+	/// obligations apply. In a single-tenant deployment the identity is a real tenant term while the
+	/// partition is the untenanted sentinel — so they are not interchangeable, and joining a declaration
+	/// against the wrong one silently finds a slice nothing was ever written to.
+	/// </para>
+	/// <para>
+	/// <b>The partition is <c>required</c>, which compels a store to ASSIGN it and does not compel the
+	/// value to be RIGHT.</b> The retention-staleness decision on the erasure path is keyed on this value,
+	/// so a store that assigns a constant, recomputes it from ambient state on each read, or loses it
+	/// across persistence makes that decision answer the wrong question — and the failure is silent,
+	/// because an empty slice is indistinguishable from a deployment that has declared no retentions.
+	/// </para>
+	/// <para>
+	/// <b>WHICH PART OF THAT GAP THIS ARM CLOSES, STATED EXACTLY, BECAUSE IT IS ONE OF THREE.</b> A
+	/// conformant store owes three things: (i) it assigns the partition from the request it was handed
+	/// rather than from ambient state; (ii) the partition it assigned on write is the partition a later
+	/// read returns; (iii) it does not derive the partition from the shape of the tenant term. <b>This arm
+	/// binds (ii) ONLY.</b> It takes two independent reads across a status transition and requires them to
+	/// agree, so a store deriving the value from ambient context rather than from the persisted row fails
+	/// even when the first read happens to agree. <b>A store that assigns a single constant partition to
+	/// every request passes this arm</b>, because a constant is perfectly stable.
+	/// </para>
+	/// <para>
+	/// <b>WHERE THE OTHER TWO CLAUSES STAND, so nobody reads this kit as certifying more than it does.</b>
+	/// Clause (i) is bound by <see cref="SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner"/>,
+	/// which requires two owner scopes to receive different partitions and so excludes the constant store
+	/// this arm admits. <b>Clause (iii) is NOT BOUND BY ANY ARM IN THIS KIT.</b> The predicate that would
+	/// bind it — two requests under one owner scope naming different tenant terms must receive the same
+	/// partition — is not freely available, because a request naming a tenant the deployment did not
+	/// resolve is refused before it is ever stored, which is the behaviour
+	/// <see cref="SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve"/> asserts.
+	/// Writing that arm without first settling which tenant terms are legal under a given scope produces
+	/// an arm that fails against correct stores, and an arm that fails against correct code is worse than
+	/// a missing one: it sends a provider author to fix a working guard. <b>So clause (iii) is a stated
+	/// gap, not an oversight.</b>
+	/// <i>(Superseded wording, quoted so a reader who absorbed it recognises it: "clauses (i) and (iii)
+	/// are what exclude it, and they are bound by the two differential arms beside this one, not here."
+	/// Clause (i) is; clause (iii) is not, and that sentence was written in the same pass that corrected a
+	/// larger overclaim — a correction introducing a smaller version of the error it was fixing.)</i>
+	/// <i>(Superseded wording, quoted so a reader who absorbed it recognises it: "That is the gap this arm
+	/// closes" — it is not; it is one third of it, and the sentence credited one arm with all three.
+	/// The same overclaim is in this change's commit body, which cannot be edited.)</i>
+	/// </para>
+	/// <para>
+	/// <b>It asserts an INVARIANT, not a value, deliberately.</b> Which partition is correct depends on
+	/// whether the store requires a tenant, which this kit cannot know and must not prescribe.
+	/// </para>
+	/// <para>
+	/// <b>THE NON-EMPTY CHECK IS A GUARD AGAINST ONE NARROW CASE, NOT A LIVENESS PAIRING.</b> The state it
+	/// excludes is already inexpressible for any store compiled in a nullable-enabled context:
+	/// <c>ErasureStatus.TenantPartition</c> is <c>required</c> and non-nullable, and
+	/// <c>KeyedTenantPartition</c> has a private constructor with no default, binds a concrete sentinel
+	/// term for the untenanted case, and rejects an empty, whitespace-only, reserved or overlong term at
+	/// its factory. So the TYPE excludes an empty partition — this check does not. The one input that
+	/// reddens it is a nullable-oblivious consumer assigning <c>null!</c>, which is real but narrow, and
+	/// is why the check is kept rather than deleted.
+	/// <i>(Superseded wording, quoted for the same reason: "Liveness is asserted alongside safety … An arm
+	/// that only compared two reads would be satisfied by a store returning the same empty or default
+	/// value every time, which is the inert case this pairing exists to exclude." There is no default and
+	/// an empty term is unconstructible, so the pairing was not what excluded that case. This change's
+	/// commit body carries the same claim and cannot be edited.)</i>
+	/// </para>
+	/// </remarks>
+	public virtual async Task SaveRequestAsync_ShouldRoundTripTheTenantPartitionUnchanged()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		// DueForExecution, not a future time: this arm drives a real status transition between its two
+		// reads, and a request scheduled in the future is refused with NotDue before it can be claimed.
+		var scheduledTime = DueForExecution;
+
+		await store.SaveRequestAsync(request, scheduledTime, CancellationToken.None).ConfigureAwait(false);
+
+		var first = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (first is null)
+		{
+			throw new TestFixtureAssertionException(
+				$"Request {request.RequestId} was not found after SaveRequestAsync, so the tenant "
+				+ "partition could not be read back.");
+		}
+
+		// NARROW GUARD, NOT A LIVENESS PAIRING. An EMPTY partition is unconstructible:
+		// KeyedTenantPartition has a private ctor and no default, Untenanted binds a concrete sentinel
+		// term, and Scoped rejects empty, whitespace, the reserved sentinel and overlength. So the type
+		// excludes that case, not this check. What this catches is a nullable-oblivious consumer
+		// assigning null! -- narrow, but real, which is why it stays.
+		// (Superseded comment, quoted so a reader who absorbed it recognises it: "LIVENESS: a store
+		// returning a null or empty partition on every read would satisfy a comparison of two reads
+		// while carrying no tenancy information at all.")
+		if (first.TenantPartition is null || string.IsNullOrWhiteSpace(first.TenantPartition.TenantId))
+		{
+			throw new TestFixtureAssertionException(
+				"TenantPartition must be non-null and carry a non-empty term. The retention-staleness "
+				+ "decision on the erasure path is keyed on this value, and an absent partition makes "
+				+ "that decision read a slice nothing was written to — which is indistinguishable from "
+				+ "a deployment that declared no retentions.");
+		}
+
+		// DRIVE A REAL TRANSITION BETWEEN THE TWO READS. Without this the two reads are one moment
+		// sampled twice: the same unchanged row, which no realistic defect distinguishes. The way a
+		// provider actually loses the partition is a status transition whose UPDATE rebuilds the column
+		// from ambient tenant context instead of leaving the stored value alone. The specification's
+		// promise is a HISTORY CONSTRAINT -- assigned once at filing, changed by no later operation --
+		// and a constraint about "later operations" is only bound if a later operation runs. The
+		// obligation is stated for exactly this moment: the partition is persisted so a certificate
+		// stays reproducible if the deployment is reconfigured between filing and execution, and the
+		// read that matters happens at EXECUTION, on the far side of the transitions.
+		var identity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		var transitioned = await store.UpdateStatusAsync(
+			request.RequestId,
+			ErasureRequestStatus.Failed,
+			expectedStatus: null,
+			"conformance",
+			identity,
+			CancellationToken.None).ConfigureAwait(false);
+
+		if (transitioned != ErasureWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				$"The status transition this arm drives between its two reads returned {transitioned} "
+				+ "rather than Applied, so the arm could not observe whether the transition preserves "
+				+ "the tenant partition. This is a fixture failure, not a partition defect.");
+		}
+
+		// SAFETY: a SECOND independent read must agree, now ACROSS a transition. A store that derives
+		// the partition from ambient context rather than from the persisted row can satisfy a single
+		// read and fail here -- and so can a store whose UPDATE rebuilds the column.
+		var second = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (second is null)
+		{
+			throw new TestFixtureAssertionException(
+				$"Request {request.RequestId} was found on the first read and not the second, so the "
+				+ "store is not durable for this request.");
+		}
+
+		if (!string.Equals(
+			first.TenantPartition.TenantId,
+			second.TenantPartition?.TenantId,
+			StringComparison.Ordinal))
+		{
+			throw new TestFixtureAssertionException(
+				$"TenantPartition changed between two reads of the same request: first read returned "
+				+ $"'{first.TenantPartition.TenantId}', second returned "
+				+ $"'{second.TenantPartition?.TenantId}'. The partition must be persisted with the "
+				+ "request, not recomputed from ambient state, or the retention decision depends on "
+				+ "which process happens to read it.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies a store REFUSES a request whose own tenant term disagrees with the resolved owner, rather
+	/// than filing it into whichever partition the caller named.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The ambient term is authoritative on the write, and this arm binds that the store enforces
+	/// it.</b> If a store accepted a request naming a tenant the deployment did not resolve, a caller
+	/// could file an erasure into another tenant's partition — and the retention-staleness decision would
+	/// then judge that erasure against the wrong tenant's declarations.
+	/// </para>
+	/// <para>
+	/// <b>Why a refusal rather than a comparison of two partitions.</b> This arm was first written to save
+	/// two requests with different tenant terms under one owner and require their partitions to agree. That
+	/// scenario is UNREACHABLE: the owner resolution refuses the mismatch before any partition is assigned,
+	/// so the comparison could never run. Asserting the refusal binds the property that actually holds, at
+	/// the layer that actually holds it — and it is the stronger statement, because a store that refuses
+	/// cannot assign a wrong partition at all.
+	/// </para>
+	/// <para>
+	/// <b>Value-free, so it imposes nothing on a store's choice of partition</b> — only on what it must
+	/// reject. It needs no tenancy mode, no owner scope and no skip path, so it runs on every deriver.
+	/// </para>
+	/// </remarks>
+	public virtual async Task SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		var mismatched = CreateErasureRequest(tenantId: "partition-probe-not-the-resolved-owner");
+
+		// The fixture's own precondition, asserted rather than assumed: if the supplied term does not reach
+		// the request, this arm proves nothing about mismatch handling.
+		if (!string.Equals(
+			mismatched.TenantId,
+			"partition-probe-not-the-resolved-owner",
+			StringComparison.Ordinal))
+		{
+			throw new TestFixtureAssertionException(
+				"CreateErasureRequest did not carry the supplied tenantId onto the request, so this arm "
+				+ "cannot construct the mismatch it exists to test. Override CreateErasureRequest so the "
+				+ "tenantId argument reaches ErasureRequest.TenantId.");
+		}
+
+		var refused = false;
+
+		try
+		{
+			await store.SaveRequestAsync(
+				mismatched, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None).ConfigureAwait(false);
+		}
+		catch (ErasureOperationException)
+		{
+			refused = true;
+		}
+		catch (TenantRequiredException)
+		{
+			// Also a refusal, and the correct one for a store that requires a tenant and has none ambient.
+			refused = true;
+		}
+
+		if (!refused)
+		{
+			throw new TestFixtureAssertionException(
+				"A request naming a tenant this deployment did not resolve was ACCEPTED. The ambient term "
+				+ "must be authoritative on the write: accepting the caller's term lets a request be filed "
+				+ "into another tenant's partition, and the retention-staleness decision would then judge "
+				+ "the erasure against the wrong tenant's declarations.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that under required tenancy the partition actually tracks the owner, rather than being a
+	/// constant the store assigns to everything.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>This is the arm that rejects the constant-partition store.</b> A store assigning one fixed
+	/// partition to every request satisfies a round-trip check and a
+	/// not-derived-from-the-request check, and still breaks the retention-staleness decision: the gate
+	/// joins declarations against a slice nothing was ever written to, finds nothing, and cannot
+	/// distinguish that from a deployment that declared no retentions. Two saves under two different
+	/// owners must therefore yield two different partitions.
+	/// </para>
+	/// <para>
+	/// <b>It asks the deriver for itself under a named configuration rather than asking what its
+	/// configuration is.</b> <see cref="CreateTenantRequiringStore"/> is that question, and a suite that
+	/// does not answer it is skipped with an honest reason — under optional tenancy the partition
+	/// legitimately does not vary by owner, so the arm could not fail and must not pretend to.
+	/// </para>
+	/// <para>
+	/// <b>KNOWN GAP, stated rather than implied.</b> This pair binds the reachable harm: a partition that
+	/// is constant, and a partition that is the caller's identity. It does NOT bind the other direction
+	/// of the specification — that a host WITHOUT multi-tenancy yields exactly
+	/// <see cref="KeyedTenantPartition.Untenanted"/> — because asserting that requires the kit to know it
+	/// is looking at a non-multi-tenant store, and nothing in this contract tells it. That direction is
+	/// UNVERIFIED by this kit.
+	/// </para>
+	/// </remarks>
+	public virtual async Task SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner()
+	{
+		// Through CreateStoreForArmAsync first so a deriver's cleanup runs for this arm as for every other.
+		_ = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var store = CreateTenantRequiringStore();
+
+		if (store is null)
+		{
+			SkipArm(
+				nameof(SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner),
+				capability: null,
+				"the suite does not override CreateTenantRequiringStore, so this arm cannot run with tenancy "
+				+ "required -- and under optional tenancy the partition legitimately does not vary by owner, "
+				+ "so the arm could not fail. Whether this store's partition tracks the owner rather than "
+				+ "being a constant is UNVERIFIED.");
+			return;
+		}
+
+		var partitions = new string?[2];
+		var owners = new[] { FirstOwner, SecondOwner };
+
+		for (var i = 0; i < owners.Length; i++)
+		{
+			using var scope = BeginOwnerScope(owners[i]);
+			_ = scope;
+
+			var request = CreateErasureRequest();
+			await store.SaveRequestAsync(request, DateTimeOffset.UtcNow.AddDays(7), CancellationToken.None)
+				.ConfigureAwait(false);
+
+			var status = await store.GetStatusAsync(request.RequestId, CancellationToken.None)
+				.ConfigureAwait(false);
+
+			if (status is null)
+			{
+				throw new TestFixtureAssertionException(
+					$"A request saved under owner '{owners[i]}' was not readable back, so this arm cannot "
+					+ "compare partitions across owners.");
+			}
+
+			partitions[i] = status.TenantPartition?.TenantId;
+		}
+
+		if (string.Equals(partitions[0], partitions[1], StringComparison.Ordinal))
+		{
+			throw new TestFixtureAssertionException(
+				$"Two requests saved under two DIFFERENT owners both received partition "
+				+ $"'{partitions[0]}'. Under required tenancy the partition must track the owner; a store "
+				+ "assigning one constant partition passes a round-trip check while the "
+				+ "retention-staleness decision joins declarations against a slice nothing was ever "
+				+ "written to — which is indistinguishable from a deployment that declared no retentions, "
+				+ "so the resulting destruction of a legally retained key is silent.");
+		}
+	}
+
 	#endregion
 
 	#region Status Update Tests
@@ -600,7 +915,7 @@ public abstract partial class ErasureStoreConformanceTestKit : ConformanceTestKi
 	/// own member, so this arm would otherwise be refused for the wrong reason and would pass against a
 	/// store that never looks the request up at all.
 	/// </remarks>
-	public virtual async Task UpdateStatusAsync_NonExistent_ShouldReturnFalse()
+	public virtual async Task UpdateStatusAsync_NonExistent_ShouldReportNotFound()
 	{
 		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
 		var nonExistentId = GenerateRequestId();
@@ -1112,6 +1427,76 @@ public abstract partial class ErasureStoreConformanceTestKit : ConformanceTestKi
 				+ $"{status?.Status}. A dropped hold lets the run complete over records the controller "
 				+ "asserted a legal basis to retain, which is the one outcome this subsystem may never "
 				+ "produce.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that an executor completing after a mid-run legal hold is told the request LEFT THE RUN,
+	/// rather than that a successor took it over.
+	/// </summary>
+	/// <returns>A task that completes when the arm has asserted the outcome.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>The two refusals oblige different things, which is why one value cannot serve both.</b> Both are
+	/// stood down from silently, so neither is an anomaly to report — but <c>ClaimLost</c> promises a
+	/// successor that will finish the request, and after a hold there is none. A store answering
+	/// <c>ClaimLost</c> here tells an operator the erasure is in hand when it is parked until a human
+	/// releases the hold, which converts a visible stall into an invisible one. A store that instead
+	/// THROWS makes a lawful sequence look like a defect, so a client correct against one store alarms
+	/// while the same client against another stands down.
+	/// </para>
+	/// <para>
+	/// <b>The hold must be written with a NULL claim identity, and that is what reaches the state at
+	/// all.</b> A hold is admitted regardless of custody by design and releases both custody columns as it
+	/// writes, so the executor then finds neither a legal status nor its own claim. Presenting the
+	/// executor's identity on the hold would leave custody intact and the completion would simply be
+	/// refused on status, which is a different outcome and a different question.
+	/// </para>
+	/// <para>
+	/// <b>Why a store cannot answer this from the claim alone.</b> Distinguishing the two requires reading
+	/// the request's STATUS in the same breath as its claim. A store whose refusal diagnostic selects only
+	/// existence and custody has no information to produce this outcome from, and will report the handover
+	/// value by construction.
+	/// </para>
+	/// </remarks>
+	public virtual async Task RecordCompletionAsync_AfterAMidRunLegalHold_ShouldReportTheRequestLeftTheRun()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var request = CreateErasureRequest();
+
+		await store.SaveRequestAsync(request, DueForExecution, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var claimIdentity = await ClaimForArmAsync(store, request.RequestId).ConfigureAwait(false);
+
+		// NULL identity, deliberately: this is what placing a hold actually does, and it is the only way
+		// to reach a request that is simultaneously out of the run and owned by nobody.
+		var held = await store.UpdateStatusAsync(
+				request.RequestId, ErasureRequestStatus.BlockedByLegalHold, expectedStatus: null,
+				"hold raised mid-run", claimIdentity: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (held != ErasureWriteOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException(
+				$"This arm's own precondition failed: the mid-run hold returned {held} rather than Applied, "
+				+ "so the state under test was never constructed and the assertion below would pass or fail "
+				+ "for an unrelated reason.");
+		}
+
+		var completion = await store.RecordCompletionAsync(
+				request.RequestId, 1, 1, Guid.NewGuid(), claimIdentity, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (completion != ErasureWriteOutcome.NoLongerInRun)
+		{
+			throw new TestFixtureAssertionException(
+				"A completion presented after a mid-run legal hold MUST be answered NoLongerInRun. This "
+				+ $"store answered {completion}. ClaimLost is wrong because no successor holds the request "
+				+ "and none will complete it, so a caller standing down waits for an instance that does "
+				+ "not exist; an exception is wrong because the sequence is lawful and a caller would "
+				+ "report this framework as defective for honouring a legal hold. Distinguishing the two "
+				+ "requires the refusal diagnostic to read the request's STATUS as well as its claim.");
 		}
 	}
 
@@ -4476,6 +4861,135 @@ public abstract partial class ErasureStoreConformanceTestKit : ConformanceTestKi
 				"Old request should NOT be returned outside date range");
 		}
 	}
+
+	/// <summary>
+	/// Verifies that the page window is taken over the FILTERED and ORDERED set, not over an unfiltered page
+	/// that is then filtered.
+	/// </summary>
+	/// <returns>A task that completes when the arm has asserted the window's extent.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>The page size is the arm.</b> It must be strictly less than the number of non-matching rows that
+	/// sort ahead of the first matching row — here 2 against 3 — or a store that applies its page window
+	/// BEFORE the filter still returns the matching rows by coincidence and the arm proves nothing. Seeding
+	/// many rows against a large page size is the same vacuity in a larger costume.
+	/// </para>
+	/// <para>
+	/// A store that pages first and filters second loses matching rows silently: it returns a well-formed,
+	/// short page and no error, and only once the matching set exceeds one page. Nothing outside the store
+	/// can detect it, which is why the property is asserted here rather than left to each provider.
+	/// </para>
+	/// <para>
+	/// <b>Each assertion kills a different wrong implementation.</b> That both matches appear kills
+	/// page-then-filter; that the count does not exceed the page size kills a store that ignores paging and
+	/// returns the whole filtered set, which would satisfy the first assertion for free; that the second
+	/// page is empty and disjoint kills an offset computed over the unfiltered set; and the ordering check
+	/// keeps ORDER BY ahead of the window rather than after it.
+	/// </para>
+	/// <para>
+	/// <b>Explicit, distinct <see cref="ErasureRequest.RequestedAt"/> values are load-bearing.</b> Rows
+	/// created in a loop can share an instant, leaving the descending order unspecified between them, and
+	/// the arm would then flake or pass by luck.
+	/// </para>
+	/// </remarks>
+	public virtual async Task ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var now = DateTimeOffset.UtcNow;
+		const int PageSize = 2;
+
+		// Three NON-matching rows, newest. These fill page 1 of a store that pages before it filters.
+		for (var minutesAgo = 0; minutesAgo < 3; minutesAgo++)
+		{
+			await store.SaveRequestAsync(
+					SeedRequestAt(now.AddMinutes(-minutesAgo)), DueForExecution, CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+
+		// Two MATCHING rows, oldest. These are invisible to a store that pages before it filters.
+		var newerMatch = SeedRequestAt(now.AddMinutes(-10));
+		var olderMatch = SeedRequestAt(now.AddMinutes(-11));
+		foreach (var match in new[] { newerMatch, olderMatch })
+		{
+			await store.SaveRequestAsync(match, DueForExecution, CancellationToken.None).ConfigureAwait(false);
+			var claim = await store.ClaimForExecutionAsync(
+					match.RequestId, ErasureRequestStatus.Scheduled, TimeSpan.FromMinutes(5), CancellationToken.None)
+				.ConfigureAwait(false);
+			await store.RecordCompletionAsync(
+					match.RequestId, 0, 0, Guid.NewGuid(), claim.ClaimIdentity!, CancellationToken.None)
+				.ConfigureAwait(false);
+		}
+
+		var firstPage = await ListCompletedPageAsync(store, pageNumber: 1, PageSize).ConfigureAwait(false);
+
+		// (1) Kills page-then-filter: that store's page 1 holds the three newest rows, none of them Completed.
+		foreach (var expected in new[] { newerMatch.RequestId, olderMatch.RequestId })
+		{
+			if (!firstPage.Any(r => r.RequestId == expected))
+			{
+				throw new TestFixtureAssertionException(
+					"ListRequestsAsync must draw its page from the FILTERED set. This store returned a page "
+					+ "that omits a matching request while three non-matching requests sort ahead of it, "
+					+ "which is what a store does when it applies the page window before the filter. A "
+					+ "consumer loses matching rows silently once the matching set exceeds one page.");
+			}
+		}
+
+		// (2) Kills a store that ignores pageSize and returns the whole filtered set — without this,
+		// assertion (1) is satisfied for free and proves nothing about the window.
+		if (firstPage.Count > PageSize)
+		{
+			throw new TestFixtureAssertionException(
+				$"ListRequestsAsync returned {firstPage.Count} requests for a pageSize of {PageSize}. The "
+				+ "page window must bound the result, otherwise the filtered-set assertion above holds "
+				+ "trivially for a store that performs no paging at all.");
+		}
+
+		// (3) Kills an offset computed over the unfiltered ordered set: the second page of a two-row
+		// filtered set is empty, and the two pages must not overlap.
+		var secondPage = await ListCompletedPageAsync(store, pageNumber: 2, PageSize).ConfigureAwait(false);
+		if (secondPage.Count != 0)
+		{
+			throw new TestFixtureAssertionException(
+				$"Page 2 of a filtered set holding {PageSize} requests must be empty, but this store "
+				+ "returned " + secondPage.Count.ToString(CultureInfo.InvariantCulture) + ". The offset is "
+				+ "being computed over the unfiltered set.");
+		}
+
+		// (4) Keeps ORDER BY ahead of the window rather than after it.
+		if (firstPage.Count == PageSize
+			&& firstPage[0].RequestId != newerMatch.RequestId)
+		{
+			throw new TestFixtureAssertionException(
+				"ListRequestsAsync must order by RequestedAt descending BEFORE taking the page window. This "
+				+ "store returned the older of two matching requests first, so the page is a window over an "
+				+ "unordered set and its contents depend on the store's physical row order.");
+		}
+
+		ErasureRequest SeedRequestAt(DateTimeOffset requestedAt) => new()
+		{
+			RequestId = GenerateRequestId(),
+			DataSubjectId = $"user-{Guid.NewGuid():N}",
+			IdType = DataSubjectIdType.UserId,
+			Scope = ErasureScope.User,
+			LegalBasis = ErasureLegalBasis.DataSubjectRequest,
+			RequestedBy = "test-admin",
+			RequestedAt = requestedAt
+		};
+	}
+
+	private static Task<IReadOnlyList<ErasureStatus>> ListCompletedPageAsync(
+		IErasureStore store,
+		int pageNumber,
+		int pageSize) =>
+		GetQueryStore(store).ListRequestsAsync(
+			status: ErasureRequestStatus.Completed,
+			tenantId: null,
+			fromDate: null,
+			toDate: null,
+			pageNumber: pageNumber,
+			pageSize: pageSize,
+			CancellationToken.None);
 
 	#endregion
 

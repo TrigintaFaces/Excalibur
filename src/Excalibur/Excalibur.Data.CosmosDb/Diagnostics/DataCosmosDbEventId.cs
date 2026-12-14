@@ -371,6 +371,9 @@ internal static class DataCosmosDbEventId
 	/// <summary>CDC continuation token was no longer valid; the configured recovery strategy reset the position.</summary>
 	public const int CdcStalePositionRecovered = 103509;
 
+	/// <summary>CDC checkpoint store did not advance the offered position, so the processor left its published position where it was.</summary>
+	public const int CdcCheckpointNotAdvanced = 103510;
+
 	// ========================================
 	// 103600-103699: Grant Service
 	// ========================================

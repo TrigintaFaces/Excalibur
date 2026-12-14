@@ -250,8 +250,7 @@ public sealed partial class DataOrchestrationManager : IDataOrchestrationManager
 			await using (var scope = _serviceProvider.CreateAsyncScope())
 			{
 				var processor = factory(scope.ServiceProvider);
-				_ = await processor.RunAsync(request.CompletedCount, request.ProcessedCursor,
-					async (count, cursor, token) =>
+				UpdateCompletedCount checkpoint = async (count, cursor, token) =>
 					{
 						if (await claim.CheckpointAsync(count, cursor, token).ConfigureAwait(false) == 0)
 						{
@@ -262,7 +261,20 @@ public sealed partial class DataOrchestrationManager : IDataOrchestrationManager
 
 						// A record was durably accounted for. That is progress, so the stall clock restarts.
 						deadline.RecordProgress();
-					}, deadline.Token).ConfigureAwait(false);
+					};
+                if (request.BackfillWindow is { } window)
+                {
+                    if (processor is not IBackfillDataProcessor backfillProcessor)
+                    {
+                        throw new InvalidOperationException($"Processor '{request.RecordType}' does not support the persisted backfill window.");
+                    }
+                    _ = await backfillProcessor.RunBackfillAsync(window, request.CompletedCount, request.ProcessedCursor,
+                        checkpoint, deadline.Token).ConfigureAwait(false);
+                }
+                else
+                {
+                    _ = await processor.RunAsync(request.CompletedCount, request.ProcessedCursor, checkpoint, deadline.Token).ConfigureAwait(false);
+                }
 			}
 
 			// Disarm before the post-check, so a timer that fires between the processor returning and this

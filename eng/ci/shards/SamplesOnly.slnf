@@ -2,6 +2,8 @@
   "solution": {
     "path": "..\\..\\..\\Excalibur.sln",
     "projects": [
+      "samples\\09-advanced\\cdc\\SqlServerBackfill\\SqlServerBackfill.csproj",
+      "samples\\10-aot\\CdcBackfillCutover\\CdcBackfillCutover.csproj",
       "samples\\02-event-sourcing\\AggregateHandlers\\AggregateHandlers.csproj",
       "samples\\02-event-sourcing\\TransactionalInline\\TransactionalInline.csproj",
       "samples\\01-getting-started\\DispatchOnly\\Excalibur.DispatchOnly.csproj",

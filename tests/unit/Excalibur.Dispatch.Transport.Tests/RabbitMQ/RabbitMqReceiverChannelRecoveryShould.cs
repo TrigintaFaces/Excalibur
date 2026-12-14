@@ -50,7 +50,7 @@ public sealed class RabbitMqReceiverChannelRecoveryShould
 
 		// Both deliveries carry tag 1. The early one belongs to the closed channel; acknowledging it there fails and
 		// the broker redelivers it. Acknowledging it on the replacement would settle the late one instead.
-		late.Id.ShouldNotBe(early.Id);
+		late.DeliveryId.ShouldNotBe(early.DeliveryId);
 		await receiver.AcknowledgeAsync(early, CancellationToken.None);
 		A.CallTo(() => first.BasicAckAsync(1, false, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
 		A.CallTo(() => second.BasicAckAsync(A<ulong>._, A<bool>._, A<CancellationToken>._)).MustNotHaveHappened();

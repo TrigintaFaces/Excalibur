@@ -1,4 +1,9 @@
 #nullable enable
+Excalibur.Data.BackfillWindow
+Excalibur.Data.BackfillWindow.BackfillWindow(System.Guid operationId, System.DateTimeOffset cutoffUtc, System.DateTimeOffset? fromUtc = null) -> void
+Excalibur.Data.BackfillWindow.CutoffUtc.get -> System.DateTimeOffset
+Excalibur.Data.BackfillWindow.FromUtc.get -> System.DateTimeOffset?
+Excalibur.Data.BackfillWindow.OperationId.get -> System.Guid
 Excalibur.Data.CloudNative.CdcHealthCheckOptions
 Excalibur.Data.CloudNative.CdcHealthCheckOptions.CdcHealthCheckOptions() -> void
 Excalibur.Data.CloudNative.CdcHealthCheckOptions.DegradedInactivityTimeout.get -> System.TimeSpan
@@ -24,8 +29,6 @@ Excalibur.Data.CloudNative.ChangeFeedEventType.Replaced = 3 -> Excalibur.Data.Cl
 Excalibur.Data.CloudNative.ChangeFeedEventType.Updated = 1 -> Excalibur.Data.CloudNative.ChangeFeedEventType
 Excalibur.Data.CloudNative.ChangeFeedOptions
 Excalibur.Data.CloudNative.ChangeFeedOptions.ChangeFeedOptions() -> void
-Excalibur.Data.CloudNative.ChangeFeedOptions.ContinuationToken.get -> string?
-Excalibur.Data.CloudNative.ChangeFeedOptions.ContinuationToken.init -> void
 Excalibur.Data.CloudNative.ChangeFeedOptions.MaxBatchSize.get -> int
 Excalibur.Data.CloudNative.ChangeFeedOptions.MaxBatchSize.init -> void
 Excalibur.Data.CloudNative.ChangeFeedOptions.MaxConsecutiveCheckpointFailures.get -> int
@@ -34,15 +37,6 @@ Excalibur.Data.CloudNative.ChangeFeedOptions.PartitionKeyFilter.get -> Excalibur
 Excalibur.Data.CloudNative.ChangeFeedOptions.PartitionKeyFilter.init -> void
 Excalibur.Data.CloudNative.ChangeFeedOptions.PollingInterval.get -> System.TimeSpan
 Excalibur.Data.CloudNative.ChangeFeedOptions.PollingInterval.init -> void
-Excalibur.Data.CloudNative.ChangeFeedOptions.StartPosition.get -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
-Excalibur.Data.CloudNative.ChangeFeedOptions.StartPosition.init -> void
-Excalibur.Data.CloudNative.ChangeFeedOptions.StartTimestamp.get -> System.DateTimeOffset?
-Excalibur.Data.CloudNative.ChangeFeedOptions.StartTimestamp.init -> void
-Excalibur.Data.CloudNative.ChangeFeedStartPosition
-Excalibur.Data.CloudNative.ChangeFeedStartPosition.Beginning = 0 -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
-Excalibur.Data.CloudNative.ChangeFeedStartPosition.FromContinuationToken = 2 -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
-Excalibur.Data.CloudNative.ChangeFeedStartPosition.FromTimestamp = 3 -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
-Excalibur.Data.CloudNative.ChangeFeedStartPosition.Now = 1 -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
 Excalibur.Data.CloudNative.CloudBatchCreateOperation
 Excalibur.Data.CloudNative.CloudBatchCreateOperation.CloudBatchCreateOperation(string! documentId, object! document) -> void
 Excalibur.Data.CloudNative.CloudBatchCreateOperation.Document.get -> object!
@@ -206,13 +200,10 @@ Excalibur.Data.CloudNative.IChangeFeedEvent<TDocument>.PartitionKey.get -> Excal
 Excalibur.Data.CloudNative.IChangeFeedEvent<TDocument>.SequenceNumber.get -> long
 Excalibur.Data.CloudNative.IChangeFeedEvent<TDocument>.Timestamp.get -> System.DateTimeOffset
 Excalibur.Data.CloudNative.IChangeFeedOptions
-Excalibur.Data.CloudNative.IChangeFeedOptions.ContinuationToken.get -> string?
 Excalibur.Data.CloudNative.IChangeFeedOptions.MaxBatchSize.get -> int
 Excalibur.Data.CloudNative.IChangeFeedOptions.MaxConsecutiveCheckpointFailures.get -> int
 Excalibur.Data.CloudNative.IChangeFeedOptions.PartitionKeyFilter.get -> Excalibur.Data.CloudNative.IPartitionKey?
 Excalibur.Data.CloudNative.IChangeFeedOptions.PollingInterval.get -> System.TimeSpan
-Excalibur.Data.CloudNative.IChangeFeedOptions.StartPosition.get -> Excalibur.Data.CloudNative.ChangeFeedStartPosition
-Excalibur.Data.CloudNative.IChangeFeedOptions.StartTimestamp.get -> System.DateTimeOffset?
 Excalibur.Data.CloudNative.IChangeFeedSubscription<TDocument>
 Excalibur.Data.CloudNative.IChangeFeedSubscription<TDocument>.CheckpointLag.get -> System.TimeSpan?
 Excalibur.Data.CloudNative.IChangeFeedSubscription<TDocument>.IsActive.get -> bool
@@ -414,7 +405,6 @@ Excalibur.Data.Persistence.IPersistenceOptions.ProviderSpecificOptions.get -> Sy
 Excalibur.Data.Persistence.IPersistenceOptions.Validate() -> void
 Excalibur.Data.Persistence.IPersistenceProvider
 Excalibur.Data.Persistence.IPersistenceProvider.GetService(System.Type! serviceType) -> object?
-Excalibur.Data.Persistence.IPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.Persistence.IPersistenceProvider.Name.get -> string!
 Excalibur.Data.Persistence.IPersistenceProvider.ProviderType.get -> string!
 Excalibur.Data.Persistence.IPersistenceProviderConnection
@@ -655,6 +645,5 @@ virtual Excalibur.Data.Db.Dispose(bool disposing) -> void
 virtual Excalibur.Data.Persistence.DelegatingPersistenceProvider.Dispose(bool disposing) -> void
 virtual Excalibur.Data.Persistence.DelegatingPersistenceProvider.DisposeAsync() -> System.Threading.Tasks.ValueTask
 virtual Excalibur.Data.Persistence.DelegatingPersistenceProvider.GetService(System.Type! serviceType) -> object?
-virtual Excalibur.Data.Persistence.DelegatingPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 virtual Excalibur.Data.Persistence.DelegatingPersistenceProvider.Name.get -> string!
 virtual Excalibur.Data.Persistence.DelegatingPersistenceProvider.ProviderType.get -> string!

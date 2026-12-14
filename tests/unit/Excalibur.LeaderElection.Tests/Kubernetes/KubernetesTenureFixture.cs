@@ -64,9 +64,10 @@ internal sealed class KubeTenureFixture : IAsyncDisposable
         Sut.LostLeadership += (_, _) => { Interlocked.Increment(ref Lost); LostSignal.TrySetResult(); };
     }
 
-    internal KubernetesLeaderElection CreateProvider(int maxRetries = 0, TimeSpan? maxRetryDelay = null) => new(Client, "orders", Options.Create(new KubernetesLeaderElectionOptions
+    internal KubernetesLeaderElection CreateProvider(int maxRetries = 0, TimeSpan? maxRetryDelay = null, bool stepDownWhenUnhealthy = true) => new(Client, "orders", Options.Create(new KubernetesLeaderElectionOptions
     { Namespace = "test", LeaseName = "orders", InstanceId = "candidate", LeaseDuration = TimeSpan.FromSeconds(15),
-        RenewInterval = TimeSpan.FromSeconds(5), GracePeriod = TimeSpan.FromSeconds(5), RetryInterval = TimeSpan.FromSeconds(2), MaxRetries = maxRetries, MaxRetryDelay = maxRetryDelay ?? TimeSpan.Zero }), null, Clock);
+        RenewInterval = TimeSpan.FromSeconds(5), GracePeriod = TimeSpan.FromSeconds(5), RetryInterval = TimeSpan.FromSeconds(2), MaxRetries = maxRetries, MaxRetryDelay = maxRetryDelay ?? TimeSpan.Zero,
+        StepDownWhenUnhealthy = stepDownWhenUnhealthy }), null, Clock);
 
     internal async Task StartAsync()
     {

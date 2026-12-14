@@ -110,7 +110,7 @@ public sealed class GrpcCloudEventConformanceTests : CloudEventTransportConforma
 
 		return new TransportReceivedMessage
 		{
-			Id = "grpc-wire-1",
+			DeliveryId = "grpc-wire-1",
 			Body = wire.Body,
 			// Structured mode is identified by its MEDIA TYPE, which this transport carries on the
 			// message envelope rather than among the properties. Dropping it here produces a false RED
@@ -173,7 +173,7 @@ public sealed class GrpcCloudEventConformanceTests : CloudEventTransportConforma
 
 			var wire = new GrpcReceivedMessage
 			{
-				Id = message.Id,
+				Id = message.DeliveryId,
 				// This transport carries the body base64-encoded inside its JSON envelope, so seeding raw
 				// bytes here would produce a decode failure belonging to the fixture rather than the
 				// transport.

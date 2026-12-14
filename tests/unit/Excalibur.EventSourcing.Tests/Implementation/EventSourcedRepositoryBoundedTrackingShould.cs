@@ -109,7 +109,7 @@ public sealed class EventSourcedRepositoryBoundedTrackingShould
 		((IDictionary)trackingMap).Contains("agg-OVERFLOW").ShouldBeFalse();
 	}
 
-	[MessageName("TrackingTestAggregate")]
+	[StreamName("TrackingTestAggregate")]
 	private sealed class TrackingTestAggregate : AggregateRoot
 	{
 		public TrackingTestAggregate()

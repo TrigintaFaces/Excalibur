@@ -209,7 +209,21 @@ public sealed class HandlerTestHarnessShould
 		public bool WasCalled { get; set; }
 	}
 
-	private sealed class TestVoidHandler : IActionHandler<TestVoidAction>
+	// ALL FOUR handlers below implement IInvocableHandler, and it is load-bearing rather than
+	// decorative. They are PRIVATE NESTED types, which the source generator cannot name in generated
+	// code -- generated code is a separate file and C# gives it no way to name a type private to
+	// another type. IInvocableHandler is the framework's own documented escape hatch for exactly this
+	// case, offered by name in the exception these fixtures used to throw.
+	//
+	// Private nesting is kept DELIBERATELY: it is the condition that exercises the generator's skip
+	// path, so widening the visibility would delete the thing under test rather than fix it.
+	//
+	// All four, not just the one the exception named: LocalMessageBus.ValidateInvocationMetadata
+	// reports only the FIRST handler it validates, so fixing the named one surfaces the next
+	// immediately. Measured -- the failure named TestVoidHandler and nine arms in the SIBLING class
+	// DispatchTestHarnessShould were failing, because the harness validates every registered handler
+	// when it builds its provider.
+	private sealed class TestVoidHandler : IActionHandler<TestVoidAction>, IInvocableHandler
 	{
 		public bool Handled { get; private set; }
 
@@ -218,22 +232,60 @@ public sealed class HandlerTestHarnessShould
 			Handled = true;
 			return ValueTask.CompletedTask;
 		}
+
+		public async ValueTask<object?> InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(message);
+			if (message is not TestVoidAction action)
+			{
+				throw new InvalidOperationException($"{nameof(TestVoidHandler)} does not support '{message.GetType()}'.");
+			}
+
+			await HandleAsync(action, context, cancellationToken).ConfigureAwait(false);
+			return null;
+		}
 	}
 
-	private sealed class TestVoidHandlerWithSharedState(SharedState state) : IActionHandler<TestVoidAction>
+	private sealed class TestVoidHandlerWithSharedState(SharedState state) : IActionHandler<TestVoidAction>, IInvocableHandler
 	{
 		public ValueTask HandleAsync(TestVoidAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			state.WasCalled = true;
 			return ValueTask.CompletedTask;
 		}
+
+		public async ValueTask<object?> InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(message);
+			if (message is not TestVoidAction action)
+			{
+				throw new InvalidOperationException($"{nameof(TestVoidHandlerWithSharedState)} does not support '{message.GetType()}'.");
+			}
+
+			await HandleAsync(action, context, cancellationToken).ConfigureAwait(false);
+			return null;
+		}
 	}
 
-	private sealed class TestResultHandler : IActionHandler<TestResultAction, string>
+	private sealed class TestResultHandler : IActionHandler<TestResultAction, string>, IInvocableHandler
 	{
 		public ValueTask<string> HandleAsync(TestResultAction action, IMessageContext context, CancellationToken cancellationToken)
 		{
 			return ValueTask.FromResult("test-result");
+		}
+
+		// Returns the RESULT rather than null: this is the two-parameter handler shape, and an invoker
+		// that discarded the value would make a result-returning handler indistinguishable from a void
+		// one to everything downstream.
+		public async ValueTask<object?> InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(message);
+			if (message is not TestResultAction action)
+			{
+				throw new InvalidOperationException($"{nameof(TestResultHandler)} does not support '{message.GetType()}'.");
+			}
+
+			return await HandleAsync(action, context, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
@@ -247,12 +299,24 @@ public sealed class HandlerTestHarnessShould
 		public string Value => "dep-value";
 	}
 
-	private sealed class TestHandlerWithDep(ITestDependency dependency) : IActionHandler<TestVoidAction>
+	private sealed class TestHandlerWithDep(ITestDependency dependency) : IActionHandler<TestVoidAction>, IInvocableHandler
 	{
 		public ITestDependency Dependency { get; } = dependency;
 
 		public ValueTask HandleAsync(TestVoidAction action, IMessageContext context, CancellationToken cancellationToken)
 			=> ValueTask.CompletedTask;
+
+		public async ValueTask<object?> InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+		{
+			ArgumentNullException.ThrowIfNull(message);
+			if (message is not TestVoidAction action)
+			{
+				throw new InvalidOperationException($"{nameof(TestHandlerWithDep)} does not support '{message.GetType()}'.");
+			}
+
+			await HandleAsync(action, context, cancellationToken).ConfigureAwait(false);
+			return null;
+		}
 	}
 
 	#endregion

@@ -32,18 +32,22 @@ internal sealed class TransactionScopeTransactionService : ITransactionService
 	/// context, and a change made to the execution context inside an async method is undone when that method
 	/// returns: the caller would receive a transaction that was ambient for nobody.
 	/// </remarks>
-	public Task<ITransaction> BeginTransactionAsync(object configuration, CancellationToken cancellationToken)
+	public Task<ITransaction> BeginTransactionAsync(TransactionConfiguration configuration, CancellationToken cancellationToken)
 	{
 		if (cancellationToken.IsCancellationRequested)
 		{
 			return Task.FromCanceled<ITransaction>(cancellationToken);
 		}
 
-		var options = configuration is TransactionMiddleware.TransactionConfiguration requested
-			? new System.Transactions.TransactionOptions { IsolationLevel = requested.IsolationLevel, Timeout = requested.Timeout }
-			: new System.Transactions.TransactionOptions { IsolationLevel = IsolationLevel.ReadCommitted };
+		// The requested values are honoured as given. This previously took an object and fell back to
+		// ReadCommitted whenever the cast missed, which silently discarded the level the host asked for.
+		var options = new System.Transactions.TransactionOptions
+		{
+			IsolationLevel = configuration.IsolationLevel,
+			Timeout = configuration.Timeout,
+		};
 
-		return Task.FromResult<ITransaction>(new ScopeTransaction(options));
+		return Task.FromResult<ITransaction>(new ScopeTransaction(options, configuration.ScopeOption));
 	}
 
 	private sealed class ScopeTransaction : ITransaction
@@ -51,10 +55,15 @@ internal sealed class TransactionScopeTransactionService : ITransactionService
 		private readonly TransactionScope _scope;
 		private volatile bool _disposed;
 
-		public ScopeTransaction(System.Transactions.TransactionOptions options)
+		public ScopeTransaction(System.Transactions.TransactionOptions options, TransactionScopeOption scopeOption)
 		{
-			_scope = new TransactionScope(TransactionScopeOption.Required, options, TransactionScopeAsyncFlowOption.Enabled);
-			Id = System.Transactions.Transaction.Current!.TransactionInformation.LocalIdentifier;
+			_scope = new TransactionScope(scopeOption, options, TransactionScopeAsyncFlowOption.Enabled);
+
+			// Suppress leaves NO ambient transaction, so Transaction.Current is null by design and there is
+			// no local identifier to read. Reading it unconditionally is what made this path unreachable
+			// before the scope option was honoured: the hardcoded Required could never produce a null.
+			Id = System.Transactions.Transaction.Current?.TransactionInformation.LocalIdentifier
+				?? $"suppressed:{Guid.NewGuid():N}";
 		}
 
 		/// <inheritdoc />

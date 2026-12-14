@@ -20,6 +20,305 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking: aggregate stream names and received message identities are explicit
+
+Event-sourced aggregates now declare `[StreamName("existing-category")]` instead of using
+`[MessageName]` or overriding `AggregateType`. `AggregateRoot<TKey>.AggregateType` is no longer virtual.
+**Preserve the exact category already stored in your database:** changing it addresses a different
+stream. The attribute is not inherited; declare a concrete aggregate for each category rather than
+placing it on a constructed generic aggregate. Registration validates the declaration, and repositories
+refuse a factory result or subtype whose category differs from their registered aggregate. Snapshot
+writes also check that the category can be addressed. Diagnostic `DISP010` and its code fix identify
+missing declarations.
+
+`TransportReceivedMessage.Id` is renamed to `DeliveryId`. It identifies a delivery; `MessageId` is the
+stable identity to use for deduplication. `ITransportDeliveryFeature`, available through
+`GetTransportDeliveryFeature()`, exposes these identifiers and broker metadata to handlers. Custom
+`IMessageContext` implementations must report `MessageIdWasAssigned` when they carry an externally
+assigned identity; the default is false, so a framework-generated context identifier cannot silently
+stand in for a producer's message identity.
+
+Broker-derived identities are stable within their cluster/topic incarnation. Use a producer-supplied
+identity when deduplication must survive cluster migration or topic recreation.
+
+Inbox keys now include tenant, message identity and message type. Durable middleware uses the declared
+`[MessageName]`, or `FullName, AssemblyName` when no name is declared, instead of the previous CLR
+`FullName`. **Existing rows under the old handler name are not automatically migrated or matched.**
+Plan the persisted-name migration or drain the old deduplication state before relying on continuity
+across the upgrade, and keep declared message names stable. String, GUID and integral identities are
+supported; arbitrary object `ToString()` values and identities longer than 255 characters do not
+produce a key. Unkeyable messages remain at-least-once and are reported as such.
+
+### Breaking: handlers require compiled invocation registration; CloudEvents has its own package
+
+The framework's managed and Native AOT invokers now require an invocation plan. Register handlers through
+generated discovery, typed `AddActionHandler`, `AddEventHandler` or `AddDocumentHandler` helpers,
+`HandlerInvokerRegistry.RegisterInvoker`, or the supported `IInvocableHandler` capability. Registering
+only a service in DI no longer supplies a reflection-based invocation fallback. The framework checks
+invocation and response contracts before activating a handler, rejects ambiguous matches, and keeps
+the selected invocation and result construction together throughout an asynchronous dispatch.
+
+CloudEvents converters, middleware, options, schema services and JSON metadata move from core Dispatch
+to `Excalibur.Dispatch.CloudEvents`. Add that package and rebuild applications directly using those
+APIs; their namespaces remain unchanged. The 163 shipped API entries moved into the new assembly retain
+their signatures. Core Dispatch no longer brings in the CloudEvents SDK or its serialization metadata.
+
+Generator fixes cover record handlers, inaccessible nested types, nullable responses and multiple
+response contracts. `HND002` reports ambiguous invocation contracts, `HND003` reports a response-less
+handler for an action requiring a response, and `HND004` reports mutable handler instance state.
+
+### Breaking: inbox recovery persists ownership and dead-letter acknowledgement
+
+Retry admission now checks eligibility atomically and returns a GUID ownership token together with the
+recorded failure count. Failure writes must match both, preventing a stale worker from overwriting a
+new owner. Custom `ILeasedInboxStore` and `IInboxStoreAdmin` implementations must implement the new
+retry and recovery operations, including tenant-qualified administrative writes.
+Direct `InboxMiddleware` construction now also requires `ITenantContext` and
+`IOptions<TenantContextOptions>`.
+
+**SQL Server, PostgreSQL and Oracle inbox users must apply `002_AddLeaseToken.sql` and
+`003_AddRecoveryDisposition.sql` from their provider package.** Stop inbox writers and atomic
+outbox/inbox writers while migrating; mixed old and new writers are unsupported.
+
+Recovery still finds due failures and expired processing leases after the retry ceiling is reached.
+Exhausted entries go to dead-letter recovery without invoking the handler again or inventing another
+failure. Entries leave recovery inventory only after `DeadLetterAcknowledged` or `Discarded` is
+persisted. An unknown enqueue acknowledgement remains recoverable and may result in a repeated enqueue;
+this does not make dead-letter delivery exactly-once.
+
+The retry drain's optional deduplication store uses the complete tenant/message/handler key; custom
+stores must preserve it without truncation. After a handler succeeds, the drain's deduplication and
+completion writes use a separate cancellation window bounded by `BatchProcessingTimeout`.
+`WithLightMode()` now actually installs inbox deduplication, and
+`WithPerformanceOptimizations(enableInbox: false)` no longer disables an existing inbox guarantee.
+
+### Breaking: encrypted data and audit envelopes have distinct upgrade requirements
+
+General `EncryptedData` binary writes now carry the `EXCR` prefix, a zero sentinel and frame version 1.
+New readers accept valid legacy unversioned JSON frames, but old readers cannot consume the new writes.
+Quiesce affected activity and upgrade its readers and writers together. Valid legacy EXCR frames do not
+need rewriting solely for the new reader.
+
+**Audit encryption is a separate format.** `AuditLogEncryptionService` now writes envelope v3, retaining
+the key generation and wrapped data key needed to decrypt with wrapping-only key services. Its reader
+rejects audit envelopes v1 and v2. Decrypt those with the version that wrote them, or re-encrypt them
+before switching their reads to this version; the general EXCR compatibility above does not apply.
+
+Elasticsearch encrypted fields retain their wrapped key. SQL Server key escrow retains wrapped-key
+metadata for both encryption layers; apply `013_AddKeyEscrowWrappedDataKey.sql`. Previously written
+wrapping-only escrow rows discarded the wrapped data key and cannot be repaired from that row alone:
+re-escrow from the source key if it is still available. Exported-material rows can retain null values
+in the new columns. In-memory master-key backups now require available exportable key material and
+verify integrity by decrypting and comparing its hash.
+
+### Changed: saga completion cannot discard unfinished compensation
+
+When a declared step throws and its effect is unknown, its compensating action is now owed if one is
+declared. Manual `SagaStepDeclarations.Add` calls now require a `failureEffect` argument; use
+`SagaStepFailureEffect.Unknown` unless failure establishes that no external effect occurred. Declare
+`SagaStepFailureEffect.None` only for that latter case. Compensation must remain
+idempotent and tolerate work that never happened. Failed compensation obligations persist, and later
+passes discharge only the actions that succeed.
+
+`MarkCompleted` and `MarkCompletedAsync` refuse completion while a compensation pass is running or work
+remains owed; use `CanMarkCompleted` when deciding how to handle the result. An interrupted step that
+cannot be resumed or compensated returns `SagaStepsOutcome.Unresumable`, and later deliveries are
+declined until its effect is established. `RecordStepEffectEstablished(stepName, establishedBy)` records
+that finding and permits completion; it does not resume the remaining steps.
+
+### Fixed: Kafka consumers and dead-letter replay preserve outstanding records
+
+The receiver and subscriber share a synchronized consumer session and partition progress. Stopping the
+subscriber no longer closes a consumer still used by the receiver. They compete for records rather
+than each receiving a copy. Configure `MapTopic<T>()` or the matching named `KafkaOptions.Topic`;
+receiving no longer treats a consumer group as a fallback topic.
+
+Dead-letter reads retain isolated records and assignment-scoped receipts. Removal commits only a
+confirmed contiguous prefix in each partition: filtered, malformed, unselected or unsuccessfully
+published records prevent a commit from skipping them. Reading records or statistics does not remove
+them. `RemoveFromDlq = false` republishes while retaining the source. If publication succeeds but source
+removal cannot be confirmed, replay reports failure and warns that retrying can duplicate the copy.
+Imported or stale result objects cannot prove removal. `MaxTrackedRecords`, `MaxRetainedBytes` and
+`MaxRetainedRecordBytes` bound retention; oversized records remain outstanding unless explicitly purged.
+Purging advances the administrative consumer group's offsets, not physical topic deletion.
+
+Use `AddKafkaDeadLetterQueue("exact-transport-name", ...)`, configure that same name and resolve its
+keyed manager. Each named dead-letter manager now has its own reader, writer and matching options. The unnamed overload
+retains unnamed administrative options; an inbound endpoint named `"default"` needs the explicit named
+overload. The dead-letter writer uses matching broker/security options rather than a global business
+producer. It is nontransactional, requests all-replica acknowledgements, and requires confirmed persistence before acknowledging
+the source. Unknown acknowledgements can still leave a copy at the destination.
+
+### Changed: transport admission can reject an envelope before restoring its payload
+
+The standard protected receiver defers payload restoration so malformed CloudEvents, unknown message
+types and tenant refusals can be classified first. A supported standard local composition can also
+prove that a sealed or value message type has no handler before deserialization; custom or uncertain
+compositions continue through normal processing. This is not a general promise that every refusal
+avoids reading the body.
+
+With `MaxConcurrentMessages = 1`, admitted deliveries enter processing and settlement in receive order
+even when preparation finishes out of order. This does not order retries or redeliveries. gRPC receive
+context construction now uses the shared transport context factory, and gRPC and IBM MQ preserve a
+stable wire message identity when one is available.
+
+### Added: coordinated SQL Server CDC and historical backfill
+
+`BackfillWindow` fixes an operation identifier, cutoff and optional lower bound.
+`SqlServerCdcCutoverCoordinator.GetOrCreateAsync` persists that window with an inclusive initial CDC
+position, rejects incompatible reuse and checks retained history for every capture. Configure the
+source commit-clock timezone explicitly; ambiguous local cutoffs are refused. Operation-specific
+checkpoints prevent adopting unrelated progress, and a saved operation checkpoint takes precedence
+over its initial position.
+
+Window-aware processors and handlers apply historical records only when the target is missing,
+returning `Applied` or `AlreadyCovered`. `SqlServerBackfillStore<TRecord>` supplies schema validation,
+coverage checks, atomic missing-only writes and retained deletion markers, so historical replay cannot
+resurrect a row whose deletion is recorded. It refuses ambient transactions. Apply data-processing
+migration `002_AddBackfillWindow.sql` and CDC migration `003_CreateCdcBackfillCutoverSchema.sql` when
+using these features. The cutoff uses CDC commit time; a historical business-date filter remains the
+application's choice and does not create a point-in-time snapshot.
+
+### Breaking: change-feed positions and checkpoint writes report their meaning explicitly
+
+Replace `ChangeFeedOptions.StartPosition`, `StartTimestamp` and `ContinuationToken` with `Position`:
+`ChangeFeedPosition.Beginning`, `.Now`, `.FromTimestamp(instant)` or `.FromContinuation(token)`.
+The default is retained history from `Beginning`. Empty continuation tokens are refused, as are
+nonpositive batch sizes, polling intervals and checkpoint-failure limits. DynamoDB Streams refuses
+timestamp starts instead of silently substituting replay from retained history.
+
+Cosmos DB, DynamoDB, Firestore and MongoDB CDC state-store `SavePositionAsync` now returns
+`CdcPositionSaveOutcome`; custom stores must distinguish an advanced checkpoint from a refused one.
+Cosmos DB, DynamoDB and MongoDB publish confirmed progress only after `Advanced`. PostgreSQL releases
+WAL for `Advanced` or `RefusedAsStale`; contention or an unknown outcome retains it and reports the
+refusal. `IPersistenceProvider.InitializeAsync(options, token)` becomes `InitializeAsync(token)`;
+configure provider options at construction or registration.
+
+### Changed: projection visibility, schema checks and outbox preparation
+
+- `RequireProjectionVisibilityBarrier()` checks for a barrier at startup and before acknowledging
+  each page. An explicitly registered projection processor without
+  `EnableProjectionProcessing` no longer also runs the inline background cursor. Projection contention
+  has its own exception, warning and metric rather than marking projection health as failed; rebuild
+  and recovery refuse unnumbered folds on positioned stores.
+  Direct `ProjectionGenerationReader` construction now takes `IProjectionGenerationStore` instead of
+  `ISubscriptionCheckpointStore`.
+- `AddEventStoreSchemaValidation`, `AddSnapshotStoreSchemaValidation` and `AddOutboxSchemaValidation`
+  optionally check SQL Server/PostgreSQL columns at startup. Known missing columns stop startup with
+  migration guidance. A missing table or failed catalog query logs an error and permits startup, so
+  these probes do not certify that the database is usable. Templates opt into the relevant checks.
+- Encryption decorators retain ordinary outbox preparation capability. In-memory preparation reports
+  `Conflict` for a retained same-tenant row after its receipt expires and `IdentityNotAvailable` for
+  another tenant's row, instead of leaving the caller with an indefinitely unknown outcome.
+- DynamoDB outbox pending-read failures now throw rather than resemble an empty queue; initialization
+  checks table/index readiness, batch publication refuses missing rows, and timestamps use UTC.
+  Marten examines additional candidates when the oldest rows are already owned by another worker.
+- `RequireOutboxDelivery` and SQL Server metapackage `UseOutboxDelivery` expose explicit delivery
+  requirements and validate their registrations.
+
+### Breaking: configuration contracts no longer accept settings they cannot honor
+
+| Surface | Migration and behavior |
+|---|---|
+| Transactions | Implement `ITransactionService.BeginTransactionAsync(TransactionConfiguration, token)` instead of the `object` overload. Replace per-instance transaction properties on command/query/notification bases with `[Transaction(...)]` or host options. `TransactionAttribute.ScopeOption` supports `Required` (the default), `RequiresNew` and `Suppress`. |
+| Leader health | `UpdateHealthAsync` takes read-only metadata and returns `HealthUpdateOutcome`. Check explicitly for `Applied`; `Unknown`, `NotParticipating` and `NotLeader` do not mean publication. Custom implementations must adopt the new signature. |
+| Cache resilience | Removed unread cache-specific failure/window/break/half-open tuning properties. Configure the core `CircuitBreakerOptions` used by the injected policy. Enabled distributed or hybrid caching now refuses startup without `IDistributedCache`; register a provider or choose `CacheMode.Memory`. |
+| Elasticsearch index management | Call parameterless `AddElasticsearchIndexManagement()`. The unused configuration tree is removed; supply index settings, lifecycle, rollover and optimization parameters to the operations that use them. |
+| Elasticsearch metrics | Pass `MetricsOptions` instead of a loose duration-bucket array; use `DurationHistogramBuckets`. Flags now control instrument creation. Document counts are no longer emitted with the default `IncludeDocumentCounts = false`. |
+| Elasticsearch schema evolution | `AutoBackup` now performs a full reindex backup before migration and defaults to true; disable it explicitly to avoid that cost. Disabled tracking refuses history/registration calls but permits comparison and migration. Unsupported `Transform`, `Validate` and `DeleteIndex` operations are removed and unsupported values throw. |
+| Erasure | Rename `EnableAutoDiscovery` to `EnableDataInventoryLookup`; the framework-bound old key is refused at startup. This controls the filing-time summary, not execution-time inventory use. Unsupported `VerificationMethod.HsmAttestation` is removed and its numeric bit is refused rather than reassigned. |
+| Hosting | Replace an explicit `AddDispatch(null)` with `AddDispatch()`. Parameterless and non-null configuration overloads remain available. |
+
+`ErasureStatus.TenantId` is now required and non-null. Custom erasure stores and status construction
+must establish the owning tenant; unresolved ownership reads throw `ErasureStoreNotProvisionedException`.
+The writer-pool `PoolHealth` and `PoolStatistics` types are now internal, with no replacement public
+pool surface. Conformance overrides named `UpdateStatusAsync_NonExistent_ShouldReturnFalse` must be
+renamed to `UpdateStatusAsync_NonExistent_ShouldReportNotFound`.
+
+### Fixed: tenant isolation, health eligibility and prerequisite checks
+
+- In-memory SOC 2 reports are scoped by the ambient tenant for writes, reads, deletion, counts and
+  clearing; an explicit filter only narrows that scope. Erasure retention checks use the request's
+  partition, and a disabled scheduler no longer satisfies shared-retention advancement requirements.
+- Kubernetes retains local unhealthy status even when a follower cannot publish a health annotation.
+  With unhealthy step-down enabled, an unhealthy candidate cannot acquire or publish leadership.
+  In-memory fencing treats a nonpositive counter as no issued token, and a nonpositive advance floor
+  no longer creates one.
+- Tenant middleware ordering checks each middleware's actual message-kind applicability, refusing a
+  reader whose registered tenant establisher is filtered out. Narrow the reader's kinds or widen the
+  establisher's where appropriate.
+- Startup recognizes the declared change-feed outbox capability for Cosmos DB, DynamoDB and Firestore.
+  Dispatch instrumentation also registers previously omitted provider meters and audit tracing.
+
+### Tooling, templates and documentation
+
+- Pin `System.Formats.Cbor`, `System.Text.Json` and `Microsoft.Bcl.Cryptography` to `10.0.16` and refresh
+  dependency lockfiles and third-party notices. The .NET SDK selection permits the latest installed
+  patch in the configured feature band.
+- Kafka worker templates register serialization, inbox handling, named topic/dead-letter options and
+  explicit TLS/development settings. Template CI supplies a Kafka broker, and template validation
+  updates its supported variant matrix.
+- DDL migration validation reports a broken compiler pipe as an inability to evaluate and drops a
+  historical finding only when its subject is provably absent from the current schema.
+- Samples and migration guides cover explicit stream names, SQL Server backfill, provider setup,
+  projection visibility and encryption upgrades. Admission benchmarks and correctness probes state
+  their measured scope without promising a universal throughput improvement.
+
+### Changed: audit-store schema and table names are now checked at startup, and some previously-accepted values are refused
+
+**A schema or table name containing anything other than ASCII letters, digits or an underscore is now rejected
+when the host starts.** The SQL Server and PostgreSQL audit stores compose their statements by placing
+`SchemaName` and `TableName` into a quoted identifier position, and those values were reaching the
+statement unchecked — on SQL Server the schema and table names were not validated at all, and on
+PostgreSQL and the annotation store they were only checked for being non-empty. The new restriction
+rejects quoting delimiters and other punctuation before a statement is composed.
+
+If you have configured an audit schema or table name containing a dot, a space, a hyphen or a quote,
+your host will now fail to start with a message naming the option and the restriction. Remove the
+offending character; an underscore is accepted, so `audit_log` and `audit_events_2026` are valid, and the
+shipped defaults `audit` and `AuditEvents` are unchanged. Supply schema and table as separate option
+values rather than combining them into a dotted name.
+
+The check runs once, while options are validated at startup. Nothing is added to any per-message path.
+
+### Known limitation — integration events from an event-sourced aggregate need a SQL Server or in-memory outbox store
+
+Saving an aggregate that raised an integration event stages it through a capability (`IOutboxPreparer`) that
+only the SQL Server and in-memory outbox stores offer. Over a store that does not offer it the save throws
+`InvalidOperationException` before anything is appended, including under the default staging strategy; beside a
+Cosmos DB, DynamoDB or Firestore outbox, which gives the repository no store at all, the save throws for the
+same reason unless the repository states `OutboxStagingStrategy.Deferred`. Nothing is saved and nothing is lost.
+Earlier 10.x prereleases staged through every store.
+
+Changed in this release: a host whose repository would stage through a store that cannot do this, under an
+explicit strategy or the default one, is refused at start-up instead of at the first save when at least one
+integration event type is registered. Both refusals name the store, the missing capability and the alternatives
+(`Transactional`, or `Deferred`).
+
+### The SQL Server and in-memory outboxes no longer need a header-metadata registration
+
+Both stores offer `IOutboxPreparer` only when they can write a header value by its runtime type, and that
+needed an `OutboxMetadataSerialization` the consumer had to supply — so a host that configured nothing got no
+preparation capability at all. The framework now supplies default header metadata covering the scalar types,
+a nested object and `JsonElement`, so neither store needs a serialization registration. Register
+`OutboxMetadataSerialization` to replace that default when your headers carry your own object types; a header
+value whose type is in neither throws `NotSupportedException` naming the type instead of selecting a
+reflection fallback.
+
+Staging still needs a registered `IPayloadSerializer`, and that one stays yours: the payload is your own
+integration event type, so the framework cannot carry metadata for it, and inferring one at run time is the
+reflection this framework exists to avoid. A host that would stage without one is still refused at start-up.
+That refusal, and the save-time throw behind it, now both name the aggregate and the event type, state that
+nothing was saved, and give the registration line — previously the save-time throw said only that a payload
+serializer was required.
+
+The SQL Server registrations that name no metadata (`AddSqlServerOutboxStore`, `UseSqlServerOutboxStore` and
+the typed-marker overloads) previously resolved to a reflection constructor and so carried
+`[RequiresUnreferencedCode]` and `[RequiresDynamicCode]`. They now take the generated route and those
+annotations are gone: the SQL Server outbox registration surface is publishable with Native AOT.
+
+## [10.0.0-alpha.23] - 2026-12-07
+
 ### Fixed: the inbox no longer runs a handler twice when the caller cancels as the handler returns
 
 **A handler that completed could run again on the next delivery.** The inbox recorded a message's outcome

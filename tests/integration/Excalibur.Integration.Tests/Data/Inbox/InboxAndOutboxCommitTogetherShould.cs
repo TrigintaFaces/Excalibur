@@ -106,7 +106,11 @@ public sealed class InboxAndOutboxCommitTogetherShould : IAsyncLifetime
 			"precondition: the registered SQL Server outbox must offer transactional preparation");
 		var inbox = new InboxMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true }),
-			Inbox(provider), deduplicator: null, NullLogger<InboxMiddleware>.Instance);
+			Inbox(provider),
+			deduplicator: null,
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 		var staging = new OutboxStagingMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new OutboxStagingOptions { Enabled = true }),
 			outbox, new DispatchJsonSerializer(), NullLogger<OutboxStagingMiddleware>.Instance);

@@ -52,4 +52,13 @@ internal static class CdcPostgresEventId
 	/// throughput.
 	/// </summary>
 	public const int CdcConcurrentInvocationSkipped = 102311;
+
+	/// <summary>
+	/// The checkpoint store answered with an outcome that establishes no coverage of the position offered,
+	/// so the replication slot was NOT acknowledged and the write-ahead log below that position is retained.
+	/// The changes are redelivered. Logged at warning because the alternative — acknowledging anyway — lets
+	/// the server discard the only remaining copy of changes the stored checkpoint does not cover, and
+	/// because repeated occurrences accumulate WAL on the server.
+	/// </summary>
+	public const int CdcCheckpointNotDurableSoWalRetained = 102312;
 }

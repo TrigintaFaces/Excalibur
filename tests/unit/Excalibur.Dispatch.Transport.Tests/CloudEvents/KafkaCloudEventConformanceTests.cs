@@ -76,7 +76,7 @@ public sealed class KafkaCloudEventConformanceTests : CloudEventTransportConform
 				Offset = new Offset(0),
 				Message = new Confluent.Kafka.Message<string, byte[]>
 				{
-					Key = message.Id,
+					Key = message.DeliveryId,
 					Value = message.Body.ToArray(),
 					Headers = headers,
 					Timestamp = new Timestamp(DateTimeOffset.UtcNow),
@@ -107,7 +107,7 @@ public sealed class KafkaCloudEventConformanceTests : CloudEventTransportConform
 
 		return new TransportReceivedMessage
 		{
-			Id = "kafka-wire-1",
+			DeliveryId = "kafka-wire-1",
 			Body = Encoding.UTF8.GetBytes(message.Value ?? string.Empty),
 			EnqueuedAt = DateTimeOffset.UtcNow,
 			Properties = properties,
@@ -150,6 +150,7 @@ public sealed class KafkaCloudEventConformanceTests : CloudEventTransportConform
 		// and the rest of the registration is exactly what a consumer gets.
 		_ = services.AddSingleton(consumer);
 		_ = services.AddKafkaTransport(TransportName, _ => { });
+		_ = services.Configure<KafkaOptions>(TransportName, options => options.Topic = "conformance");
 		_ = services.AddCloudEventsForKafka();
 
 		_provider = services.BuildServiceProvider();

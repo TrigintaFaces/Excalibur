@@ -89,4 +89,46 @@ public sealed class KafkaDeadLetterValidateOnStartShould
 		await host.StartAsync();
 		await host.StopAsync();
 	}
+
+	[Theory]
+	[InlineData(0, 8192, 2048)]
+	[InlineData(1, 8192, 1023)]
+	[InlineData(1, 1024, 2048)]
+	public async Task RejectInvalidReplayBudgetsAtStartup(int records, long bytes, int recordBytes)
+	{
+		using var host = BuildHost(services => services.AddKafkaDeadLetterQueue(options =>
+		{
+			options.MaxTrackedRecords = records;
+			options.MaxRetainedBytes = bytes;
+			options.MaxRetainedRecordBytes = recordBytes;
+		}));
+
+		await Should.ThrowAsync<OptionsValidationException>(() => host.StartAsync());
+	}
+
+	[Theory]
+	[InlineData(0)]
+	[InlineData(-1)]
+	[InlineData(2147483648)]
+	public async Task RejectUnboundedOrUnrepresentablePollTimeoutAtStartup(long milliseconds)
+	{
+		using var host = BuildHost(services => services.AddKafkaDeadLetterQueue(options =>
+			options.ConsumeTimeout = TimeSpan.FromMilliseconds(milliseconds)));
+
+		await Should.ThrowAsync<OptionsValidationException>(() => host.StartAsync());
+	}
+
+	[Fact]
+	public async Task AcceptTheMinimumReplayBudgetAtStartup()
+	{
+		using var host = BuildHost(services => services.AddKafkaDeadLetterQueue(options =>
+		{
+			options.MaxTrackedRecords = 1;
+			options.MaxRetainedBytes = 1024;
+			options.MaxRetainedRecordBytes = 1024;
+		}));
+
+		await host.StartAsync();
+		await host.StopAsync();
+	}
 }

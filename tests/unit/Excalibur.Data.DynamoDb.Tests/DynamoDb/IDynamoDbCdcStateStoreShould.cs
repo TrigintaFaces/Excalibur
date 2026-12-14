@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Cdc.DynamoDb;
+using Excalibur.Dispatch;
 
 namespace Excalibur.Data.Tests.DynamoDb;
 
@@ -79,7 +80,11 @@ public sealed class IDynamoDbCdcStateStoreShould
 
 		// Assert
 		method.ShouldNotBeNull();
-		method.ReturnType.ShouldBe(typeof(Task));
+		method.ReturnType.ShouldBe(
+			typeof(Task<CdcPositionSaveOutcome>),
+			"this store's save carries a monotonic guard, so it CAN decline. A plain Task makes 'it refused' "
+			+ "and 'it wrote' the same observation at the confirm site, which then records a shard map the "
+			+ "store does not hold and extends every later position from it.");
 	}
 
 	[Fact]

@@ -118,6 +118,7 @@ Excalibur.Domain.Model.AggregateRoot<TAggregate, TKey>.AggregateRoot(TKey id) ->
 Excalibur.Domain.Model.AggregateRoot<TKey>
 Excalibur.Domain.Model.AggregateRoot<TKey>.AggregateRoot() -> void
 Excalibur.Domain.Model.AggregateRoot<TKey>.AggregateRoot(TKey id) -> void
+Excalibur.Domain.Model.AggregateRoot<TKey>.AggregateType.get -> string!
 Excalibur.Domain.Model.AggregateRoot<TKey>.ApplyEvent(Excalibur.Dispatch.IDomainEvent! eventData) -> void
 Excalibur.Domain.Model.AggregateRoot<TKey>.ETag.get -> string?
 Excalibur.Domain.Model.AggregateRoot<TKey>.ETag.set -> void
@@ -196,6 +197,9 @@ Excalibur.Domain.Model.Snapshot.TenantId.get -> string?
 Excalibur.Domain.Model.Snapshot.TenantId.init -> void
 Excalibur.Domain.Model.Snapshot.Version.get -> long
 Excalibur.Domain.Model.Snapshot.Version.init -> void
+Excalibur.Domain.Model.StreamNameAttribute
+Excalibur.Domain.Model.StreamNameAttribute.Name.get -> string!
+Excalibur.Domain.Model.StreamNameAttribute.StreamNameAttribute(string! name) -> void
 Excalibur.Domain.Model.ValueObjects.Address
 Excalibur.Domain.Model.ValueObjects.Address.Address(string! street, string! city, string! state, string! country, string! postalCode) -> void
 Excalibur.Domain.Model.ValueObjects.Address.City.get -> string!
@@ -235,6 +239,7 @@ abstract Excalibur.Domain.Model.AggregateRoot<TKey>.ApplyEventInternal(Excalibur
 abstract Excalibur.Domain.Model.EntityBase<TKey>.Key.get -> TKey
 abstract Excalibur.Domain.Model.KeyedAggregateRoot<TKey, TBusinessKey>.BusinessKey.get -> TBusinessKey
 abstract Excalibur.Domain.Model.ValueObjects.ValueObjectBase.GetEqualityComponents() -> System.Collections.Generic.IEnumerable<object?>!
+const Excalibur.Domain.Model.StreamNameAttribute.MaxLength = 256 -> int
 override Excalibur.Domain.Model.EntityBase<TKey>.Equals(object? obj) -> bool
 override Excalibur.Domain.Model.EntityBase<TKey>.GetHashCode() -> int
 override Excalibur.Domain.Model.SmartEnum<T>.Equals(object? obj) -> bool
@@ -281,6 +286,8 @@ static Excalibur.Domain.Model.SmartEnum<T>.GetAll() -> System.Collections.Generi
 static Excalibur.Domain.Model.SmartEnum<T>.TryFromId(int id, out T? result) -> bool
 static Excalibur.Domain.Model.SmartEnum<T>.TryFromName(string! name, out T? result) -> bool
 static Excalibur.Domain.Model.Snapshot.Create(string! aggregateId, long version, byte[]! data, string! aggregateType, System.Collections.Generic.IDictionary<string!, object!>? metadata = null) -> Excalibur.Domain.Model.Snapshot!
+static Excalibur.Domain.Model.StreamNameAttribute.GetDeclaredName(System.Type! aggregateType) -> string?
+static Excalibur.Domain.Model.StreamNameAttribute.ThrowIfNotAddressable(string? name, string! paramName) -> void
 static Excalibur.Domain.Model.ValueObjects.Money.AUD(decimal amount) -> Excalibur.Domain.Model.ValueObjects.Money!
 static Excalibur.Domain.Model.ValueObjects.Money.Add(Excalibur.Domain.Model.ValueObjects.Money! left, Excalibur.Domain.Model.ValueObjects.Money! right) -> Excalibur.Domain.Model.ValueObjects.Money!
 static Excalibur.Domain.Model.ValueObjects.Money.CAD(decimal amount) -> Excalibur.Domain.Model.ValueObjects.Money!
@@ -322,7 +329,6 @@ static Microsoft.Extensions.DependencyInjection.ServiceCollectionContextExtensio
 static Microsoft.Extensions.DependencyInjection.ServiceCollectionContextExtensions.TryAddCorrelationId(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ServiceCollectionContextExtensions.TryAddETag(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.ServiceCollectionContextExtensions.TryAddLocalClientAddress(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-virtual Excalibur.Domain.Model.AggregateRoot<TKey>.AggregateType.get -> string!
 virtual Excalibur.Domain.Model.AggregateRoot<TKey>.ApplySnapshot(Excalibur.Domain.Model.ISnapshot! snapshot) -> void
 virtual Excalibur.Domain.Model.AggregateRoot<TKey>.CreateSnapshot() -> Excalibur.Domain.Model.ISnapshot!
 virtual Excalibur.Domain.Model.AggregateRoot<TKey>.LoadFromSnapshot(Excalibur.Domain.Model.ISnapshot! snapshot) -> void

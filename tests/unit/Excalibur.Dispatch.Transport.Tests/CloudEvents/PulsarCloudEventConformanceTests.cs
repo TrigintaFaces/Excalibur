@@ -144,7 +144,7 @@ public sealed class PulsarCloudEventConformanceTests : CloudEventTransportConfor
 
 		return new TransportReceivedMessage
 		{
-			Id = "pulsar-wire-1",
+			DeliveryId = "pulsar-wire-1",
 			Body = wire.Body,
 			// Structured mode is identified by its MEDIA TYPE, and this transport carries that on the
 			// message envelope rather than among the properties. Dropping it here produced a false RED
@@ -215,7 +215,7 @@ public sealed class PulsarCloudEventConformanceTests : CloudEventTransportConfor
 
 		return new TransportReceivedMessage
 		{
-			Id = "pulsar-wire-binary",
+			DeliveryId = "pulsar-wire-binary",
 			Body = body,
 			EnqueuedAt = DateTimeOffset.UtcNow,
 			Properties = properties,

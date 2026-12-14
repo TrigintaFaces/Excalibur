@@ -100,8 +100,12 @@ public sealed class MiddlewareDecompositionAnalyzer : IIncrementalGenerator
 			return null;
 		}
 
-		// Skip abstract, generic, and non-public types
-		if (typeSymbol.IsAbstract || typeSymbol.IsGenericType)
+		// Skip abstract and generic types, and any type the generated metadata cannot name. The
+		// decomposition table emits typeof(MiddlewareTypeFullName), so a private nested middleware --
+		// an ordinary thing to declare for a type used in one place -- would otherwise be emitted as a
+		// name the generated file cannot see, failing the consumer's build with CS0122.
+		if (typeSymbol.IsAbstract || typeSymbol.IsGenericType
+			|| !GeneratorTypeNaming.CanNameType(typeSymbol, semanticModel.Compilation))
 		{
 			return null;
 		}

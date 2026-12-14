@@ -6,6 +6,7 @@ using BenchmarkDotNet.Jobs;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -256,6 +257,7 @@ public class MiddlewareChainBenchmarks
 				}
 			}
 		});
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<TestAction, TestActionHandler>();
 		_ = services.AddTransient<IActionHandler<TestAction>, TestActionHandler>();
 
 		return services.BuildServiceProvider();

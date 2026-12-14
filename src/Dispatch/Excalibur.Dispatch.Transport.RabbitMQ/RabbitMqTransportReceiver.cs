@@ -148,7 +148,7 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 				}
 
 				messages.Add(received);
-				LogMessageReceived(received.Id, Source);
+				LogMessageReceived(received.DeliveryId, Source);
 			}
 
 			return messages;
@@ -175,7 +175,7 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 				using var ackCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 				await delivery.Channel.BasicAckAsync(delivery.Tag, multiple: false, ackCts.Token)
 					.ConfigureAwait(false);
-				LogMessageAcknowledged(message.Id, Source);
+				LogMessageAcknowledged(message.DeliveryId, Source);
 			}
 			else
 			{
@@ -185,7 +185,7 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogAcknowledgeError(message.Id, Source, ex);
+			LogAcknowledgeError(message.DeliveryId, Source, ex);
 			throw CreateSettlementException("acknowledge", message, ex);
 		}
 	}
@@ -215,11 +215,11 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 
 				if (requeue)
 				{
-					LogMessageRejectedRequeue(message.Id, Source, reason ?? "no reason");
+					LogMessageRejectedRequeue(message.DeliveryId, Source, reason ?? "no reason");
 				}
 				else
 				{
-					LogMessageRejected(message.Id, Source, reason ?? "no reason");
+					LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason");
 				}
 			}
 			else
@@ -230,13 +230,13 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogRejectError(message.Id, Source, ex);
+			LogRejectError(message.DeliveryId, Source, ex);
 			throw CreateSettlementException("reject", message, ex);
 		}
 	}
 
 	private static TransportSettlementException CreateSettlementException(string operation, TransportReceivedMessage message, Exception cause) =>
-		new($"Failed to {operation} RabbitMQ message '{message.Id}'.", cause)
+		new($"Failed to {operation} RabbitMQ message '{message.DeliveryId}'.", cause)
 		{
 			TransportName = "RabbitMQ",
 			RedeliveryExpectation = TransportRedeliveryExpectation.Unspecified,
@@ -391,7 +391,7 @@ internal sealed partial class RabbitMqTransportReceiver : ITransportReceiver
 
 		return new TransportReceivedMessage
 		{
-			Id = result.BasicProperties.MessageId ?? receiptHandle,
+			DeliveryId = result.BasicProperties.MessageId ?? receiptHandle,
 			MessageId = RabbitMqDeliveryIdentity.MessageId(result.BasicProperties),
 			Body = result.Body.ToArray(),
 			ContentType = result.BasicProperties.ContentType,

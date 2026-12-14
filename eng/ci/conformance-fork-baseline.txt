@@ -44,9 +44,9 @@ Excalibur.Dispatch.Tests.Conformance:Excalibur.Dispatch.Tests.Conformance.Snapsh
 # fork. Closing these means publishing a kit, not just repointing a deriver.
 # ---------------------------------------------------------------------------------------------
 Excalibur.Dispatch.Middleware.Tests:Excalibur.Dispatch.Middleware.Tests.Resilience.Conformance.CircuitBreakerConformanceBase
-Excalibur.Dispatch.Abstractions.Tests:Excalibur.Dispatch.Tests.EventSourcing.EventSerializerTypeNameRoundTripConformanceTestBase
-Tests.Shared:Tests.Shared.Conformance.Saga.SagaStoreRetentionConformanceTestBase
-Tests.Shared:Tests.Shared.Conformance.Saga.SagaTimeoutStoreConformanceTestBase
+# The saga-retention row is gone from this category because its kit now ships: the retention arms are
+# public virtual members of SagaStoreConformanceTestKit in Excalibur.Testing.Conformance, every provider
+# suite wires them, and the test-tree base is deleted. Same closure shape as the saga-timeout family.
 # Both live in the test tree only; no kit ships for either family (verified: zero shipped types
 # matching their kit name). A consumer writing their own message-bus adapter or transport health
 # checker therefore has no suite to derive, while our own adapters are held to these arms. That is

@@ -1,1 +1,3 @@
 #nullable enable
+*REMOVED*Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

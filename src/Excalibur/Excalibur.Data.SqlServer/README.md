@@ -153,3 +153,31 @@ or unknown declarations cannot authorize future transition-zone first admissions
 captured UTC work retains its existing authority, budget and failure/recovery obligations;
 no row is silently deleted or reinterpreted. Apply explicit administrative repair to future
 configuration after the captured work is settled. The store never applies migration006 itself.
+
+## Missing-only backfill and tombstones
+
+`SqlServerBackfillStore<TRecord>` provides scalar and batch existence checks, committed
+`TryInsertIfMissingAsync` writes, and `MarkDeletedAsync` for targets that retain tombstones in the
+same table as live rows. It is independent of DataProcessing; a consumer handler can adapt its
+Boolean insertion result to `BackfillInsertResult`.
+The helper requires SQL Server 2016 or later for its startup catalog checks.
+
+Construct immutable `SqlServerBackfillColumn<TRecord>` mappings and `SqlServerBackfillOptions<TRecord>`,
+then await `CreateAsync` before starting workers. The factory supplies fresh, closed `SqlConnection`
+instances owned by the helper. Preparation validates the actual schema, including an unfiltered
+unique key containing the complete identity (tenant included), a non-null bit tombstone outside that
+key, compatible parameter metadata, and nullable/defaulted/generated omitted payload columns.
+Enabled DML triggers and unique `IGNORE_DUP_KEY` indexes are rejected because they can suppress or
+undo writes without the outcome required by the helper. Keep the schema stable after preparation.
+
+Batch results preserve order and duplicates using SQL equality, including collation and padding
+semantics. A prior negative existence result never authorizes an overwrite: insertion rechecks the
+key under its own local transaction. Errors and cancellation propagate; ambient transactions are
+not supported by this commit-owning API. Retry an uncertain missing-only insertion safely, but keep
+CDC updates/deletes and uncertain delete retries in source order. Retain tombstones while historical
+records can still arrive. The helper does not provide general CDC ordering or a versioned upsert.
+
+See the [configuration, schema, and handler recipe](https://docs.excalibur-dispatch.dev/docs/patterns/data-processing#reusable-sql-server-target-helper),
+`samples/09-advanced/cdc/SqlServerBackfill` for a standalone consumer, and
+`samples/10-aot/CdcBackfillCutover` for managed/native SQL acceptance. Schema creation is explicit;
+the helper never creates or alters application tables.

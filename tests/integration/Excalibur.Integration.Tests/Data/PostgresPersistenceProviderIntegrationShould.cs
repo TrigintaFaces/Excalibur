@@ -31,12 +31,10 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 		var options = CreateOptions(_fixture.ConnectionString);
 		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
-		// Act - Initialize the provider first (sets _initialized = true)
-		var persistenceOptions = new PostgresPersistenceOptions
-		{
-			ConnectionString = _fixture.ConnectionString
-		};
-		await provider.InitializeAsync(persistenceOptions, CancellationToken.None);
+		// Act - Initialize the provider first (sets _initialized = true). The options came from the
+		// constructor above; the second PostgresPersistenceOptions this arm used to build and pass here
+		// carried the same connection string and was compared by reference and skipped.
+		await provider.InitializeAsync(CancellationToken.None);
 		var isAvailable = provider.IsAvailable;
 
 		// Assert
@@ -132,11 +130,7 @@ public sealed class PostgresPersistenceProviderIntegrationShould
 		using var provider = new PostgresPersistenceProvider(options, NullLogger<PostgresPersistenceProvider>.Instance, new global::Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics(new global::Tests.Shared.Helpers.TestMeterFactory()));
 
 		// Initialize provider first
-		var persistenceOptions = new PostgresPersistenceOptions
-		{
-			ConnectionString = _fixture.ConnectionString
-		};
-		await provider.InitializeAsync(persistenceOptions, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 
 		// Act
 		var metrics = await provider.GetMetricsAsync(CancellationToken.None);

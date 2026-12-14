@@ -63,11 +63,33 @@ public sealed partial class FencingTokenMiddleware(
 	/// <summary>
 	/// The context item key for the fencing token value.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The stored value MUST be a <see cref="long"/>.</b> Write <c>1L</c>, not <c>1</c> — an
+	/// <see cref="int"/> is a different context-item type, and the read is
+	/// <c>GetItem&lt;long&gt;</c>, which yields <c>default(long)</c> rather than converting. A token
+	/// stored as <see cref="int"/> is therefore read as zero and the message is <b>refused</b> as
+	/// carrying a non-positive token, which is the correct outcome for an unfenceable message but
+	/// names a value you did not write.
+	/// </para>
+	/// <para>
+	/// A fencing token is strictly positive. Zero and negative values are refused rather than
+	/// validated, because zero is the one value a provider whose high-water mark is also unset-as-zero
+	/// would admit under a <c>token &gt;= mark</c> comparison.
+	/// </para>
+	/// </remarks>
 	public const string FencingTokenKey = "FencingToken";
 
 	/// <summary>
 	/// The context item key for the fencing resource identifier.
 	/// </summary>
+	/// <remarks>
+	/// The stored value MUST be a <see cref="string"/>, and it must be set whenever
+	/// <see cref="FencingTokenKey"/> is. A message that carries a token without a usable resource
+	/// identifier cannot be validated against anything and is refused: carrying both keys is what
+	/// asserts that the message is fenced, so passing it through unchecked is not the conservative
+	/// option.
+	/// </remarks>
 	public const string FencingResourceIdKey = "FencingResourceId";
 
 	private readonly IFencingTokenProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));

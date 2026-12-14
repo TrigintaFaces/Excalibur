@@ -37,7 +37,7 @@ public sealed class RabbitMqDeliveryIdentityShould
 
 		first.MessageId.ShouldBeNull();
 		redelivery.MessageId.ShouldBeNull();
-		first.Id.ShouldNotBe(redelivery.Id, "Id is the per-delivery correlation value");
+		first.DeliveryId.ShouldNotBe(redelivery.DeliveryId, "DeliveryId is the per-delivery correlation value");
 	}
 
 	[Fact]

@@ -50,6 +50,9 @@ public sealed class StoredEnvelopeGenerationIsReadableByAConsumerShould
 {
 	private const string Plaintext = "ada@example.com";
 	private const string BoundGeneration = "gen-01HQ8Y7V4M3K2P";
+	private const string LegacyEnvelopeBody = """
+		{"Ciphertext":"AQID","KeyId":"legacy-key","KeyVersion":7,"KeyGeneration":"legacy-generation","Algorithm":0,"Iv":"BAUG","FormatVersion":2}
+		""";
 
 	/// <summary>
 	/// The question an auditor asks: given a stored field, which key generation holds it? Answered from the
@@ -63,6 +66,9 @@ public sealed class StoredEnvelopeGenerationIsReadableByAConsumerShould
 		EncryptedFieldBinding.TryReadEnvelope(EmailProperty, stored, out var framed).ShouldBeTrue(
 			"premise of this arm: the framework must have written a readable envelope into the field. If this "
 			+ "fails, the parse below is parsing nothing and proves nothing.");
+		framed.Length.ShouldBeGreaterThan(6);
+		framed[..6].ShouldBe(new byte[] { 0x45, 0x58, 0x43, 0x52, 0x00, 0x01 },
+			"a new field write must identify its framing before the JSON body is parsed");
 
 		EncryptedData.TryParse(framed, out var envelope).ShouldBeTrue(
 			"a stored envelope the framework wrote must parse through the public surface. Without this a "
@@ -74,6 +80,43 @@ public sealed class StoredEnvelopeGenerationIsReadableByAConsumerShould
 			"the generation read back must be the generation the write path bound. This is the value a "
 			+ "destruction ledger is keyed by, so a consumer that reads a different one reports the wrong "
 			+ "subject as erased, or a destroyed subject as live -- and either answer looks authoritative.");
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData(" ")]
+	[InlineData("\t")]
+	[InlineData("\r")]
+	[InlineData("\n")]
+	public void Read_a_permanent_legacy_frame_without_using_the_current_writer(string leadingWhitespace)
+	{
+		// Fixed historical bytes, independent of MagicBytes, WrapEnvelope and the current serializer.
+		var framed = Encoding.UTF8.GetBytes("EXCR" + leadingWhitespace + LegacyEnvelopeBody);
+
+		EncryptedData.TryParse(framed, out var envelope).ShouldBeTrue();
+		envelope.KeyId.ShouldBe("legacy-key");
+		envelope.KeyVersion.ShouldBe(7);
+		envelope.KeyGeneration.ShouldBe("legacy-generation");
+		envelope.Ciphertext.ShouldBe(new byte[] { 1, 2, 3 });
+		envelope.FormatVersion.ShouldBe(2, "the JSON format version remains distinct from the framing version");
+	}
+
+	[Theory]
+	[InlineData("unknown version")]
+	[InlineData("missing version")]
+	[InlineData("missing body")]
+	public void Refuse_an_unsupported_or_incomplete_marked_frame_without_throwing(string shape)
+	{
+		byte[] framed = shape switch
+		{
+			"unknown version" => [0x45, 0x58, 0x43, 0x52, 0x00, 0xFF, .. Encoding.UTF8.GetBytes(LegacyEnvelopeBody)],
+			"missing version" => [0x45, 0x58, 0x43, 0x52, 0x00],
+			_ => [0x45, 0x58, 0x43, 0x52, 0x00, 0x01],
+		};
+
+		EncryptedData.IsFieldEncrypted(framed).ShouldBeTrue("marked malformed data must not become plaintext");
+		EncryptedData.TryParse(framed, out var envelope).ShouldBeFalse();
+		envelope.ShouldBeNull();
 	}
 
 	/// <summary>

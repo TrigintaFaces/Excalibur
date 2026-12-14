@@ -146,6 +146,7 @@ public sealed class ScopedHandlerResolutionShould
 		using var provider = BuildProvider(services =>
 		{
 			_ = services.AddSingleton(tracker);
+			Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TransientWithScopedDepQuery, TransientWithScopedDepHandler, string>();
 			_ = services.AddTransient<IActionHandler<TransientWithScopedDepQuery, string>, TransientWithScopedDepHandler>();
 		});
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
@@ -188,6 +189,9 @@ public sealed class ScopedHandlerResolutionShould
 		_ = services.AddScoped<ScopedDependency>();
 
 		// Scoped handlers (the captive-dependency case).
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ScopedQuery, ScopedQueryHandler, string>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ScopedCommand, ScopedCommandHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TransientQuery, TransientQueryHandler, string>();
 		_ = services.AddScoped<IActionHandler<ScopedQuery, string>, ScopedQueryHandler>();
 		_ = services.AddScoped<IActionHandler<ScopedCommand>, ScopedCommandHandler>();
 

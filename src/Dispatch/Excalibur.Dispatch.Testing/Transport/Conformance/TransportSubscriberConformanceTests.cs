@@ -45,7 +45,7 @@ public abstract class TransportSubscriberConformanceTests
 	protected static TransportReceivedMessage CreateTestMessage(string body, string? id = null) =>
 		new()
 		{
-			Id = id ?? Guid.NewGuid().ToString(),
+			DeliveryId = id ?? Guid.NewGuid().ToString(),
 			Body = Encoding.UTF8.GetBytes(body),
 			ContentType = "text/plain",
 			EnqueuedAt = DateTimeOffset.UtcNow,

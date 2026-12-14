@@ -46,8 +46,26 @@ public sealed class InboxPrerequisiteValidatorShould
 		// silently degrades the exactly-once guard), so a properly-registered store must be claimable.
 		var services = new ServiceCollection();
 		_ = services.AddExcaliburInbox(_ => { });
+
+		// The fake declares BOTH claim and lease capability. Claim alone is no longer a legal default:
+		// the validator refuses a claim-only store with nothing draining it, because on the claim
+		// protocol a claim is refused for an entry in ANY state (a failed one included) and retry is
+		// reachable only through the drain -- so a handler failure strands the message permanently and
+		// every later redelivery is refused against the row left behind. A LEASING store does not need
+		// the drain, which is why adding lease capability satisfies the validator legitimately rather
+		// than by relaxing it.
+		//
+		// Lease capability is the right way to satisfy it HERE because this arm's subject is KEYED DI
+		// RESOLUTION, not drain policy. Drain policy has its own safety and liveness arms in
+		// Excalibur.Data.Tests/Configuration/InboxPrerequisiteValidatorShould
+		// (Throw_AtHostStart_WhenNothingDrainsTheInbox_AndTheStoreCannotLease and
+		// StartClean_WhenAClaimOnlyStoreHasADrain). Registering a drain here would duplicate those and
+		// pull this project's dependency on the package that ships it.
 		services.AddKeyedSingleton<IInboxStore>(
-			"default", (_, _) => A.Fake<IInboxStore>(options => options.Implements<IClaimableInboxStore>()));
+			"default",
+			(_, _) => A.Fake<IInboxStore>(options => options
+				.Implements<IClaimableInboxStore>()
+				.Implements<ILeasedInboxStore>()));
 
 		using var provider = services.BuildServiceProvider(validateScopes: false);
 		var validator = provider.GetServices<IHostedService>()

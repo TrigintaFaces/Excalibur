@@ -134,7 +134,7 @@ services.AddMonitoredResilientElasticsearchServices(configuration);
 ### Index Management
 
 ```csharp
-services.AddElasticsearchIndexManagement(configuration);
+services.AddElasticsearchIndexManagement();
 ```
 
 ### Projection Store

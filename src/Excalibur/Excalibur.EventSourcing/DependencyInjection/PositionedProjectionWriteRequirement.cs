@@ -34,6 +34,18 @@ internal interface IPositionedProjectionProbe
 	/// <summary>Waits for the store's configured query visibility, including replayed or skipped folds.</summary>
 	Task EnsureVisibleAsync(IServiceProvider services, CancellationToken cancellationToken);
 
+	/// <summary>
+	/// Whether the store this projection resolves to presents a read-visibility barrier.
+	/// </summary>
+	/// <param name="services">The provider, resolved exactly as the apply path resolves it.</param>
+	/// <returns><see langword="true"/> when a barrier is reachable.</returns>
+	/// <remarks>
+	/// Asked at composition time so the refusal names every projection at once. It answers for the
+	/// tenant ambient at the moment it is called, which is why it does not replace the per-call check:
+	/// a sharded store re-resolves its capabilities per call, so the set this sees can grow afterwards.
+	/// </remarks>
+	bool HasVisibilityBarrier(IServiceProvider services);
+
 	/// <summary>Gets the provider's configured target identity within the consumer subscription scope.</summary>
 	string? GetDestinationIdentity(IServiceProvider services);
 
@@ -98,17 +110,78 @@ internal sealed class PositionedProjectionProbe<TProjection> : IPositionedProjec
     }
 
 	/// <inheritdoc />
+	public bool HasVisibilityBarrier(IServiceProvider services)
+	{
+		ArgumentNullException.ThrowIfNull(services);
+
+		var store = services.GetService<IProjectionStore<TProjection>>();
+		return store?.GetService(typeof(IProjectionVisibilityBarrier)) is IProjectionVisibilityBarrier;
+	}
+
+	/// <inheritdoc />
 	public Task EnsureVisibleAsync(IServiceProvider services, CancellationToken cancellationToken)
 	{
 		var store = services.GetRequiredService<IProjectionStore<TProjection>>();
-		if (store.GetService(typeof(IProjectionVisibilityBarrier)) is not IProjectionVisibilityBarrier barrier) { return Task.CompletedTask; }
+		if (store.GetService(typeof(IProjectionVisibilityBarrier)) is not IProjectionVisibilityBarrier barrier)
+		{
+			// ABSENCE IS NOT AN ABSENT WAIT -- IT IS AN UNMET PRECONDITION, and whether that is a defect
+			// is the CONSUMER'S statement rather than the store's. A store option says what the store can
+			// do; only the registration says what this projection path requires. So the two cases are
+			// separated here instead of being collapsed into one completed task:
+			//
+			//   declared required  -> refuse. The caller is about to acknowledge a page -- advance the
+			//                         checkpoint -- over folds that are committed but not yet observable
+			//                         at the surface the consumer queries. Nothing downstream ever learns,
+			//                         which is what makes it the silent class rather than merely a bug.
+			//   not declared       -> proceed. This is the ONLY correct answer for an immediately
+			//                         consistent store, where a committed write is already readable by the
+			//                         primary-key read the apply path performs and there is no window to
+			//                         close. Refusing here would refuse every relational, document and
+			//                         in-memory host in the product.
+			//
+			// Deliberately NOT inferred from the store: a store that cannot name the write-set it made
+			// visible cannot be trusted to answer this, and a value a store can assert for free is not a
+			// guarantee. See the sibling gate on the positioned-write axis in this file, which refuses the
+			// same class of absence -- that axis is required by the apply path itself, this one by the
+			// consumer, and that is the whole difference between them.
+			return services.GetService<ProjectionVisibilityRequirement>() is null
+				? Task.CompletedTask
+				: Task.FromException(VisibilityUnavailable());
+		}
         return services.GetService<ProjectionCapacity>() is { } capacity
             ? capacity.ExecuteStoreAsync(store, ProjectionCapacityKind.Write, async token =>
                 { await barrier.EnsureVisibleAsync(token).ConfigureAwait(false); return true; }, cancellationToken).AsTask()
             : barrier.EnsureVisibleAsync(cancellationToken);
 	}
 
+	private InvalidOperationException VisibilityUnavailable() =>
+		new($"Projection '{ProjectionTypeName}' is registered as requiring a read-visibility barrier, but "
+			+ "the store it resolves to presents none, so this process cannot establish that the folds it "
+			+ "just committed are observable to a reader. Acknowledging the page would advance the "
+			+ "checkpoint over writes a consumer cannot yet see, and nothing downstream would report it. "
+			+ "The page is therefore not acknowledged and will be redelivered. Either use a store that "
+			+ "provides the barrier -- a search-backed store exposes one once its write-visibility or "
+			+ "checkpoint-visibility option is enabled -- or stop declaring the requirement for this "
+			+ "projection, which accepts that a reader may lag the checkpoint.");
 }
+
+/// <summary>
+/// Marks that registered projections must be able to establish read visibility before a page is
+/// acknowledged.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Presence of this registration is the consumer's declaration, and absence is not a weaker version of
+/// it. An immediately consistent store satisfies read-your-writes already, so most hosts neither need
+/// this nor should pay for it; a store with an asynchronous refresh window does not, and there the
+/// declaration converts a silent acknowledgement into a refusal that names what to change.
+/// </para>
+/// <para>
+/// Declared by registration rather than by an option defaulting to on, so a host that says nothing keeps
+/// the behaviour it already had.
+/// </para>
+/// </remarks>
+internal sealed class ProjectionVisibilityRequirement;
 
 /// <summary>
 /// Additional opt-in startup guard that probes registered projection stores for positioned writes.
@@ -144,6 +217,20 @@ internal sealed class PositionedProjectionWriteValidator : IHostedService, IStar
 	public void Validate()
 	{
 		var unpositioned = new List<string>();
+		var unobservable = new List<string>();
+
+		// VISIBILITY IS CHECKED HERE **AS WELL AS** PER CALL, and neither check covers the other's
+		// population -- which is why both exist rather than one replacing the other.
+		//
+		//   this check   quantifies over every REGISTERED projection, before any page is acknowledged, so
+		//                a misconfigured host is refused at startup naming all of them at once instead of
+		//                faulting one page at a time.
+		//   the per-call check  quantifies over the store resolved FOR THIS CALL. A sharded store
+		//                re-resolves its capabilities from ambient tenant state, so a tenant onboarded
+		//                after startup can route to a shard this check never saw. A startup-only guard
+		//                over a set that grows afterwards does not give a weak guarantee; it gives the
+		//                APPEARANCE of one.
+		var visibilityRequired = _services.GetService<ProjectionVisibilityRequirement>() is not null;
 
 		foreach (var probe in _services.GetServices<IPositionedProjectionProbe>())
 		{
@@ -151,6 +238,24 @@ internal sealed class PositionedProjectionWriteValidator : IHostedService, IStar
 			{
 				unpositioned.Add(probe.ProjectionTypeName);
 			}
+
+			if (visibilityRequired && !probe.HasVisibilityBarrier(_services))
+			{
+				unobservable.Add(probe.ProjectionTypeName);
+			}
+		}
+
+		if (unobservable.Count > 0)
+		{
+			throw new InvalidOperationException(
+				"A read-visibility barrier is required, but these projections resolve to a store that "
+				+ "presents none: "
+				+ string.Join(", ", unobservable)
+				+ ". A processor acknowledging a page advances its checkpoint over folds it has committed, "
+				+ "so without the barrier a reader can be told a position is applied while the writes "
+				+ "below it are not yet observable -- and nothing downstream reports the difference. Use a "
+				+ "store that provides the barrier, or stop requiring it for these projections, which "
+				+ "accepts that a reader may lag the checkpoint.");
 		}
 
 		if (unpositioned.Count == 0)

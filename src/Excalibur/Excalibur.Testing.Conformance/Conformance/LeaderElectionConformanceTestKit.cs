@@ -87,6 +87,18 @@ public abstract class LeaderElectionConformanceTestKit : ConformanceTestKit
 	protected virtual TimeSpan ContentionSettleWindow => TimeSpan.FromSeconds(1);
 
 	/// <summary>
+	/// Gets how long a suspended candidate is observed before its suspension is accepted as holding.
+	/// </summary>
+	/// <value>The observation window for the health-suspension arm.</value>
+	/// <remarks>
+	/// Must exceed the provider's acquisition retry interval, or the arm concludes suspension from a
+	/// candidate that had simply not retried yet — the shape that makes a negative arm vacuous. It also
+	/// bounds the positive half (a candidate that reports healthy must compete again), so a provider whose
+	/// retry is slower than this raises it rather than overriding one side.
+	/// </remarks>
+	protected virtual TimeSpan HealthSuspensionObservationWindow => TimeSpan.FromSeconds(5);
+
+	/// <summary>
 	/// Gets the number of candidates started simultaneously by the concurrent-contention arm.
 	/// </summary>
 	/// <value>The candidate count; must be at least two for the arm to contend at all.</value>
@@ -1056,4 +1068,381 @@ public abstract class LeaderElectionConformanceTestKit : ConformanceTestKit
 
 	#endregion Property Tests
 
+	#region Health Reporting Tests
+
+	// Health reporting is an OPTIONAL capability of a leader election. An implementation that also
+	// implements IHealthBasedLeaderElection publishes candidate health; one that does not is still fully
+	// conforming, so each arm below is gated.
+	//
+	// THE GATE IS A TYPE TEST ON THE INSTANCE THE SUITE'S OWN FACTORY RETURNED, never a flag a suite
+	// declares. An implementation that genuinely provides the capability therefore cannot opt out of these
+	// arms, and one that does not cannot be mis-declared as providing it. A boolean override would
+	// reintroduce exactly that: a suite would decline by writing nothing at all.
+	//
+	// WHAT THESE ARMS DELIBERATELY DO NOT ASSERT is a single outcome per lifecycle state. Implementations
+	// legitimately differ on what a report DOES: where health is keyed by candidate it can be recorded for
+	// a candidate that never started, and where health lives inside the leadership record only the holder
+	// of leadership can publish at all. Requiring one outcome would fail a conforming implementation for
+	// something the contract never asked of it. What is asserted instead are the properties every
+	// implementation must satisfy.
+
+	/// <summary>
+	/// Verifies that a health report never answers <see cref="HealthUpdateOutcome.Unknown"/>, in any lifecycle state.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// <see cref="HealthUpdateOutcome.Unknown"/> is the zero value and exists so that a default-constructed
+	/// or lazily-faked result cannot read as success. No implementation may produce it: doing so means a
+	/// code path returned without deciding what it did, and the caller cannot tell a published record from
+	/// a declined one — which is the single observation this enum exists to split in two.
+	/// </para>
+	/// <para>
+	/// This is the arm that catches a refusal path added later with no outcome assigned, so it is checked
+	/// in all three lifecycle states rather than only while running.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState()
+	{
+		await ResetDataAsync().ConfigureAwait(false);
+
+		var resourceName = GenerateResourceName();
+		var election = CreateElection(resourceName, candidateId: null);
+
+		try
+		{
+			if (election is not IHealthBasedLeaderElection health)
+			{
+				SkipArm(
+					nameof(UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState),
+					typeof(IHealthBasedLeaderElection),
+					"The election does not publish candidate health, so it has no health outcome to report.");
+				return;
+			}
+
+			RecordArmExecuted(nameof(UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState));
+
+			await RequireDecidedOutcomeAsync(health, "a candidate that has never started").ConfigureAwait(false);
+
+			await election.StartAsync(CancellationToken.None).ConfigureAwait(false);
+			await RequireDecidedOutcomeAsync(health, "a running candidate").ConfigureAwait(false);
+
+			await election.StopAsync(CancellationToken.None).ConfigureAwait(false);
+			await RequireDecidedOutcomeAsync(health, "a stopped candidate").ConfigureAwait(false);
+		}
+		finally
+		{
+			await StopAndDisposeAsync(election).ConfigureAwait(false);
+		}
+	}
+
+	/// <summary>
+	/// Verifies that <see cref="HealthUpdateOutcome.Applied"/> means the report itself is observable.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// The liveness half of the outcome contract, and the arm that fails when an implementation answers
+	/// <see cref="HealthUpdateOutcome.Applied"/> without publishing anything. Asserting only that refusals
+	/// are reported honestly would be satisfied by an implementation that refuses everything; this is what
+	/// makes <see cref="HealthUpdateOutcome.Applied"/> mean something.
+	/// </para>
+	/// <para>
+	/// <b>It asserts the report's own metadata, not merely that the candidate is present.</b> Presence is a
+	/// proxy: a candidate can already be observable from starting the election, so "this candidate is
+	/// known" is true whether or not the report published anything — an implementation returning
+	/// <see cref="HealthUpdateOutcome.Applied"/> while skipping its write passes a presence check. A value
+	/// only this call could have produced is the requirement.
+	/// </para>
+	/// <para>
+	/// Scoped to what <see cref="IHealthBasedLeaderElection.GetCandidateHealthAsync"/> promises: an
+	/// implementation that declines the report is not held to this, because there the report genuinely was
+	/// not published.
+	/// </para>
+	/// <para>
+	/// The mutant that reddens this arm: return <see cref="HealthUpdateOutcome.Applied"/> from the
+	/// publishing path without performing the write. Re-run it before trusting this paragraph.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateHealth_AppliedShouldMeanTheReportIsObservable()
+	{
+		await ResetDataAsync().ConfigureAwait(false);
+
+		var resourceName = GenerateResourceName();
+		var election = CreateElection(resourceName, candidateId: null);
+
+		try
+		{
+			if (election is not IHealthBasedLeaderElection health)
+			{
+				SkipArm(
+					nameof(UpdateHealth_AppliedShouldMeanTheReportIsObservable),
+					typeof(IHealthBasedLeaderElection),
+					"The election does not publish candidate health, so there is no published report to observe.");
+				return;
+			}
+
+			RecordArmExecuted(nameof(UpdateHealth_AppliedShouldMeanTheReportIsObservable));
+
+			// A value only THIS call could have produced, so a candidate already observable from StartAsync
+			// cannot satisfy the arm.
+			var probe = $"probe-{Guid.NewGuid():N}";
+			var metadata = new Dictionary<string, string>(StringComparer.Ordinal)
+			{
+				["conformance_probe"] = probe,
+			};
+
+			await election.StartAsync(CancellationToken.None).ConfigureAwait(false);
+
+			var outcome = await health.UpdateHealthAsync(true, metadata, CancellationToken.None).ConfigureAwait(false);
+
+			if (outcome != HealthUpdateOutcome.Applied)
+			{
+				SkipArm(
+					nameof(UpdateHealth_AppliedShouldMeanTheReportIsObservable),
+					typeof(IHealthBasedLeaderElection),
+					$"The election declined the report with {outcome}, which is a conforming answer, so nothing "
+					+ "was published for this arm to observe.");
+				return;
+			}
+
+			// Poll: an implementation whose read is ordered through a separately maintained index can omit a
+			// just-written record for a brief interval without having lost it.
+			var candidates = await ReadUntilAsync(
+				health.GetCandidateHealthAsync,
+				observed => observed.Any(candidate => CarriesProbe(candidate, election.CandidateId, probe)),
+				EventTimeout,
+				CancellationToken.None).ConfigureAwait(false);
+
+			var mine = candidates.FirstOrDefault(
+				candidate => string.Equals(candidate.CandidateId, election.CandidateId, StringComparison.Ordinal))
+				?? throw new TestFixtureAssertionException(
+					$"The election answered {nameof(HealthUpdateOutcome.Applied)}, which means the report was "
+					+ "published and is observable, but this candidate is absent from the observable health. A "
+					+ "caller that reads the fleet to decide whether to drain cannot tell that from a report "
+					+ "that was never written.");
+
+			if (!CarriesProbe(mine, election.CandidateId, probe))
+			{
+				throw new TestFixtureAssertionException(
+					$"The election answered {nameof(HealthUpdateOutcome.Applied)} and this candidate is "
+					+ "observable, but the observable record does not carry the metadata this report supplied. "
+					+ $"{nameof(HealthUpdateOutcome.Applied)} must mean THIS report was published, not merely "
+					+ "that the candidate is known — otherwise an implementation that never writes passes by "
+					+ "being known from StartAsync alone.");
+			}
+		}
+		finally
+		{
+			await StopAndDisposeAsync(election).ConfigureAwait(false);
+		}
+	}
+
+	/// <summary>
+	/// Verifies that a disposed election throws <see cref="ObjectDisposedException"/> from a health report.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// A disposed election has shut down every mechanism that could publish health, so a report made
+	/// against it cannot be applied and cannot be honestly declined either —
+	/// <see cref="HealthUpdateOutcome.NotParticipating"/> says a candidacy exists and has nothing to
+	/// publish against, where disposal says the object is gone. Disposal is the one state the enum does not
+	/// describe, which is why it is signalled by the exception the framework uses everywhere else for a
+	/// call on a disposed object.
+	/// </para>
+	/// <para>
+	/// <b>Why this matters to a consumer rather than only to an implementer.</b> A health probe loop is
+	/// normally written to exit on disposal — <c>catch (ObjectDisposedException) { break; }</c>. An
+	/// implementation that answers an outcome after disposal leaves that exit arm unreachable, so the loop
+	/// spins for the rest of the process's life while reporting health for an election that no longer
+	/// exists.
+	/// </para>
+	/// <para>
+	/// The arm runs against an election it creates and disposes itself, so no shared fixture state is
+	/// affected.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateHealth_AfterDispose_ShouldThrowObjectDisposed()
+	{
+		await ResetDataAsync().ConfigureAwait(false);
+
+		var resourceName = GenerateResourceName();
+		var election = CreateElection(resourceName, candidateId: null);
+		var disposed = false;
+
+		try
+		{
+			if (election is not IHealthBasedLeaderElection health)
+			{
+				SkipArm(
+					nameof(UpdateHealth_AfterDispose_ShouldThrowObjectDisposed),
+					typeof(IHealthBasedLeaderElection),
+					"The election does not publish candidate health, so it has no health report to refuse.");
+				return;
+			}
+
+			RecordArmExecuted(nameof(UpdateHealth_AfterDispose_ShouldThrowObjectDisposed));
+
+			await election.StartAsync(CancellationToken.None).ConfigureAwait(false);
+
+			await StopAndDisposeAsync(election).ConfigureAwait(false);
+			disposed = true;
+
+			HealthUpdateOutcome? answered = null;
+
+			try
+			{
+				answered = await health.UpdateHealthAsync(true, metadata: null, CancellationToken.None)
+					.ConfigureAwait(false);
+			}
+			catch (ObjectDisposedException)
+			{
+				return;
+			}
+
+			throw new TestFixtureAssertionException(
+				$"A disposed election answered {answered} from a health report instead of throwing "
+				+ $"{nameof(ObjectDisposedException)}. A probe loop that exits on that exception never exits, "
+				+ "and keeps reporting health for an election whose publishing path has been shut down.");
+		}
+		finally
+		{
+			if (!disposed)
+			{
+				await StopAndDisposeAsync(election).ConfigureAwait(false);
+			}
+		}
+	}
+
+	/// <summary>
+	/// Verifies that an unhealthy candidate stays out of the election until it reports healthy again.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// <see cref="IHealthBasedLeaderElection.UpdateHealthAsync"/> promises that reporting unhealthy
+	/// "releases it and suspends this candidate," and that "the suspension ends at the next report of
+	/// true." Releasing without suspending satisfies the first clause and breaks the second: one retry
+	/// interval later the candidate competes again, wins the lease nobody else took, and resumes the
+	/// leader-only work its operator just declared it unfit for. The only external symptom is leadership
+	/// flapping, which is why this needs an arm rather than a reviewer.
+	/// </para>
+	/// <para>
+	/// <b>Both halves are asserted, because each alone admits a broken provider.</b> Asserting only the
+	/// safety half is satisfied by a provider that suspends permanently and can never lead again after one
+	/// bad probe — the more damaging of the two failures, since a pod that recovers is supposed to resume
+	/// carrying work. Asserting only the liveness half is satisfied by a provider that never suspended.
+	/// </para>
+	/// <para>
+	/// The candidate holds real leadership before the report, so the state under test is a lease record
+	/// that EXISTS and has been released, not an absent one. An arm starting from an unheld resource could
+	/// not tell a suspended candidate from an unsuspended one, because neither holds anything on the first
+	/// pass.
+	/// </para>
+	/// <para>
+	/// A provider that keeps leadership through the report is not configured to step down, which the
+	/// contract permits — the promise is scoped to "a provider configured to step down when unhealthy" —
+	/// so the arm skips rather than failing it.
+	/// </para>
+	/// <para>
+	/// The mutant that reddens this arm: release leadership on an unhealthy report without recording that
+	/// the candidate is unhealthy, so the acquisition loop competes again on its next pass. Re-run it
+	/// before trusting this paragraph.
+	/// </para>
+	/// </remarks>
+	public virtual async Task UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy()
+	{
+		await ResetDataAsync().ConfigureAwait(false);
+
+		var resourceName = GenerateResourceName();
+		var election = CreateElection(resourceName, candidateId: null);
+
+		try
+		{
+			if (election is not IHealthBasedLeaderElection health)
+			{
+				SkipArm(
+					nameof(UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy),
+					typeof(IHealthBasedLeaderElection),
+					"The election does not accept candidate health, so it has no suspension to observe.");
+				return;
+			}
+
+			RecordArmExecuted(nameof(UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy));
+
+			await election.StartAsync(CancellationToken.None).ConfigureAwait(false);
+			await AwaitLeadershipAsync(election,
+					"The suspension is only observable on a candidate that actually held leadership.")
+				.ConfigureAwait(false);
+
+			_ = await health.UpdateHealthAsync(false, metadata: null, CancellationToken.None).ConfigureAwait(false);
+
+			if (!await WaitUntilAsync(() => !election.IsLeader, EventTimeout).ConfigureAwait(false))
+			{
+				SkipArm(
+					nameof(UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy),
+					typeof(IHealthBasedLeaderElection),
+					"The election kept leadership through an unhealthy report, so it is not configured to "
+					+ "step down and there is no suspension for this arm to observe.");
+				return;
+			}
+
+			// The safety half. Spent in full on every run: the arm is proving something does NOT happen.
+			if (await WaitUntilAsync(() => election.IsLeader, HealthSuspensionObservationWindow).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException(
+					$"'{election.CandidateId}' reported unhealthy, released leadership, and took it back "
+					+ $"within {HealthSuspensionObservationWindow} without ever reporting healthy again. "
+					+ "Releasing is only half of stepping down: a candidate that competes again on the next "
+					+ "retry resumes running the leader-only work its operator declared it unfit for, and "
+					+ "flaps for as long as it stays unhealthy. Record the unhealthy report and gate "
+					+ "acquisition on it, not only the release.");
+			}
+
+			// The liveness half. Without it, a provider that suspends permanently passes.
+			_ = await health.UpdateHealthAsync(true, metadata: null, CancellationToken.None).ConfigureAwait(false);
+
+			if (!await WaitUntilAsync(() => election.IsLeader, HealthSuspensionObservationWindow).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException(
+					$"'{election.CandidateId}' reported healthy again and did not acquire leadership within "
+					+ $"{HealthSuspensionObservationWindow}, with no other candidate competing for it. The "
+					+ "suspension must end at the next report of true; a candidate that can never lead "
+					+ "again after one bad probe is worse than one that never suspended. Note that a "
+					+ "provider which can publish health only as the leader must still clear the suspension "
+					+ "on a DECLINED report, or a suspended candidate can never publish the report that "
+					+ "would release it.");
+			}
+		}
+		finally
+		{
+			await StopAndDisposeAsync(election).ConfigureAwait(false);
+		}
+	}
+
+	private static bool CarriesProbe(CandidateHealth? candidate, string candidateId, string probe) =>
+		candidate is not null
+		&& string.Equals(candidate.CandidateId, candidateId, StringComparison.Ordinal)
+		&& candidate.Metadata is { } metadata
+		&& metadata.TryGetValue("conformance_probe", out var observed)
+		&& string.Equals(observed, probe, StringComparison.Ordinal);
+
+	private static async Task RequireDecidedOutcomeAsync(IHealthBasedLeaderElection health, string state)
+	{
+		var outcome = await health.UpdateHealthAsync(true, metadata: null, CancellationToken.None)
+			.ConfigureAwait(false);
+
+		if (outcome == HealthUpdateOutcome.Unknown)
+		{
+			throw new TestFixtureAssertionException(
+				$"A health report from {state} answered {nameof(HealthUpdateOutcome.Unknown)}, which is the "
+				+ "zero value and never indicates success. A code path returned without deciding what the "
+				+ "report did, so the caller cannot tell a published record from a declined one. Answer "
+				+ $"{nameof(HealthUpdateOutcome.Applied)} when the report was published, or the refusal that "
+				+ "says why it was not.");
+		}
+	}
+
+	#endregion Health Reporting Tests
 }

@@ -161,8 +161,7 @@ public sealed class InboxProcessorAdditionalShould : UnitTestBase
 	{
 		// Arrange
 		var inboxStore = A.Fake<IInboxStore>(o => o.Implements<IInboxStoreAdmin>());
-		_ = A.CallTo(() => ((IInboxStoreAdmin)inboxStore).GetAllTenantsFailedEntriesAsync(
-				A<int>._,
+		_ = A.CallTo(() => ((IInboxStoreAdmin)inboxStore).GetAllTenantsRecoveryEntriesAsync(
 				A<DateTimeOffset?>._,
 				A<int>._,
 				A<CancellationToken>._))

@@ -20,9 +20,8 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 /// Sprint 451 - S451.5: Tests for PERF-6 reflection caching optimization.
 /// </summary>
 /// <remarks>
-/// These tests verify the ConcurrentDictionary-based caching of factory delegates
-/// that create typed MessageResult.Success instances, eliminating per-dispatch
-/// reflection overhead.
+/// These tests verify registered result contracts across declared types, concurrent calls,
+/// and routed replies without runtime factory construction.
 /// </remarks>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait("Component", "Performance")]
@@ -36,6 +35,12 @@ public sealed class ResultFactoryCacheShould
 
 	public ResultFactoryCacheShould()
 	{
+		ResultFactoryRegistry.RegisterFactory<string>();
+		ResultFactoryRegistry.RegisterFactory<int>();
+		ResultFactoryRegistry.RegisterFactory<ComplexResultDto>();
+		ResultFactoryRegistry.RegisterFactory<Guid>();
+		ResultFactoryRegistry.RegisterFactory<TestResultEnum>();
+		ResultFactoryRegistry.RegisterFactory<List<string>>();
 		_busProvider = A.Fake<IMessageBusProvider>();
 		_mockBus = A.Fake<IMessageBus>();
 
@@ -114,20 +119,10 @@ public sealed class ResultFactoryCacheShould
 	}
 
 	[Fact]
-	public async Task CreateTypedResult_WithNullableValueTypeResult_HandlesDefault()
+	public async Task RejectMissingNonNullableValueResponse()
 	{
-		// Arrange - An absent value-type response is represented by default(int).
-		var action = new TestActionWithIntResult();
-		var context = CreateContextWithRouting("TestBus");
-		// Not staging a reply - will use default(int) = 0
-
-		// Act
-		var result = await _handler.HandleAsync(action, context, CancellationToken.None);
-
-		// Assert
-		result.Succeeded.ShouldBeTrue();
-		var typedResult = result as IMessageResult<int>;
-		typedResult?.ReturnValue.ShouldBe(0);
+		var result = await _handler.HandleAsync(new TestActionWithIntResult(), CreateContextWithRouting("TestBus"), CancellationToken.None);
+		result.Succeeded.ShouldBeFalse();
 	}
 
 	[Fact]

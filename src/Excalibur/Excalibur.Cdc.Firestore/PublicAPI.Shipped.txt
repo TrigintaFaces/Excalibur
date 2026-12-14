@@ -55,7 +55,6 @@ Excalibur.Cdc.Firestore.FirestoreCdcStateStore.FirestoreCdcStateStore(Google.Clo
 Excalibur.Cdc.Firestore.FirestoreCdcStateStore.FirestoreCdcStateStore(Google.Cloud.Firestore.FirestoreDb! db, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.Firestore.FirestoreCdcStateStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.Firestore.FirestoreCdcStateStore!>! logger) -> void
 Excalibur.Cdc.Firestore.FirestoreCdcStateStore.FirestoreCdcStateStore(Google.Cloud.Firestore.FirestoreDb! db, string! collectionName, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.Firestore.FirestoreCdcStateStore!>! logger) -> void
 Excalibur.Cdc.Firestore.FirestoreCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.Firestore.FirestoreCdcPosition?>!
-Excalibur.Cdc.Firestore.FirestoreCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.Firestore.FirestoreCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.Firestore.FirestoreCdcStateStoreOptions
 Excalibur.Cdc.Firestore.FirestoreCdcStateStoreOptions.CollectionName.get -> string!
 Excalibur.Cdc.Firestore.FirestoreCdcStateStoreOptions.CollectionName.set -> void
@@ -115,7 +114,6 @@ Excalibur.Cdc.Firestore.IFirestoreCdcBuilder.WithStateStore(System.Action<Excali
 Excalibur.Cdc.Firestore.IFirestoreCdcProcessor
 Excalibur.Cdc.Firestore.IFirestoreCdcStateStore
 Excalibur.Cdc.Firestore.IFirestoreCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.Firestore.FirestoreCdcPosition?>!
-Excalibur.Cdc.Firestore.IFirestoreCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.Firestore.FirestoreCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Microsoft.Extensions.DependencyInjection.CdcBuilderFirestoreExtensions
 Microsoft.Extensions.DependencyInjection.FirestoreCdcServiceCollectionExtensions
 const Excalibur.Cdc.Firestore.FirestoreStalePositionDetector.GrpcAborted = 10 -> int

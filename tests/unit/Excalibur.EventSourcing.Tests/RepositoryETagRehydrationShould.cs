@@ -86,7 +86,7 @@ public sealed class RepositoryETagRehydrationShould
 	[MessageName("Tests.RepositoryETagChanged")]
 	internal sealed record TaggedValueChanged(string Value) : DomainEvent;
 
-	[MessageName("TaggedAggregate")]
+	[StreamName("TaggedAggregate")]
 	internal sealed class TaggedAggregate : AggregateRoot<Guid>
 	{
 		public TaggedAggregate() { }

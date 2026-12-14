@@ -111,7 +111,9 @@ public sealed class InboxClaimProtocolAdmissionShould
 		new(Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true, ProcessingTimeout = Timeout }),
 			store,
 			deduplicator: null,
-			NullLogger<InboxMiddleware>.Instance);
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 	private static DispatchRequestDelegate Next(Action onInvoke) => (_, _, _) =>
 	{
@@ -124,7 +126,11 @@ public sealed class InboxClaimProtocolAdmissionShould
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		_ = A.CallTo(() => context.Features).Returns(new Dictionary<Type, object>());
+		// The identifier is deliberate setup, so the fixture must also say it was SUPPLIED rather than
+		// minted. A context that states no provenance offers no deduplication identity, which would make
+		// the message unkeyable and bypass the inbox entirely -- these arms would then assert nothing.
 		_ = A.CallTo(() => context.MessageId).Returns(MessageId);
+		_ = A.CallTo(() => context.MessageIdWasAssigned).Returns(true);
 		return context;
 	}
 

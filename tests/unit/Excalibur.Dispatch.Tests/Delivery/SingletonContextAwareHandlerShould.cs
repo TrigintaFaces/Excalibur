@@ -117,6 +117,9 @@ public sealed class SingletonContextAwareHandlerShould
 
 	private static ServiceProvider Build(Type handlerType, ServiceLifetime lifetime)
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ContextProbeAction, ContextAwareHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ContextProbeAction, ContextPropertyHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ContextProbeAction, AccessorHandler>();
 		IServiceCollection services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddDispatch(static _ => { });

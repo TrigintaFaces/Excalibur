@@ -72,7 +72,7 @@ public sealed class RabbitMqCloudEventConformanceTests : CloudEventTransportConf
 
 			var properties = new RabbitMqBasicProperties
 			{
-				MessageId = message.Id,
+				MessageId = message.DeliveryId,
 				ContentType = message.ContentType,
 				Headers = headers,
 			};
@@ -110,7 +110,7 @@ public sealed class RabbitMqCloudEventConformanceTests : CloudEventTransportConf
 
 		return new TransportReceivedMessage
 		{
-			Id = "rabbitmq-wire-1",
+			DeliveryId = "rabbitmq-wire-1",
 			Body = body,
 			// Structured mode is identified by its MEDIA TYPE, which this transport carries on the message
 			// envelope rather than among the headers. Dropping it here produces a false RED that reads

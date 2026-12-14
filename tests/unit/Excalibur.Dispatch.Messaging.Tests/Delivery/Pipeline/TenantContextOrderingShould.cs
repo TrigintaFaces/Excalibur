@@ -119,9 +119,132 @@ public sealed class TenantContextOrderingShould : UnitTestBase
 		_ = Should.NotThrow(() => new DispatchPipeline(middleware));
 	}
 
-	private abstract class MarkerMiddlewareBase(DispatchMiddlewareStage stage) : IDispatchMiddleware
+	/// <summary>
+	/// SAFETY, the asymmetry the full-set check could not see: the establisher is filtered out for a
+	/// message kind the reader still runs for, so the reader observes no tenant. REFUSED.
+	/// </summary>
+	/// <remarks>
+	/// Ordering alone accepts this composition — the establisher precedes the reader in the full set, so
+	/// the pair is correctly ordered. What breaks it is REMOVAL: execution filters by message kind, and on
+	/// the Event and Document paths the establisher is simply not there. A check over the full set reports
+	/// "nothing to violate" while the reader runs untenanted on two of the three kinds.
+	/// </remarks>
+	[Fact]
+	public void RefuseAReaderWhoseEstablisherIsFilteredAwayForAMessageKindItStillRunsFor()
+	{
+		var middleware = new IDispatchMiddleware[]
+		{
+			new TestTenantEstablisher(DispatchMiddlewareStage.PreProcessing, MessageKinds.Action),
+			new TestTenantReader(DispatchMiddlewareStage.Authorization),
+		};
+
+		var ex = Should.Throw<InvalidOperationException>(() => new DispatchPipeline(middleware));
+
+		ex.Message.ShouldContain(nameof(TestTenantReader));
+		ex.Message.ShouldContain("Event");
+	}
+
+	/// <summary>
+	/// LIVENESS: the reader scoped to the kinds its establisher covers is ACCEPTED.
+	/// </summary>
+	/// <remarks>
+	/// Without this the arm above is satisfied by refusing every kind-scoped pipeline, which would make the
+	/// rule a tax on the one composition it is meant to teach consumers to write.
+	/// </remarks>
+	[Fact]
+	public void AcceptAReaderScopedToTheSameMessageKindsAsItsEstablisher()
+	{
+		var middleware = new IDispatchMiddleware[]
+		{
+			new TestTenantEstablisher(DispatchMiddlewareStage.PreProcessing, MessageKinds.Action),
+			new TestTenantReader(DispatchMiddlewareStage.Authorization, MessageKinds.Action),
+		};
+
+		_ = Should.NotThrow(() => new DispatchPipeline(middleware));
+	}
+
+	/// <summary>
+	/// LIVENESS: an establisher covering every kind the reader runs for is ACCEPTED even though the
+	/// establisher is narrower than All.
+	/// </summary>
+	[Fact]
+	public void AcceptAnEstablisherWiderThanItsReader()
+	{
+		var middleware = new IDispatchMiddleware[]
+		{
+			new TestTenantEstablisher(DispatchMiddlewareStage.PreProcessing, MessageKinds.Action | MessageKinds.Event),
+			new TestTenantReader(DispatchMiddlewareStage.Authorization, MessageKinds.Event),
+		};
+
+		_ = Should.NotThrow(() => new DispatchPipeline(middleware));
+	}
+
+	/// <summary>
+	/// SAFETY, and the arm that proves the kind loop must span every COMBINATION of flags rather than one
+	/// value per flag: under a non-monotone applicability strategy the only unsafe kind value is a
+	/// composite one.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A message type implementing more than one of the message interfaces presents more than one flag at
+	/// once, and the applicability predicate is a consumer-replaceable service, so it need not agree with
+	/// itself across combinations. <see cref="OneBitOnlyEstablisherStrategy"/> admits the establisher only
+	/// for a single-flag dispatch and the reader only for a multi-flag one, so every one of
+	/// <c>Action</c>, <c>Event</c>, <c>Document</c> is safe and <c>Action|Event</c> is not.
+	/// </para>
+	/// <para>
+	/// MUTANT, so this arm is not taken on faith: change the rule's loop bound from
+	/// <c>(int)MessageKinds.All</c> to iterating the three single flags and this arm goes GREEN while
+	/// every other arm in this file stays green. That is the shape of the defect — a check complete
+	/// against a predicate it does not control.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void RefuseAReaderUnsafeOnlyForACompositeMessageKind()
+	{
+		var middleware = new IDispatchMiddleware[]
+		{
+			new TestTenantEstablisher(DispatchMiddlewareStage.PreProcessing, MessageKinds.Action),
+			new TestTenantReader(DispatchMiddlewareStage.Authorization, MessageKinds.Event),
+		};
+
+		var ex = Should.Throw<InvalidOperationException>(
+			() => new DispatchPipeline(middleware, new OneBitOnlyEstablisherStrategy()));
+
+		ex.Message.ShouldContain(nameof(TestTenantReader));
+	}
+
+	// NO ARM FOR THE RULE'S ALL-KINDS EARLY-OUT, and the absence is deliberate rather than an omission.
+	// One was written here and DELETED after its mutant came back green: disabling the early-out reddens
+	// nothing. The property is unobservable, which is also why the early-out is safe. The applicability
+	// strategy is shown only an entry's applicable kinds and the dispatch's kinds, so when every entry
+	// reports MessageKinds.All no strategy can admit one entry and refuse another -- the asymmetric
+	// subsequence the rule looks for cannot exist, with or without the early-out. An arm asserting that
+	// such a pipeline is accepted passes for both implementations, which is the definition of vacuous.
+
+	/// <summary>
+	/// Admits the establisher only for a single-flag dispatch and the reader only for a multi-flag one, so
+	/// the unsafe subsequence exists at no single-flag kind value.
+	/// </summary>
+	private sealed class OneBitOnlyEstablisherStrategy : IMiddlewareApplicabilityStrategy
+	{
+		public MessageKinds DetermineMessageKinds<T>(T message)
+			where T : IDispatchMessage => MessageKinds.All;
+
+		public bool ShouldApplyMiddleware(MessageKinds applicableKinds, MessageKinds messageKinds)
+		{
+			var bits = System.Numerics.BitOperations.PopCount((uint)messageKinds);
+			return applicableKinds == MessageKinds.Action ? bits == 1 : bits > 1;
+		}
+	}
+
+	private abstract class MarkerMiddlewareBase(
+		DispatchMiddlewareStage stage,
+		MessageKinds kinds = MessageKinds.All) : IDispatchMiddleware
 	{
 		public DispatchMiddlewareStage? Stage { get; } = stage;
+
+		public MessageKinds ApplicableMessageKinds { get; } = kinds;
 
 		public ValueTask<IMessageResult> InvokeAsync(
 			IDispatchMessage message,
@@ -130,11 +253,11 @@ public sealed class TenantContextOrderingShould : UnitTestBase
 			CancellationToken cancellationToken) => nextDelegate(message, context, cancellationToken);
 	}
 
-	private sealed class TestTenantReader(DispatchMiddlewareStage stage)
-		: MarkerMiddlewareBase(stage), IRequiresTenantContext;
+	private sealed class TestTenantReader(DispatchMiddlewareStage stage, MessageKinds kinds = MessageKinds.All)
+		: MarkerMiddlewareBase(stage, kinds), IRequiresTenantContext;
 
-	private sealed class TestTenantEstablisher(DispatchMiddlewareStage stage)
-		: MarkerMiddlewareBase(stage), IEstablishesTenantContext;
+	private sealed class TestTenantEstablisher(DispatchMiddlewareStage stage, MessageKinds kinds = MessageKinds.All)
+		: MarkerMiddlewareBase(stage, kinds), IEstablishesTenantContext;
 
 	private sealed class TestUnmarked(DispatchMiddlewareStage stage) : MarkerMiddlewareBase(stage);
 }

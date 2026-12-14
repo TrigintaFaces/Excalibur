@@ -28,6 +28,18 @@ internal sealed class DefaultSnapshotManager(ISnapshotStore? store) : ISnapshotM
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 
+		// The snapshot's category is CONSUMER-SUPPLIED and reaches storage verbatim. ISnapshot declares it
+		// as a required init-only property, so a consumer-built snapshot carried an arbitrary value --
+		// "orders/2024", an empty string, a name longer than any provider's key column -- straight into
+		// the store with nothing between. EventData guards its own identity fields at construction for
+		// exactly this reason and says so in a comment; a snapshot guarded none of its own.
+		//
+		// Checked here rather than on the record because the property is `required ... init`: validating
+		// in a setter would refuse the object initializer every consumer uses, and an ISnapshot is also
+		// constructed by a store when READING one back, where the stored value is not ours to reject. One
+		// call on the write path, which is already a storage round trip.
+		StreamNameAttribute.ThrowIfNotAddressable(snapshot.AggregateType, nameof(snapshot));
+
 		// A trigger with no store behind it would otherwise report a snapshot that was never written.
 		return store is null
 			? throw new InvalidOperationException(

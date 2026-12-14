@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Data;
-using System.Globalization;
 
 using Dapper;
 
@@ -31,7 +30,7 @@ namespace Excalibur.Inbox.SqlServer;
 /// using SQL Server's MERGE statement with UPDLOCK and HOLDLOCK hints for proper isolation.
 /// </para>
 /// </remarks>
-public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IBackoffSchedulableInboxStore, ITransactionalInboxStore, IScopedTransactionalInboxStore, IInboxStoreCapabilities, IInboxSchemaValidator
+public sealed partial class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, IBackoffSchedulableInboxStore, ITransactionalInboxStore, IScopedTransactionalInboxStore, IInboxStoreCapabilities, IInboxSchemaValidator
 {
 	/// <inheritdoc/>
 	public async ValueTask ValidateSchemaAsync(CancellationToken cancellationToken)
@@ -223,9 +222,9 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 
 		var sql = $"""
 		           INSERT INTO {_options.QualifiedTableName}
-		           	(MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, Status, RetryCount, CorrelationId, Source{tenantColumn})
+		               (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, Status, RecoveryDisposition, RetryCount, CorrelationId, Source{tenantColumn})
 		           VALUES
-		           	(@MessageId, @HandlerType, @MessageType, @Payload, @Metadata, @ReceivedAt, @Status, @RetryCount, @CorrelationId, @Source{tenantValue})
+		               (@MessageId, @HandlerType, @MessageType, @Payload, @Metadata, @ReceivedAt, @Status, 0, @RetryCount, @CorrelationId, @Source{tenantValue})
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -274,7 +273,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
-		           SET Status = @ProcessedStatus, ProcessedAt = @ProcessedAt, LastAttemptAt = @ProcessedAt, LastError = NULL
+		           SET Status = @ProcessedStatus, RecoveryDisposition = 0, ProcessedAt = @ProcessedAt, LastAttemptAt = @ProcessedAt, LastError = NULL
 		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType AND Status != @ProcessedStatus{tenantPredicate}
 		           """;
 
@@ -368,10 +367,10 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 				  USING (SELECT @MessageId AS MessageId, @HandlerType AS HandlerType{{mergeSourceTenant}}) AS source
 				  ON target.MessageId = source.MessageId AND target.HandlerType = source.HandlerType{{mergeOnTenant}}
 				  WHEN MATCHED THEN
-				  	UPDATE SET Status = @ProcessedStatus, ProcessedAt = @Now, LastAttemptAt = @Now, LastError = NULL
+				      UPDATE SET Status = @ProcessedStatus, RecoveryDisposition = 0, ProcessedAt = @Now, LastAttemptAt = @Now, LastError = NULL
 				  WHEN NOT MATCHED THEN
-				  	INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount{{mergeInsertTenantCol}})
-				  	VALUES (@MessageId, @HandlerType, '', 0x, '{}', @Now, @Now, @ProcessedStatus, 0{{mergeInsertTenantVal}});
+				      INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount{{mergeInsertTenantCol}})
+				      VALUES (@MessageId, @HandlerType, '', 0x, '{}', @Now, @Now, @ProcessedStatus, 0, 0{{mergeInsertTenantVal}});
 				  """,
 				new { MessageId = messageId, HandlerType = handlerType, ProcessedStatus = (int)InboxStatus.Processed, Now = now, TenantId = TenantTerm },
 				transaction: transaction,
@@ -434,6 +433,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET Status = CASE WHEN Status = @ProcessedStatus THEN Status ELSE @ProcessingStatus END,
+		               RecoveryDisposition = CASE WHEN Status = @ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		               LastAttemptAt = CASE WHEN Status = @ProcessedStatus THEN LastAttemptAt ELSE @LastAttemptAt END
 		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType{tenantPredicate}
 		           """;
@@ -489,8 +489,8 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		            USING (SELECT @MessageId AS MessageId, @HandlerType AS HandlerType{{mergeSourceTenant}}) AS source
 		            ON target.MessageId = source.MessageId AND target.HandlerType = source.HandlerType{{mergeOnTenant}}
 		            WHEN NOT MATCHED THEN
-		            	INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount{{mergeInsertTenantCol}})
-		            	VALUES (@MessageId, @HandlerType, '', 0x, '{}', @Now, @Now, @ProcessedStatus, 0{{mergeInsertTenantVal}})
+		                INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount{{mergeInsertTenantCol}})
+		                VALUES (@MessageId, @HandlerType, '', 0x, '{}', @Now, @Now, @ProcessedStatus, 0, 0{{mergeInsertTenantVal}})
 		            WHEN MATCHED AND target.Status = @ProcessedStatus THEN
 		            	UPDATE SET MessageId = target.MessageId -- No-op update to satisfy MERGE syntax
 		            OUTPUT $action AS Action;
@@ -547,8 +547,8 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		            USING (SELECT @MessageId AS MessageId, @HandlerType AS HandlerType{{mergeSourceTenant}}) AS source
 		            ON target.MessageId = source.MessageId AND target.HandlerType = source.HandlerType{{mergeOnTenant}}
 		            WHEN NOT MATCHED THEN
-		            	INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount{{mergeInsertTenantCol}})
-		            	VALUES (@MessageId, @HandlerType, '', 0x, '{}', @Now, NULL, @ProcessingStatus, 0{{mergeInsertTenantVal}})
+		                INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount{{mergeInsertTenantCol}})
+		                VALUES (@MessageId, @HandlerType, '', 0x, '{}', @Now, NULL, @ProcessingStatus, 0, 0{{mergeInsertTenantVal}})
 		            OUTPUT $action AS Action;
 		            """;
 
@@ -588,41 +588,85 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		string handlerType,
 		TimeSpan leaseDuration,
 		CancellationToken cancellationToken)
+		=> (await AcquireLeaseAsync(messageId, handlerType, leaseDuration, null, default, false, cancellationToken).ConfigureAwait(false))?.Token;
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxAttempts, 0);
+		return AcquireLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, false, cancellationToken);
+	}
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		bool recovery,
+		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
 
-		// Single atomic lease CAS (MERGE with UPDLOCK + HOLDLOCK — the pair, not either alone; see
-		// TryMarkAsProcessedAsync). Claim IFF the row is absent, Received, Failed
-		// (a handler-failed entry is re-admittable so a redelivery retries — matching the non-lease
-		// fallback path and the interface's release-on-failure contract), or a Processing entry whose
-		// lease has expired (reclaiming a dead processor). A live Processing lease or a terminal Processed
-		// row matches no action clause -> no OUTPUT row -> null. The lease-expiry comparison uses the
-		// SERVER clock (SYSUTCDATETIME()) inside the statement so competing app instances never decide
-		// expiry with a skewed local clock. The OUTPUT clause returns inserted.LeaseExpiresAtUtc — the
-		// value the SERVER resolved — as the returned LeaseToken's term; the caller never sees a value
-		// this method computed app-side.
+		// Retry inventory is advisory: all eligibility predicates and the receipt are resolved by this
+		// single locked mutation. A fresh identity is independent of the server-clock expiry.
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var mergeSourceTenant = hasTenantColumn ? ", @TenantId AS TenantId" : string.Empty;
 		var mergeOnTenant = hasTenantColumn ? " AND target.TenantId = source.TenantId AND DATALENGTH(target.TenantId) = DATALENGTH(source.TenantId) AND CONVERT(VARBINARY(128), target.TenantId) = CONVERT(VARBINARY(128), source.TenantId)" : string.Empty;
 		var mergeInsertTenantCol = hasTenantColumn ? ", TenantId" : string.Empty;
 		var mergeInsertTenantVal = hasTenantColumn ? ", source.TenantId" : string.Empty;
+		var insertClause = (maxAttempts.HasValue || recovery) ? string.Empty : $$"""
+		            WHEN NOT MATCHED THEN
+		                INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RecoveryDisposition, RetryCount, LeaseExpiresAtUtc, LeaseToken{{mergeInsertTenantCol}})
+		                VALUES (@MessageId, @HandlerType, '', 0x, '{}', SYSUTCDATETIME(), NULL, @ProcessingStatus, 0, 0, DATEADD(MILLISECOND, @LeaseMsRemainder, DATEADD(SECOND, @LeaseSeconds, SYSUTCDATETIME())), @LeaseToken{{mergeInsertTenantVal}})
+		            """;
+		var receivedPredicate = (maxAttempts.HasValue || recovery) ? string.Empty : "target.Status = @ReceivedStatus OR ";
+		var retryPredicate = recovery
+			? " AND target.RecoveryDisposition = 0 AND (target.LastAttemptAt IS NULL OR target.LastAttemptAt < @LastAttemptBefore) AND (target.NextAttemptAt IS NULL OR target.NextAttemptAt <= SYSUTCDATETIME())"
+			: maxAttempts.HasValue
+			? " AND target.RetryCount < @MaxAttempts AND (target.LastAttemptAt IS NULL OR target.LastAttemptAt < @LastAttemptBefore) AND (target.NextAttemptAt IS NULL OR target.NextAttemptAt <= SYSUTCDATETIME())"
+			: string.Empty;
+
+		// THE FAILED DISJUNCT TESTS THE LEASE, AND THAT TERM IS LOAD-BEARING RATHER THAN DEFENSIVE.
+		// Without it a single write of Status = Failed admits a second processor while a lease holder is
+		// still inside its handler, whatever that write left in the lease column -- so the
+		// exactly-one-handler-in-flight property would rest on having enumerated every writer of Failed
+		// and found each one clearing the term. That is a claim over a population; this is a property of
+		// the admit step, which is the difference between "no writer does it today" and "no writer can".
+		//
+		// A Failed row CAN carry a live term here: MarkFailedWithBackoffAsync deliberately leaves the
+		// lease column untouched, and its stated reason -- that it serves the non-lease claim and
+		// processing-tracking paths, which never populate that column -- does not hold on this store,
+		// because this store declares BOTH the lease protocol and backoff scheduling. So a caller may
+		// acquire a lease and then schedule a backoff, and the row that results is exactly the state
+		// this term now refuses.
+		//
+		// The refusal is bounded, not a strand: the entry becomes admissible again the moment the term
+		// elapses. If the holder is still running, holding it out is the whole point; if it died, one
+		// lease duration is what a lease is for. IS NULL is the ordinary case and must stay admissible --
+		// every other Failed-writer clears the column, so dropping that half would strand every
+		// legitimately failed entry instead of only re-admitting the dangerous one.
 		var sql = $$"""
 		            MERGE {{_options.QualifiedTableName}} WITH (UPDLOCK, HOLDLOCK) AS target
 		            USING (SELECT @MessageId AS MessageId, @HandlerType AS HandlerType{{mergeSourceTenant}}) AS source
 		            ON target.MessageId = source.MessageId AND target.HandlerType = source.HandlerType{{mergeOnTenant}}
-		            WHEN NOT MATCHED THEN
-		            	INSERT (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt, Status, RetryCount, LeaseExpiresAtUtc{{mergeInsertTenantCol}})
-		            	VALUES (@MessageId, @HandlerType, '', 0x, '{}', SYSUTCDATETIME(), NULL, @ProcessingStatus, 0, DATEADD(MILLISECOND, @LeaseMsRemainder, DATEADD(SECOND, @LeaseSeconds, SYSUTCDATETIME())){{mergeInsertTenantVal}})
-		            WHEN MATCHED AND (target.Status = @ReceivedStatus
-		            	OR target.Status = @FailedStatus
-		            	OR (target.Status = @ProcessingStatus AND target.LeaseExpiresAtUtc < SYSUTCDATETIME())) THEN
-		            	UPDATE SET Status = @ProcessingStatus,
+		            {{insertClause}}
+		            WHEN MATCHED AND ({{receivedPredicate}}(target.Status = @FailedStatus AND (target.LeaseExpiresAtUtc IS NULL OR target.LeaseExpiresAtUtc < SYSUTCDATETIME()))
+		                OR (target.Status = @ProcessingStatus AND target.LeaseExpiresAtUtc < SYSUTCDATETIME())){{retryPredicate}} THEN
+		                UPDATE SET Status = @ProcessingStatus, RecoveryDisposition = 0,
 		            		LeaseExpiresAtUtc = DATEADD(MILLISECOND, @LeaseMsRemainder, DATEADD(SECOND, @LeaseSeconds, SYSUTCDATETIME())),
+		                    LeaseToken = @LeaseToken,
 		            		LastAttemptAt = SYSUTCDATETIME()
-		            OUTPUT $action AS Action, inserted.LeaseExpiresAtUtc AS LeaseExpiresAtUtc;
+		            OUTPUT $action AS Action, inserted.LeaseToken AS Token, inserted.RetryCount AS RetryCount;
 		            """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -640,6 +684,9 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 				// already-expired lease (immediately reclaimable -> double-processing).
 				LeaseSeconds = checked((int)(leaseDuration.Ticks / TimeSpan.TicksPerSecond)),
 				LeaseMsRemainder = leaseDuration.Milliseconds,
+				LeaseToken = Guid.NewGuid().ToString("N"),
+				MaxAttempts = maxAttempts,
+				LastAttemptBefore = lastAttemptBefore,
 				ProcessingStatus = (int)InboxStatus.Processing,
 				ReceivedStatus = (int)InboxStatus.Received,
 				FailedStatus = (int)InboxStatus.Failed
@@ -659,7 +706,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 			_logger.LogDebug("Lease-claim denied (live lease or processed) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
 		}
 
-		return claimed ? ToLeaseToken(row!.LeaseExpiresAtUtc) : null;
+		return claimed ? new InboxRetryLease(new LeaseToken(row!.Token), row.RetryCount) : null;
 	}
 
 	/// <inheritdoc/>
@@ -683,7 +730,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		           UPDATE {_options.QualifiedTableName}
 		           SET ProcessedAt = CASE WHEN Status = @ProcessedStatus THEN ProcessedAt ELSE @ProcessedAt END,
 		           	LastAttemptAt = CASE WHEN Status = @ProcessedStatus THEN LastAttemptAt ELSE @ProcessedAt END,
-		           	Status = @ProcessedStatus, LastError = NULL, LeaseExpiresAtUtc = NULL
+		               Status = @ProcessedStatus, RecoveryDisposition = 0, LastError = NULL, LeaseExpiresAtUtc = NULL, LeaseToken = NULL
 		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType{tenantPredicate}
 		           """;
 
@@ -724,6 +771,26 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		LeaseToken lease,
 		string errorMessage,
 		CancellationToken cancellationToken)
+		=> await FailLeaseAsync(messageId, handlerType, lease, null, errorMessage, null, cancellationToken).ConfigureAwait(false);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+		=> FailLeaseAsync(messageId, handlerType, lease.Token, lease.RetryCount, errorMessage, nextAttemptAt, cancellationToken);
+
+	private async ValueTask<bool> FailLeaseAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		int? expectedRetryCount,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
@@ -733,15 +800,14 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 
 		var hasTenantColumn = await EnsureSchemaAsync(cancellationToken).ConfigureAwait(false);
 		var tenantPredicate = hasTenantColumn ? " AND TenantId = @TenantId AND DATALENGTH(TenantId) = DATALENGTH(@TenantId) AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)" : string.Empty;
-		// Clears the lease term on success: a failed entry has no holder, so it must not continue to
-		// carry a term a later comparison could match. The lease term is an ADDITIONAL predicate
-		// alongside the existing tenant/status guards; a stale term matches no row -> false.
+		var retryPredicate = expectedRetryCount.HasValue ? " AND Status = @ProcessingStatus AND RetryCount = @ExpectedRetryCount" : string.Empty;
+		var scheduleAssignment = expectedRetryCount.HasValue ? ", NextAttemptAt = @NextAttemptAt" : string.Empty;
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
-		           SET Status = @FailedStatus, LastError = @LastError, RetryCount = RetryCount + 1,
-		           	LastAttemptAt = @LastAttemptAt, LeaseExpiresAtUtc = NULL
-		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType AND LeaseExpiresAtUtc = @Lease
-		           	AND Status != @ProcessedStatus{tenantPredicate}
+		           SET Status = @FailedStatus, RecoveryDisposition = 0, LastError = @LastError, RetryCount = RetryCount + 1,
+		               LastAttemptAt = @LastAttemptAt, LeaseExpiresAtUtc = NULL, LeaseToken = NULL{scheduleAssignment}
+		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType AND LeaseToken = @Lease
+		               AND Status != @ProcessedStatus{tenantPredicate}{retryPredicate}
 		           """;
 
 		await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -756,7 +822,10 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 				ProcessedStatus = (int)InboxStatus.Processed,
 				LastError = errorMessage,
 				LastAttemptAt = DateTimeOffset.UtcNow,
-				Lease = FromLeaseToken(lease),
+				Lease = lease.Value,
+				ProcessingStatus = (int)InboxStatus.Processing,
+				ExpectedRetryCount = expectedRetryCount,
+				NextAttemptAt = nextAttemptAt,
 				TenantId = TenantTerm
 			},
 			commandTimeout: _options.CommandTimeoutSeconds,
@@ -777,21 +846,6 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 
 		return failed;
 	}
-
-	/// <summary>
-	/// Encodes the server-resolved <c>LeaseExpiresAtUtc</c> value as the opaque <see cref="LeaseToken"/>
-	/// term. Round-trip format "O" preserves all 7 fractional-second digits and the offset, matching the
-	/// column's <c>DATETIMEOFFSET</c> (scale 7) precision exactly.
-	/// </summary>
-	private static LeaseToken ToLeaseToken(DateTimeOffset leaseExpiresAtUtc)
-		=> new(leaseExpiresAtUtc.ToString("O", CultureInfo.InvariantCulture));
-
-	/// <summary>
-	/// Decodes a <see cref="LeaseToken"/> back to the <c>DATETIMEOFFSET</c> value it was minted from, for
-	/// binding as an ordinary parameter so SQL Server compares it as <c>DATETIMEOFFSET</c>, not string.
-	/// </summary>
-	private static DateTimeOffset FromLeaseToken(LeaseToken lease)
-		=> DateTimeOffset.ParseExact(lease.Value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None);
 
 	/// <inheritdoc/>
 	public async ValueTask ReleaseAsync(string messageId, string handlerType, CancellationToken cancellationToken)
@@ -861,7 +915,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var tenantSelectColumn = hasTenantColumn ? ", TenantId" : string.Empty;
 		var sql = $"""
 		           SELECT MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt,
-		           	   Status, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
+		                  Status, RecoveryDisposition, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
 		           FROM {_options.QualifiedTableName}
 		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType{tenantPredicate}
 		           """;
@@ -910,10 +964,12 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET Status = CASE WHEN Status = @ProcessedStatus THEN Status ELSE @FailedStatus END,
+		               RecoveryDisposition = CASE WHEN Status = @ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		           	LastError = CASE WHEN Status = @ProcessedStatus THEN LastError ELSE @LastError END,
 		           	RetryCount = CASE WHEN Status = @ProcessedStatus THEN RetryCount ELSE RetryCount + 1 END,
 		           	LastAttemptAt = CASE WHEN Status = @ProcessedStatus THEN LastAttemptAt ELSE @LastAttemptAt END,
-		           	LeaseExpiresAtUtc = CASE WHEN Status = @ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END
+		               LeaseExpiresAtUtc = CASE WHEN Status = @ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END,
+		               LeaseToken = CASE WHEN Status = @ProcessedStatus THEN LeaseToken ELSE NULL END
 		           OUTPUT inserted.Status
 		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType{tenantPredicate}
 		           """;
@@ -997,10 +1053,12 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET Status = CASE WHEN Status = @ProcessedStatus THEN Status ELSE @FailedStatus END,
+		               RecoveryDisposition = CASE WHEN Status = @ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		           	LastError = CASE WHEN Status = @ProcessedStatus THEN LastError ELSE @LastError END,
 		           	RetryCount = CASE WHEN Status = @ProcessedStatus THEN RetryCount ELSE @RetryCount END,
 		           	LastAttemptAt = CASE WHEN Status = @ProcessedStatus THEN LastAttemptAt ELSE @LastAttemptAt END,
-		           	LeaseExpiresAtUtc = CASE WHEN Status = @ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END
+		               LeaseExpiresAtUtc = CASE WHEN Status = @ProcessedStatus THEN LeaseExpiresAtUtc ELSE NULL END,
+		               LeaseToken = CASE WHEN Status = @ProcessedStatus THEN LeaseToken ELSE NULL END
 		           OUTPUT inserted.Status
 		           WHERE MessageId = @MessageId AND HandlerType = @HandlerType{tenantPredicate}
 		           """;
@@ -1070,6 +1128,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET Status = CASE WHEN Status = @ProcessedStatus THEN Status ELSE @FailedStatus END,
+		               RecoveryDisposition = CASE WHEN Status = @ProcessedStatus THEN RecoveryDisposition ELSE 0 END,
 		           	LastError = CASE WHEN Status = @ProcessedStatus THEN LastError ELSE @LastError END,
 		           	RetryCount = CASE WHEN Status = @ProcessedStatus THEN RetryCount ELSE @RetryCount END,
 		           	LastAttemptAt = CASE WHEN Status = @ProcessedStatus THEN LastAttemptAt ELSE @LastAttemptAt END,
@@ -1128,7 +1187,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var sql = $"""
 		           SELECT TOP (@BatchSize)
 		           	MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt,
-		           	Status, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
+		               Status, RecoveryDisposition, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
 		           FROM {_options.QualifiedTableName}
 		           WHERE (Status = @FailedStatus
 		           		OR (Status = @ProcessingStatus AND LeaseExpiresAtUtc IS NOT NULL AND LeaseExpiresAtUtc < SYSUTCDATETIME()))
@@ -1157,7 +1216,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		var tenantSelectColumn = hasTenantColumn ? ", TenantId" : string.Empty;
 		var sql = $"""
 		           SELECT MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, ProcessedAt,
-		           	   Status, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
+		                  Status, RecoveryDisposition, LastError, RetryCount, LastAttemptAt, NextAttemptAt, CorrelationId, Source{tenantSelectColumn}
 		           FROM {_options.QualifiedTableName}
 		           ORDER BY ReceivedAt DESC
 		           """;
@@ -1245,9 +1304,11 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 			HandlerType = row.HandlerType,
 			MessageType = row.MessageType,
 			Payload = row.Payload,
+			Metadata = SqlServerInboxMetadataJson.Deserialize(row.Metadata),
 			ReceivedAt = row.ReceivedAt,
 			ProcessedAt = row.ProcessedAt,
 			Status = (InboxStatus)row.Status,
+			RecoveryDisposition = (InboxRecoveryDisposition)row.RecoveryDisposition,
 			LastError = row.LastError,
 			RetryCount = row.RetryCount,
 			LastAttemptAt = row.LastAttemptAt,
@@ -1272,6 +1333,7 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 		public DateTimeOffset ReceivedAt { get; set; }
 		public DateTimeOffset? ProcessedAt { get; set; }
 		public int Status { get; set; }
+		public int RecoveryDisposition { get; set; }
 		public string? LastError { get; set; }
 		public int RetryCount { get; set; }
 		public DateTimeOffset? LastAttemptAt { get; set; }
@@ -1285,7 +1347,8 @@ public sealed class SqlServerInboxStore : IInboxStore, IProcessingTrackingInboxS
 	private sealed class LeaseAcquireRow
 	{
 		public string Action { get; set; } = string.Empty;
-		public DateTimeOffset LeaseExpiresAtUtc { get; set; }
+		public string Token { get; set; } = string.Empty;
+		public int RetryCount { get; set; }
 	}
 
 	#endregion Row Types

@@ -109,6 +109,40 @@ public static class InboxRegistration
 }
 ```
 
+:::note Deduplicating without a store
+If you register **no** `IInboxStore`, the inbox stage deduplicates in memory instead — same key, same
+claim-before-execute protocol, no persistence. `dispatch.WithLightMode()` selects it in one call: it
+seats the stage and declines to register a store, and a host that uses it starts without the store the
+durable mode requires.
+
+In-memory deduplication is bounded by the process: every mark is lost on restart, so it suppresses a
+redelivery that arrives while the host is still up and nothing more. Use it for a single-instance host
+or for development; a host that must deduplicate across a restart, or across instances, needs a store.
+:::
+
+:::note What drains the inbox, and when start-up refuses without it
+`AddExcaliburInbox` registers the store and its start-up checks. It does **not** register the drain:
+`AddInboxHostedService()`, `MessageInbox` and `InboxProcessor` are in **`Excalibur.Outbox`**. The two
+ship separately so a host that only needs deduplication does not take the drain's dependencies.
+
+You do not need the drain to deduplicate — the middleware plus a store is enough, and that is the
+configuration above. What the drain adds is proactive retry of failed entries and dead-lettering at the
+attempt ceiling.
+
+**Whether a missing drain is refused at start-up depends on your store's protocol:**
+
+- **A store that leases** (every first-party store except Cosmos DB) **starts with a warning.** A failed
+  entry is re-admitted when the transport redelivers it, so the handler still retries; only the proactive
+  drain is absent.
+- **A store that can claim but not lease** (Cosmos DB) **refuses to start.** On the claim protocol a claim
+  is refused for an entry in *any* state, a failed one included, and retry is reached only by the drain —
+  so without it a message whose handler fails is stranded permanently and every later redelivery is
+  refused against the row left behind. Nothing the host does recovers it.
+
+Both messages name the method and the package, because a consumer who installed only `Excalibur.Inbox`
+cannot act on an error naming `AddInboxHostedService` alone.
+:::
+
 :::note Deduplicating messages received from a transport
 The two calls above deduplicate whatever reaches the pipeline. They do not themselves receive anything:
 registering a transport registers its sender and receiver, and delivering received messages to your
@@ -140,7 +174,30 @@ public sealed class CreateOrderHandler : IEventHandler<OrderCreatedEvent>
 }
 ```
 
+### Envelope admission and inbox ownership
+
+[Transport envelope admission](../transports/index.md#envelope-admission-before-payload-restoration)
+does not deduplicate or mutate inbox records. An operative inbox pipeline continues through payload
+restoration and deserialization before resolving identity and ownership; an envelope message ID alone
+cannot decide whether a delivery is a completed duplicate. A domain event's `EventId` can differ from
+that envelope ID and remains the inbox's preferred identity.
+
+A completed duplicate is acknowledged. A delivery still owned elsewhere is requeued, not acknowledged
+as completed. Enabling `AcknowledgeUnhandledMessages` changes how the transport settles an unhandled
+message; it does not authorize an inbox processed mark. Invalid envelope metadata can still be refused
+before payload restoration without touching the inbox.
+
 ## Inbox Stores
+
+SQL Server, PostgreSQL and Oracle return persisted metadata through both entry reads and retry/admin
+queries. JSON values are returned as `JsonElement` values (with JSON null returned as null), so use
+the JSON accessors rather than casting a value back to its original application type. Missing metadata
+returns an empty dictionary; malformed stored JSON is reported as a read failure.
+
+Firestore and Elasticsearch store the selected tenant with newly staged messages, claims, lease
+placeholders and processed identities. Estate-wide retry reads carry that tenant into the retry scope.
+Acquiring an existing entry preserves its stored tenant. Previously stored documents missing tenant
+identity need explicit repair; new-write stamping does not migrate them.
 
 ### SQL Server
 
@@ -156,6 +213,11 @@ services.AddSqlServerInboxStore(options =>
 ```
 
 ### Redis
+
+When a message is already staged in Redis, lease acquisition, failure and readmission retain its
+stored type, payload and metadata so a transient failure can be retried with the same message.
+Acquiring an absent message identity creates a placeholder; the identity-only lease API does not
+stage a payload. Use the staging API when the inbox must retain the message for background retries.
 
 ```csharp
 services.AddExcaliburInbox(inbox =>
@@ -200,10 +262,12 @@ CREATE TABLE [dbo].[inbox_messages] (
     [ProcessedAt]       DATETIMEOFFSET NULL,
     [Status]            INT            NOT NULL DEFAULT 0,
     [RetryCount]        INT            NOT NULL DEFAULT 0,
+    [RecoveryDisposition] INT         NOT NULL DEFAULT 0, -- 0 pending, 1 dead-letter acknowledged, 2 discarded
     [LastError]         NVARCHAR(MAX)  NULL,
     [LastAttemptAt]     DATETIMEOFFSET NULL,
     [NextAttemptAt]     DATETIMEOFFSET NULL,            -- retry backoff: failed entry not re-admitted until this time
     [LeaseExpiresAtUtc] DATETIMEOFFSET NULL,            -- REQUIRED: backs the atomic lease-based claim (claim-before-execute)
+    [LeaseToken]        VARCHAR(32) COLLATE Latin1_General_BIN2 NULL, -- ownership identity, independent of expiry
     [CorrelationId]     NVARCHAR(255)  NULL,
     [Source]            NVARCHAR(255)  NULL,
 
@@ -241,30 +305,95 @@ SQL Server pads strings for equality comparisons even under binary collation. Th
 Provision the complete table from the package's `001_CreateInboxSchema.MultiTenant.sql`. Inbox operations and atomic outbox completion reject older three-column tenant keys and unverified computed-column substitutes before writing. Re-running the create script does not upgrade an existing table; provision the required schema before starting the application. Successful verification is cached, so keep the schema stable while the application runs.
 :::
 
-:::warning `LeaseExpiresAtUtc` is required
-The SQL Server inbox store claims each message with an **atomic lease** before the handler runs. The `LeaseExpiresAtUtc` column backs that claim — without it, every dispatch fails with `Invalid column name 'LeaseExpiresAtUtc'`. If you provisioned the table with an earlier schema, add the column:
-
-```sql
-ALTER TABLE [dbo].[inbox_messages]
-ADD [LeaseExpiresAtUtc] DATETIMEOFFSET NULL;
-```
-
-The PostgreSQL store uses the equivalent `lease_expires_at timestamptz null` column.
+:::warning Lease expiry and ownership columns are required
+SQL Server uses `LeaseExpiresAtUtc` for the deadline and `LeaseToken` for independent ownership.
+PostgreSQL uses `lease_expires_at` and `lease_token`; Oracle uses its corresponding deadline and token
+columns. Provision the complete shipped create script for a new database. For an existing inbox table,
+stop old writers and apply the package's `002_AddLeaseToken.sql` migration before starting the upgraded
+application. Startup schema validation rejects the missing-token shape; re-running the create script
+does not migrate an existing table.
 :::
 
 ## Retry Backoff Schedule
 
-When an inbox entry fails processing, the inbox processor computes an exponential backoff delay (`IBackoffCalculator.CalculateDelay(attempt)`) and records the absolute next-attempt time on the entry's `NextAttemptAt` column. The retryable-fetch predicate excludes the entry until that time elapses:
+On a provider supporting durable schedules, the inbox processor records a failure with its next eligible time (`IBackoffCalculator.CalculateDelay(attempt)`). The failed-entry branch of recovery excludes the entry until that time elapses:
 
 ```sql
 WHERE Status = @FailedStatus
-  AND RetryCount < @MaxRetries
+  AND RecoveryDisposition = 0
   AND (NextAttemptAt IS NULL OR NextAttemptAt <= @now)
 ```
 
-so the configured retry delay **genuinely throttles redelivery** rather than re-admitting a failed entry on a fixed window.
+The full recovery query also admits expired recorded leases and applies the last-attempt floor. Retry count does not exclude unfinished recovery.
 
-Backoff scheduling uses the optional `IBackoffSchedulableInboxStore` capability (`MarkFailedWithBackoffAsync`). The SQL Server inbox store implements it; stores that do not implement it fall back to the existing `MarkFailedAsync` immediate-retry path (fail-open, no crash). The capability is forwarded transparently through the telemetry and encrypting inbox-store decorators.
+SQL Server and Oracle persist per-entry backoff schedules. The retry drain records the failure and
+schedule together through `ILeasedInboxStore.FailRetryAsync`; other leased providers receive no schedule
+and use the last-attempt floor. The telemetry and encrypting decorators forward the effective capability:
+an explicit false capability report takes precedence over interface presence.
+
+### Ownership of a retry attempt
+
+`GetAllTenantsRecoveryEntriesAsync` produces candidates. Before acting, `TryAcquireRecoveryLeaseAsync`
+atomically rechecks status, the recovery disposition, the last-attempt floor and any durable schedule.
+Its `InboxRetryLease` carries the current failure count with ownership. Below `MaxAttempts`, the drain
+can invoke the handler. At or above it, the drain routes directly to the dead-letter queue without
+another handler invocation or failure increment, including when inbound middleware exhausted the budget.
+
+After enqueue acknowledges, `RecordRecoveryDispositionAsync` records `DeadLetterAcknowledged` under
+the current ownership and count. Explicit `NullDeadLetterQueue` registration records `Discarded`.
+Both remain `Failed`, not successfully processed. The disposition excludes further background recovery;
+raising `MaxAttempts` does not replay an acknowledged entry. An enqueue acknowledgement carries the
+selected queue's retention contract; choose a retaining implementation when custody is required.
+
+If publication throws or acknowledgement is unknown, the entry remains replayable after lease expiry.
+Publication may repeat. A just-failed final handler is charged only after acknowledgement, so that
+handler can also repeat when this acknowledgement or storage write fails. `MaxAttempts` bounds recorded
+failures, not actual executions across ambiguous outcomes. Consumers must tolerate duplicates.
+
+Ordinary successful admission, `MarkProcessing` or `MarkFailed` clears an earlier recovery disposition
+without resetting the failure count. Successful completion remains unfenced and dominant, clears the
+disposition, and records `Processed`. Existing max-filtered inventory and `TryAcquireRetryLeaseAsync`
+retain their predicates; only the new recovery operations exclude acknowledged dispositions.
+
+Without effective leasing support, recovery requires exclusive access to the **whole entry lifecycle**,
+including inbound processing, administration and deletion/recreation. Running only one drain does not
+exclude those writers. The administrative outcome method checks status and count atomically, but cannot
+fence a competing operation that recreates the same state. There is no automatic check of this deployment obligation.
+
+When the drain re-enters inbox middleware, the leased path borrows the drain's settlement responsibility
+before attempting another acquisition. It does not independently consume an attempt after lease expiry.
+Provider-native scoped transactions retain precedence over this leased path.
+
+Custom stores must implement the required recovery inventory/outcome members on `IInboxStoreAdmin`
+and the required recovery admission/outcome members on `ILeasedInboxStore`, in addition to the existing
+retry methods. Composing acquisition with a later count read or unconditional outcome write is unsafe.
+The leased outcome requires `Processing`, the current ownership term, matching receipt count and no
+previous disposition. Expiry alone does not reject an unreplaced holder; a successor's term does.
+
+Stop old writers before upgrading. For SQL Server, PostgreSQL and Oracle, apply `002_AddLeaseToken.sql`
+if needed and then the package's `003_AddRecoveryDisposition.sql` before starting new writers. Existing
+Elasticsearch indexes need the integer `recoveryDisposition` mapping described in that package's README.
+Missing legacy document markers mean `None`; neither failure count nor error text proves an old DLQ
+acknowledgement. Upgrading may therefore republish previously acknowledged legacy dead letters instead
+of silently hiding stranded work. Mixed-version writers are not supported by this migration.
+Acknowledged failed rows retain the existing failed-row retention policy; no new TTL or cleanup is added.
+
+Timing is provider-specific; lease expiry and failure timestamps need not use the same clock. DynamoDB
+relies on synchronized application clocks. MongoDB's timestamp resolution can conservatively defer eligibility by less
+than one millisecond as the cutoff advances. These limits do not weaken the ownership predicate.
+
+### Cancellation after a retry succeeds
+
+Once a retried handler succeeds, the inbox processor records deduplication and completion using one
+cancellation window independent of the caller and batch tokens. The window lasts
+`InboxOptions.BatchTuning.BatchProcessingTimeout` (five minutes by default). The same rule applies when
+deduplication already establishes that the message was handled. A host shutdown or batch timeout therefore
+does not immediately cancel these writes after the work has completed.
+
+The drain may still report cancellation after recording completion. Stores must honor the finalization
+token to stop promptly when its window expires. A finalization failure is not charged as a handler failure,
+but a process crash or unsuccessful completion write can still cause redelivery: handlers must remain
+idempotent. A handler interrupted before returning success retains the normal cancellation behavior.
 
 :::warning Schema migration (SQL Server)
 The `NextAttemptAt` column backs this feature and is included in the [schema above](#sql-server). **Inbox tables created before this column existed must add it** — the store does not auto-create or alter tables:
@@ -281,14 +410,15 @@ A `NULL` `NextAttemptAt` keeps the entry immediately eligible, so existing rows 
 
 ### Default Identity
 
-By default, the inbox uses `IDispatchMessage.MessageId`:
+For an `IDomainEvent`, the inbox uses its `EventId`. For other messages, it resolves identity through
+the context and fallbacks below; a message can supply its own `MessageId`:
 
 ```csharp
 public record OrderCreatedEvent(
     Guid OrderId,
     string CustomerId) : IDispatchEvent
 {
-    // MessageId from IDispatchMessage is used
+    // Used when no higher-priority context identity is supplied
     public string MessageId { get; init; } = Guid.NewGuid().ToString();
 }
 ```
@@ -298,10 +428,84 @@ public record OrderCreatedEvent(
 When `IMessageContext.MessageId` is empty, the inbox middleware resolves an identity in this order,
 and skips deduplication only if every step yields nothing:
 
-1. `IMessageContext.MessageId`.
-2. A `"MessageId"` entry in `IMessageContext.Items`.
-3. The `MessageId` of an `IMessageEnvelope` stored in `Items` under `"MessageEnvelope"`.
-4. A `MessageId` property on the message type, then a `CorrelationId` property.
+1. `IDomainEvent.EventId` — the message's own identity, part of its payload.
+2. The `MessageId` of an `IMessageEnvelope` stored in `Items` under `"MessageEnvelope"` — the
+   producer's identity, carried on the wire with the message.
+3. A `"MessageId"` entry in `IMessageContext.Items`, placed there by a middleware.
+4. An identity **assigned** to `IMessageContext.MessageId`.
+5. A `MessageId` property on the message type.
+
+**The order is ranked by stability across a redelivery, not by cost, and that is why the context
+comes fourth rather than first.** `MessageContext.MessageId` mints a fresh value in its own getter
+when nobody assigned one, and a context is constructed per dispatch — so a minted value names *this
+delivery*, not this message, and two deliveries of one message would resolve two different keys and
+be processed twice. **A minted value is refused.** A payload-borne identity is identical on every
+delivery by construction, so it outranks the context entirely.
+
+There is deliberately no `CorrelationId` fallback. A correlation id names a *conversation*, so using
+it as the deduplication key collapses every message in that conversation to a single entry and
+suppresses all but the first as duplicates. If none of the steps above yields an identity, the
+middleware skips deduplication rather than guessing a key — and records that it did, on a counter
+naming the message type — so give the message an identity you control, as shown below.
+
+### The key's second term is the message's DECLARED name
+
+The `HandlerType` column carries the name the message declares through `[MessageName]`, not a name
+derived from its CLR type. **Declare `[MessageName]` on every message you deduplicate.** A CLR type
+name embeds the namespace and the assembly, so a namespace move or a class rename would change an
+identity you never chose: a message handled before a deployment and redelivered after it would miss
+its own entry and run again.
+
+A message declaring no name is still deduplicated — its term falls back to the CLR name plus the
+assembly — but its key is stable only while that namespace, type name and assembly are unchanged.
+
+Two consequences worth stating plainly:
+
+- **The term names the MESSAGE, not a handler.** The inbox stage runs before the handler fan-out, so
+  one claim covers every handler a dispatch invokes. Two handlers of one message do *not* deduplicate
+  separately.
+- **`[MessageNameAlias]` does not preserve the key.** Renaming a message by declaring a new name and
+  keeping the old one as an alias keeps your stored data readable, and still changes the dedup key —
+  re-opening the duplicate window for whatever is in flight at the time.
+
+**Changing any key term is a quiesced deployment, not a rolling one.** The claim is what excludes a
+concurrent duplicate, and it excludes on the key, so two running versions that compose different keys
+claim different rows: neither claim is refused and both handlers run on the same message. Stop the
+consumers, drain `Processing` and `Failed` to empty, deploy, restart.
+
+**Draining is not the whole procedure, and the step people miss is the one that matters.** Your
+`Processed` marks are what suppress a duplicate, and they are stored under the *old* key — so after the
+upgrade they suppress nothing, and that is true with only one version running. A message already
+handled, then redelivered after the deploy (a crash before acknowledgement, a broker redrive, an offset
+reset, a dead-letter replay) finds no entry and **runs a second time**. Draining cannot prevent it: the
+rows that would have stopped it are precisely the `Processed` ones you keep.
+
+Those marks are worthless after the change anyway — nothing will ever look them up again — so discard
+them on purpose:
+
+```csharp
+// Step 2 of the upgrade, between draining and deploying.
+// Safe only AFTER the drain: nothing is in flight, so no mark you discard is protecting a live delivery.
+var admin = (IInboxStoreAdmin)inboxStore;
+var purged = await admin.CleanupAllTenantsProcessedEntriesAsync(
+    DateTimeOffset.UtcNow, cancellationToken);
+```
+
+So the full upgrade is: **stop the consumers → drain `Processing` and `Failed` to empty → purge the
+processed marks → deploy → restart.** Done in that order there is no lapse at all.
+
+**If you cannot purge**, skip that step and plan for the consequence instead: deduplication lapses to
+**at-least-once** for one redelivery per message still inside your retention window, which your handlers
+must already tolerate. The exposure ends when those marks age out, so it lasts for your retention
+window, **not** for the deployment — and on SQL Server, PostgreSQL, Oracle, Firestore and Elasticsearch
+nothing expires a mark by default, so that window does not close on its own until you configure
+retention.
+
+:::tip Checking that the inbox is drained
+Check it by **listing the entries**, not by looking up the keys your new build composes. The new build
+composes new keys while the entries are still under the old ones, so every lookup answers "not found"
+and an undrained inbox reads as drained.
+:::
 
 To deduplicate on a business key rather than a transport identity, set that key as the message's
 `MessageId` when you construct the message, or write it into `IMessageContext.MessageId` from a
@@ -679,6 +883,31 @@ public class InboxCleanupFunction
 ```
 
 ## Best Practices
+
+:::warning Deduplication is bounded by a retention window, and on five providers it already defaults to 7 days
+
+The processed mark is what makes a redelivery a duplicate, so once it expires a redelivery is
+indistinguishable from a first delivery and **your handler runs again and reports success**. This is not the
+same as the lease window — the lease bounds how long a crashed processor holds a message; this bounds how
+long the framework remembers the message was processed at all.
+
+| provider | default window | option |
+|---|---|---|
+| SQL Server, PostgreSQL, Oracle | **unbounded** — nothing expires the mark on its own | the compliance retention policy's `RetentionDays` |
+| Redis, DynamoDB, MongoDB | 7 days | `DefaultTtlSeconds` — `0` disables expiry |
+| Cosmos DB | 7 days | `DefaultTimeToLiveSeconds` — **`-1`** disables expiry |
+| InMemory | 7 days | `RetentionPeriod` |
+
+Two things catch people out. The sentinel for "never expire" is `0` on three providers but **`-1`** on
+Cosmos DB, so a value learned from one does not transfer. And on a relational provider, setting the window
+means configuring **retention**, not calling `DeduplicationWindow(...)` on the SQL Server builder — that
+method's value is currently read by nothing.
+
+**If any redelivery path you operate can take longer than the window** — a dead-letter replay, an offset
+reset, a broker redrive — either raise the window past it, disable expiry where the provider allows it, or
+make the handler idempotent on its own. Nothing reports the moment a mark expires.
+
+:::
 
 | Practice | Recommendation |
 |----------|----------------|

@@ -101,7 +101,9 @@ public static class OutboxBuilderInMemoryExtensions
 		builder.Services.AddTenantAwareStore<IOutboxStore, InMemoryOutboxStore>(static sp => new InMemoryOutboxStore(
 			sp.GetRequiredService<IOptions<InMemoryOutboxOptions>>(),
 			sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<InMemoryOutboxStore>>(),
-            sp.GetService<TimeProvider>() ?? TimeProvider.System, sp.GetService<Excalibur.Outbox.OutboxMetadataSerialization>()));
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+			sp.GetService<Excalibur.Outbox.OutboxMetadataSerialization>()
+				?? Excalibur.Outbox.DefaultOutboxHeaderMetadata.Serialization));
 		builder.Services.AddKeyedSingleton<IOutboxStore>("inmemory", (sp, _) => sp.GetRequiredService<InMemoryOutboxStore>());
 		builder.Services.TryAddKeyedSingleton<IOutboxStore>("default", (sp, _) =>
 			sp.GetRequiredKeyedService<IOutboxStore>("inmemory"));

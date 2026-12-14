@@ -45,7 +45,45 @@ public sealed class InMemoryEventStoreErasureShould
 		var loaded = await _store.LoadAsync(aggregateId, "Order", CancellationToken.None);
 		loaded.Count.ShouldBe(2);
 		loaded.ShouldAllBe(e => e.EventType == "$erased");
-		loaded.ShouldAllBe(e => e.Metadata == null);
+	}
+
+	/// <summary>
+	/// A tombstoned row names the erasure request that produced it, in the shape every durable store writes.
+	/// </summary>
+	/// <remarks>
+	/// This arm previously asserted <c>Metadata == null</c>, pinning the dropped audit linkage as the
+	/// requirement. The erasure-request identifier is the only thing tying a tombstoned row back to the
+	/// request that authorised it, so a reference store that discards it lets a consumer verify their
+	/// erasure wiring locally against a store that cannot produce the evidence an auditor asks for.
+	/// Asserting the exact bytes rather than merely non-null is deliberate: a tombstone carrying arbitrary
+	/// metadata would satisfy a non-null check and still not name the request.
+	/// </remarks>
+	[Fact]
+	public async Task EraseEventsAsync_RecordsTheErasureRequestIdInTheTombstoneMetadata()
+	{
+		// Arrange
+		var aggregateId = Guid.NewGuid().ToString();
+		var erasureRequestId = Guid.NewGuid();
+		await _store.AppendAsync(aggregateId, "Order", CreateEvents(aggregateId, 2), -1, CancellationToken.None);
+
+		// Act
+		await ((IEventStoreErasure)_store).EraseEventsAsync(
+			aggregateId, "Order", erasureRequestId, CancellationToken.None);
+
+		// Assert
+		var expected = $"{{\"erased\":true,\"erasureRequestId\":\"{erasureRequestId}\"}}";
+		var loaded = await _store.LoadAsync(aggregateId, "Order", CancellationToken.None);
+		loaded.Count.ShouldBe(2);
+		foreach (var stored in loaded)
+		{
+			stored.Metadata.ShouldNotBeNull(
+				"a tombstoned row with no metadata cannot name the request that erased it, which is the "
+				+ "audit linkage all three durable stores persist.");
+			System.Text.Encoding.UTF8.GetString(stored.Metadata).ShouldBe(
+				expected,
+				"the in-memory store must write the same tombstone metadata shape as the durable stores, so "
+				+ "a consumer verifying their erasure wiring locally sees what they will see in production.");
+		}
 	}
 
 	[Fact]

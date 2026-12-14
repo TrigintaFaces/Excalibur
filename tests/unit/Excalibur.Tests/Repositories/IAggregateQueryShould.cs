@@ -163,7 +163,7 @@ public sealed class IAggregateQueryShould
 	}
 
 	// Test aggregate implementation for testing interface contracts
-	[Excalibur.Dispatch.MessageName("TestAggregate")]
+	[StreamName("TestAggregate")]
 	private sealed class TestAggregate : AggregateRoot
 	{
 		public TestAggregate()

@@ -162,7 +162,6 @@ Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetDatabaseSta
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetSchemaInfoAsync(string! tableName, string? schemaName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetService(System.Type! serviceType) -> object?
-Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.Name.get -> string!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.ProviderType.get -> string!
@@ -271,6 +270,28 @@ Excalibur.Data.SqlServer.SqlDataRequestResolver.SqlDataRequestResolver(System.Fu
 Excalibur.Data.SqlServer.SqlDataRequestResolver.SqlDataRequestResolver(string! connectionString) -> void
 Excalibur.Data.SqlServer.SqlDb
 Excalibur.Data.SqlServer.SqlDb.SqlDb(System.Data.IDbConnection! connection) -> void
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>.Name.get -> string!
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>.Precision.get -> byte
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>.Scale.get -> byte
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>.Size.get -> int
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>.SqlDbType.get -> System.Data.SqlDbType
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>.SqlServerBackfillColumn(string! name, System.Data.SqlDbType sqlDbType, System.Func<TRecord, object?>! valueSelector, int size = 0, byte precision = 0, byte scale = 0) -> void
+Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>.ValueSelector.get -> System.Func<TRecord, object?>!
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.BatchSize.get -> int
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.CommandTimeoutSeconds.get -> int
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.KeyColumns.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>!>!
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.SchemaName.get -> string!
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.SqlServerBackfillOptions(string! schemaName, string! tableName, string! tombstoneColumnName, System.Collections.Generic.IReadOnlyList<Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>!>! keyColumns, System.Collections.Generic.IReadOnlyList<Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>!>! valueColumns, int batchSize = 256, int commandTimeoutSeconds = 30) -> void
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.TableName.get -> string!
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.TombstoneColumnName.get -> string!
+Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>.ValueColumns.get -> System.Collections.Generic.IReadOnlyList<Excalibur.Data.SqlServer.SqlServerBackfillColumn<TRecord>!>!
+Excalibur.Data.SqlServer.SqlServerBackfillStore<TRecord>
+Excalibur.Data.SqlServer.SqlServerBackfillStore<TRecord>.ExistsAsync(TRecord record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Data.SqlServer.SqlServerBackfillStore<TRecord>.ExistsBatchAsync(System.Collections.Generic.IReadOnlyList<TRecord>! records, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<bool>!>!
+Excalibur.Data.SqlServer.SqlServerBackfillStore<TRecord>.MarkDeletedAsync(TRecord keyRecord, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.SqlServer.SqlServerBackfillStore<TRecord>.TryInsertIfMissingAsync(TRecord record, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 Excalibur.Data.SqlServer.SqlServerProviderOptions
 Excalibur.Data.SqlServer.SqlServerProviderOptions.CommandTimeout.get -> int
 Excalibur.Data.SqlServer.SqlServerProviderOptions.CommandTimeout.set -> void
@@ -316,6 +337,7 @@ override Excalibur.Data.SqlServer.TypeHandlers.TimeOnlyTypeHandler.Parse(object!
 override Excalibur.Data.SqlServer.TypeHandlers.TimeOnlyTypeHandler.SetValue(System.Data.IDbDataParameter! parameter, System.TimeOnly value) -> void
 static Excalibur.Data.SqlServer.ConfigurationExtensions.GetSqlConnection(this Microsoft.Extensions.Configuration.IConfiguration! configuration, string! connectionName) -> Microsoft.Data.SqlClient.SqlConnection!
 static Excalibur.Data.SqlServer.ConfigurationExtensions.GetSqlDb(this Microsoft.Extensions.Configuration.IConfiguration! configuration, string! connectionName) -> System.Func<Excalibur.Data.SqlServer.SqlDb!>!
+static Excalibur.Data.SqlServer.SqlServerBackfillStore<TRecord>.CreateAsync(System.Func<Microsoft.Data.SqlClient.SqlConnection!>! connectionFactory, Excalibur.Data.SqlServer.SqlServerBackfillOptions<TRecord>! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Data.SqlServer.SqlServerBackfillStore<TRecord>!>!
 static Microsoft.Extensions.DependencyInjection.A3BuilderSqlServerExtensions.UseSqlServer(this Excalibur.A3.IA3Builder! builder) -> Excalibur.A3.IA3Builder!
 static Microsoft.Extensions.DependencyInjection.A3BuilderSqlServerExtensions.UseSqlServer(this Excalibur.A3.IA3Builder! builder, System.Action<Excalibur.Data.SqlServer.Authorization.SqlServerAuthorizationOptions!>! configure) -> Excalibur.A3.IA3Builder!
 static Microsoft.Extensions.DependencyInjection.ExcaliburDataSqlServerServiceCollectionExtensions.AddExcaliburSqlServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, params Dapper.SqlMapper.ITypeHandler![]? additionalTypeHandlers) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

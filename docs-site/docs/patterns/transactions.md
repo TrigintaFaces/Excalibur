@@ -61,7 +61,48 @@ services.AddSingleton<ITransactionService, MyTransactionService>();
 ```
 
 `BeginTransactionAsync` returns the `ITransaction` the middleware commits when the handler succeeds and
-rolls back when it does not.
+rolls back when it does not. It is handed a `TransactionConfiguration` carrying the isolation level and
+timeout the pipeline resolved for this message — from a `[Transaction]` attribute on the message type if it
+has one, otherwise from `TransactionOptions`. Honour those values: the isolation level is a correctness
+property of the handler running inside the transaction, so an implementation that cannot provide the
+requested level should throw rather than quietly substitute another.
+
+```csharp
+public sealed class MyTransactionService : ITransactionService
+{
+    private readonly Func<SqlConnection> _connectionFactory;
+
+    public MyTransactionService(Func<SqlConnection> connectionFactory) =>
+        _connectionFactory = connectionFactory;
+
+    public async Task<ITransaction> BeginTransactionAsync(
+        TransactionConfiguration configuration,
+        CancellationToken cancellationToken)
+    {
+        var connection = _connectionFactory();
+        await connection.OpenAsync(cancellationToken);
+
+        // System.Data and System.Transactions each declare an IsolationLevel, and their members do not
+        // correspond by value. The configuration carries the System.Transactions one.
+        var level = configuration.IsolationLevel switch
+        {
+            System.Transactions.IsolationLevel.Serializable => System.Data.IsolationLevel.Serializable,
+            System.Transactions.IsolationLevel.RepeatableRead => System.Data.IsolationLevel.RepeatableRead,
+            System.Transactions.IsolationLevel.ReadCommitted => System.Data.IsolationLevel.ReadCommitted,
+            System.Transactions.IsolationLevel.ReadUncommitted => System.Data.IsolationLevel.ReadUncommitted,
+            System.Transactions.IsolationLevel.Snapshot => System.Data.IsolationLevel.Snapshot,
+            _ => throw new NotSupportedException(
+                $"This service cannot provide isolation level {configuration.IsolationLevel}."),
+        };
+
+        var transaction = await connection.BeginTransactionAsync(level, cancellationToken);
+
+        // ADO.NET has no transaction-wide timeout: apply configuration.Timeout as the CommandTimeout on
+        // the commands this transaction runs, or as a linked CancellationTokenSource around them.
+        return new MyTransaction(connection, transaction, configuration.Timeout);
+    }
+}
+```
 
 ```
 TransactionMiddleware [begin TransactionScope]
@@ -121,9 +162,55 @@ Use the `[Transaction]` attribute on your command to override the default isolat
 public sealed class TransferFunds : IDispatchMessage { }
 ```
 
+### Spanning several messages
+
+**One transaction across several dispatches is the consumer's own scope, and it works because the
+framework's scope option defaults to `Required`** — which means *enlist in an ambient transaction if one
+exists, otherwise start one*. Open a scope, dispatch, complete:
+
+```csharp
+using var scope = new TransactionScope(
+    TransactionScopeOption.Required,
+    new TransactionOptions { IsolationLevel = IsolationLevel.ReadCommitted },
+    TransactionScopeAsyncFlowOption.Enabled);   // required: the dispatches are async
+
+await dispatcher.SendAsync(new DebitAccount(from, amount), ct);
+await dispatcher.SendAsync(new CreditAccount(to, amount), ct);
+
+scope.Complete();   // both commands commit together; omit this and both roll back
+```
+
+`TransactionScopeAsyncFlowOption.Enabled` is not optional here — without it the ambient transaction does
+not flow across the first `await` and each command silently gets its own transaction.
+
+### Relating one message to a transaction already in progress
+
+`ScopeOption` on `[Transaction]` chooses how a single message relates to the surrounding transaction:
+
+| `ScopeOption` | Behaviour | Use it when |
+|---|---|---|
+| `Required` (default) | Enlists in the ambient transaction, or starts one | the message should commit with whatever surrounds it — this is what makes the multi-message pattern above atomic |
+| `RequiresNew` | Starts an **independent** transaction | the work must survive the caller's rollback, such as recording that an attempt happened |
+| `Suppress` | Runs with **no** ambient transaction | the work must not hold locks taken by the surrounding unit, or must be visible before it commits |
+
+```csharp
+// Written even if the enclosing transfer rolls back.
+[Transaction(ScopeOption = TransactionScopeOption.RequiresNew)]
+public sealed class RecordTransferAttempt : IDispatchMessage { }
+
+// Takes no part in the ambient transaction at all.
+[Transaction(ScopeOption = TransactionScopeOption.Suppress)]
+public sealed class RefreshPricingCache : IDispatchMessage { }
+```
+
+With `Suppress` there is no ambient transaction, so a connection the handler opens does **not** enlist and
+its writes are durable immediately — they are not undone if the surrounding scope rolls back.
+
 ### Bypassing Transactions
 
-Use `[NoTransaction]` to opt out a specific command:
+`[NoTransaction]` opts a command out of transaction handling entirely — the middleware does not open a
+scope at all, which differs from `Suppress` (where the middleware does run and establishes an explicitly
+empty ambient context):
 
 ```csharp
 [NoTransaction]

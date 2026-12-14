@@ -103,8 +103,12 @@ internal sealed class MongoDbInboxDocument
 	public int Status { get; set; }
 
 	/// <summary>
-	/// Gets or sets the last error message.
+	/// Gets or sets the acknowledged recovery disposition. Missing legacy fields default to zero.
 	/// </summary>
+	[BsonElement("recoveryDisposition")]
+	public int RecoveryDisposition { get; set; }
+
+	/// <summary>Gets or sets the last error message.</summary>
 	[BsonElement("lastError")]
 	public string? LastError { get; set; }
 
@@ -147,6 +151,12 @@ internal sealed class MongoDbInboxDocument
 	[BsonElement("leaseExpiresAt")]
 	[BsonRepresentation(BsonType.DateTime)]
 	public DateTime? LeaseExpiresAt { get; set; }
+
+	/// <summary>Gets or sets the ownership identity, independent of the lease deadline.</summary>
+	[BsonElement("leaseToken")]
+	[BsonIgnoreIfNull]
+	public string? LeaseToken { get; set; }
+
 
 	/// <summary>
 	/// Creates the compound document ID from message and handler, optionally tenant-scoped.
@@ -207,6 +217,7 @@ internal sealed class MongoDbInboxDocument
 			ReceivedAt = entry.ReceivedAt,
 			ProcessedAt = entry.ProcessedAt,
 			Status = (int)entry.Status,
+			RecoveryDisposition = (int)entry.RecoveryDisposition,
 			LastError = entry.LastError,
 			RetryCount = entry.RetryCount,
 			LastAttemptAt = entry.LastAttemptAt,
@@ -234,6 +245,7 @@ internal sealed class MongoDbInboxDocument
 			ReceivedAt = ReceivedAt,
 			ProcessedAt = ProcessedAt,
 			Status = (InboxStatus)Status,
+			RecoveryDisposition = (InboxRecoveryDisposition)RecoveryDisposition,
 			LastError = LastError,
 			RetryCount = RetryCount,
 			LastAttemptAt = LastAttemptAt,

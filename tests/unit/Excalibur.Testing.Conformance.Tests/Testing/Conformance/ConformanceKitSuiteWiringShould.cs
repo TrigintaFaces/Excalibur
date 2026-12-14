@@ -258,6 +258,7 @@ public sealed class ConformanceKitSuiteWiringShould
 			throw new NotSupportedException(NeverResolved);
 
 		public Task AppendAsync_ToNewStream_ShouldSucceed_Test() => AppendAsync_ToNewStream_ShouldSucceed();
+		public Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch_Test() => AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch();
 		public Task AppendAsync_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict_Test() => AppendAsync_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict();
 		public Task AppendAsync_WithConflict_ShouldReportTheMeasuredVersion_Test() => AppendAsync_WithConflict_ShouldReportTheMeasuredVersion();
 		public Task ConcurrentAppend_SameExpectedVersion_OnlyOneShouldSucceed_Test() => ConcurrentAppend_SameExpectedVersion_OnlyOneShouldSucceed();
@@ -290,6 +291,9 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task ConcurrentFirstUse_ShouldNotFault_Test() => ConcurrentFirstUse_ShouldNotFault();
 		public Task AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically_Test() => AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically();
 		public Task AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered_Test() => AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered();
+		public Task AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds_Test() => AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds();
+		public Task AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails_Test() => AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails();
+		public Task AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails_Test() => AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails();
 	}
 
 	private sealed class PartiallyWiredEventStoreProbe : EventStoreConformanceTestKit
@@ -297,6 +301,7 @@ public sealed class ConformanceKitSuiteWiringShould
 		protected override void ConfigureProvider(IServiceCollection services) =>
 			throw new NotSupportedException(NeverResolved);
 
+		public Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch_Test() => AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch();
 		public Task AppendAsync_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict_Test() => AppendAsync_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict();
 		public Task AppendAsync_WithConflict_ShouldReportTheMeasuredVersion_Test() => AppendAsync_WithConflict_ShouldReportTheMeasuredVersion();
 		public Task ConcurrentAppend_SameExpectedVersion_OnlyOneShouldSucceed_Test() => ConcurrentAppend_SameExpectedVersion_OnlyOneShouldSucceed();
@@ -327,6 +332,9 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task ConcurrentFirstUse_ShouldNotFault_Test() => ConcurrentFirstUse_ShouldNotFault();
 		public Task AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically_Test() => AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically();
 		public Task AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered_Test() => AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered();
+		public Task AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds_Test() => AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds();
+		public Task AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails_Test() => AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails();
+		public Task AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails_Test() => AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails();
 	}
 
 	private sealed class FullyWiredSagaStoreProbe : SagaStoreConformanceTestKit
@@ -353,6 +361,10 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task TenantScopedLoad_MustSeeItsOwnSaga_Test() => TenantScopedLoad_MustSeeItsOwnSaga();
 		public Task TenantPartitions_MustNotOverwriteEachOthersSagaWithTheSameId_Test() => TenantPartitions_MustNotOverwriteEachOthersSagaWithTheSameId();
 		public Task UntenantedPartition_MustRoundTripItsOwnSaga_Test() => UntenantedPartition_MustRoundTripItsOwnSaga();
+		public Task PurgeCompletedBeforeAsync_DoesNotPurgeASagaCompletedAfterTheThreshold_ExpressedInAWesternOffset_Test() => PurgeCompletedBeforeAsync_DoesNotPurgeASagaCompletedAfterTheThreshold_ExpressedInAWesternOffset();
+		public Task PurgeCompletedBeforeAsync_PurgesASagaCompletedBeforeTheThreshold_ExpressedInAnEasternOffset_Test() => PurgeCompletedBeforeAsync_PurgesASagaCompletedBeforeTheThreshold_ExpressedInAnEasternOffset();
+		public Task PurgeCompletedBeforeAsync_PurgesOnlyTheCallingTenantsSagas_Test() => PurgeCompletedBeforeAsync_PurgesOnlyTheCallingTenantsSagas();
+		public Task PurgeAllTenantsCompletedBeforeAsync_PurgesEveryPartition_Test() => PurgeAllTenantsCompletedBeforeAsync_PurgesEveryPartition();
 	}
 
 	private sealed class PartiallyWiredSagaStoreProbe : SagaStoreConformanceTestKit
@@ -378,6 +390,14 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task TenantScopedLoad_MustSeeItsOwnSaga_Test() => TenantScopedLoad_MustSeeItsOwnSaga();
 		public Task TenantPartitions_MustNotOverwriteEachOthersSagaWithTheSameId_Test() => TenantPartitions_MustNotOverwriteEachOthersSagaWithTheSameId();
 		public Task UntenantedPartition_MustRoundTripItsOwnSaga_Test() => UntenantedPartition_MustRoundTripItsOwnSaga();
+
+		// Wired here too, deliberately. The test driving this probe asserts the guard reports "1 of N"
+		// unwired arms, so this probe must stay short by EXACTLY the one arm it is missing. Leaving a new
+		// arm out here would make the probe fail for a second reason and stop pinning the count.
+		public Task PurgeCompletedBeforeAsync_DoesNotPurgeASagaCompletedAfterTheThreshold_ExpressedInAWesternOffset_Test() => PurgeCompletedBeforeAsync_DoesNotPurgeASagaCompletedAfterTheThreshold_ExpressedInAWesternOffset();
+		public Task PurgeCompletedBeforeAsync_PurgesASagaCompletedBeforeTheThreshold_ExpressedInAnEasternOffset_Test() => PurgeCompletedBeforeAsync_PurgesASagaCompletedBeforeTheThreshold_ExpressedInAnEasternOffset();
+		public Task PurgeCompletedBeforeAsync_PurgesOnlyTheCallingTenantsSagas_Test() => PurgeCompletedBeforeAsync_PurgesOnlyTheCallingTenantsSagas();
+		public Task PurgeAllTenantsCompletedBeforeAsync_PurgesEveryPartition_Test() => PurgeAllTenantsCompletedBeforeAsync_PurgesEveryPartition();
 	}
 
 	private sealed class FullyWiredInboxStoreProbe : InboxStoreConformanceTestKit
@@ -429,10 +449,27 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task Release_MustNoOpOnAnUnheldClaim_AndMustNotEraseAFinalizedRecord_Test() => Release_MustNoOpOnAnUnheldClaim_AndMustNotEraseAFinalizedRecord();
 		public Task ProcessedEntry_MustNotBeReadmittedByTheClaimPath_Test() => ProcessedEntry_MustNotBeReadmittedByTheClaimPath();
 		public Task ProcessedEntry_MustNotBeDemotedByTheProcessingMark_Test() => ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
+		public Task RetryAdmission_MustNotRecreateAnAbsentEntry_Test() => RetryAdmission_MustNotRecreateAnAbsentEntry();
+		public Task RetryAdmission_MustUseCurrentRetryState_Test() => RetryAdmission_MustUseCurrentRetryState();
+		public Task RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts_Test() => RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts();
+		public Task RetryFailure_MustRespectBackoffCapability_Test() => RetryFailure_MustRespectBackoffCapability();
+		public Task RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged_Test() => RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged();
+		public Task RecoveryDisposition_MustBindAdministrativeTenantAndCount_Test() => RecoveryDisposition_MustBindAdministrativeTenantAndCount();
+		public Task RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership_Test() => RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership();
+		public Task RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart_Test() => RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart();
+		public Task RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation_Test() => RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation();
 		public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() => FailedEntry_MustBeReAdmittedByTheLeasePath();
 		public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() => LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt();
 
 		public Task FailedEntry_MustNotBeReadmittedByTheClaimPath_Test() => FailedEntry_MustNotBeReadmittedByTheClaimPath();
+
+		// Wired in BOTH probes deliberately. The fully-wired probe must expose every arm or
+		// PassInboxStoreWhenEveryArmIsWired fails; the partially-wired probe must be missing EXACTLY ONE
+		// arm (CreateEntryAsync_NewEntry_ShouldSucceed) or FailInboxStoreAndNameTheArmWhenOneIsNotWired
+		// reads "2 of the N arms" and its exact-count assertion fails. An arm added to the kit and to
+		// neither probe breaks both tests at once, which is what happened here.
+		public Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath_Test() =>
+			FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath();
 	}
 
 	private sealed class PartiallyWiredInboxStoreProbe : InboxStoreConformanceTestKit
@@ -483,10 +520,27 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task Release_MustNoOpOnAnUnheldClaim_AndMustNotEraseAFinalizedRecord_Test() => Release_MustNoOpOnAnUnheldClaim_AndMustNotEraseAFinalizedRecord();
 		public Task ProcessedEntry_MustNotBeReadmittedByTheClaimPath_Test() => ProcessedEntry_MustNotBeReadmittedByTheClaimPath();
 		public Task ProcessedEntry_MustNotBeDemotedByTheProcessingMark_Test() => ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
+		public Task RetryAdmission_MustNotRecreateAnAbsentEntry_Test() => RetryAdmission_MustNotRecreateAnAbsentEntry();
+		public Task RetryAdmission_MustUseCurrentRetryState_Test() => RetryAdmission_MustUseCurrentRetryState();
+		public Task RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts_Test() => RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts();
+		public Task RetryFailure_MustRespectBackoffCapability_Test() => RetryFailure_MustRespectBackoffCapability();
+		public Task RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged_Test() => RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged();
+		public Task RecoveryDisposition_MustBindAdministrativeTenantAndCount_Test() => RecoveryDisposition_MustBindAdministrativeTenantAndCount();
+		public Task RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership_Test() => RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership();
+		public Task RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart_Test() => RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart();
+		public Task RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation_Test() => RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation();
 		public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() => FailedEntry_MustBeReAdmittedByTheLeasePath();
 		public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() => LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt();
 
 		public Task FailedEntry_MustNotBeReadmittedByTheClaimPath_Test() => FailedEntry_MustNotBeReadmittedByTheClaimPath();
+
+		// Wired in BOTH probes deliberately. The fully-wired probe must expose every arm or
+		// PassInboxStoreWhenEveryArmIsWired fails; the partially-wired probe must be missing EXACTLY ONE
+		// arm (CreateEntryAsync_NewEntry_ShouldSucceed) or FailInboxStoreAndNameTheArmWhenOneIsNotWired
+		// reads "2 of the N arms" and its exact-count assertion fails. An arm added to the kit and to
+		// neither probe breaks both tests at once, which is what happened here.
+		public Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath_Test() =>
+			FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath();
 	}
 
 	private sealed class FullyWiredLeaderElectionProbe : LeaderElectionConformanceTestKit
@@ -512,6 +566,10 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task CurrentLeadership_AfterStop_ShouldBeNull_Test() => CurrentLeadership_AfterStop_ShouldBeNull();
 
 		public Task IsLeader_AfterDispose_ShouldBeFalse_Test() => IsLeader_AfterDispose_ShouldBeFalse();
+		public Task UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState_Test() => UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState();
+		public Task UpdateHealth_AppliedShouldMeanTheReportIsObservable_Test() => UpdateHealth_AppliedShouldMeanTheReportIsObservable();
+		public Task UpdateHealth_AfterDispose_ShouldThrowObjectDisposed_Test() => UpdateHealth_AfterDispose_ShouldThrowObjectDisposed();
+		public Task UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy_Test() => UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy();
 	}
 
 	private sealed class PartiallyWiredLeaderElectionProbe : LeaderElectionConformanceTestKit
@@ -536,6 +594,10 @@ public sealed class ConformanceKitSuiteWiringShould
 		public Task CurrentLeadership_AfterStop_ShouldBeNull_Test() => CurrentLeadership_AfterStop_ShouldBeNull();
 
 		public Task IsLeader_AfterDispose_ShouldBeFalse_Test() => IsLeader_AfterDispose_ShouldBeFalse();
+		public Task UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState_Test() => UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState();
+		public Task UpdateHealth_AppliedShouldMeanTheReportIsObservable_Test() => UpdateHealth_AppliedShouldMeanTheReportIsObservable();
+		public Task UpdateHealth_AfterDispose_ShouldThrowObjectDisposed_Test() => UpdateHealth_AfterDispose_ShouldThrowObjectDisposed();
+		public Task UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy_Test() => UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy();
 	}
 
 	private sealed class FullyWiredDeadLetterStoreProbe : DeadLetterStoreConformanceTestKit

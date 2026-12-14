@@ -23,6 +23,7 @@ public sealed class SqlServerEventStoreMeasurementShould(SqlServerContainerFixtu
     [Fact]
     public void ExecuteAllSevenRealBenchmarksWithVerifiedResults()
     {
+        BenchmarkBuild.RequireOptimizedTestAssembly();
         var previous = Environment.GetEnvironmentVariable("BENCHMARK_SQL_CONNECTIONSTRING");
         try
         {

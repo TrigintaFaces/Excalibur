@@ -44,7 +44,6 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | Azure.Identity | 1.21.0 | MIT |
 | Azure.Messaging.EventGrid | 5.0.0 | MIT |
 | Azure.Messaging.EventHubs | 5.12.2 | MIT |
-| Azure.Messaging.EventHubs.Processor | 5.12.2 | MIT |
 | Azure.Messaging.ServiceBus | 7.20.1 | MIT |
 | Azure.ResourceManager | 1.14.0 | MIT |
 | Azure.ResourceManager.Logic | 1.2.0-beta.1 | MIT |
@@ -102,6 +101,7 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | Microsoft.Azure.Functions.Worker.Extensions.ServiceBus | 5.24.0 | MIT |
 | Microsoft.Azure.Functions.Worker.Extensions.Storage.Blobs | 6.8.1 | MIT |
 | Microsoft.Azure.Functions.Worker.Extensions.Storage.Queues | 5.5.4 | MIT |
+| Microsoft.Bcl.Cryptography | 10.0.16 | MIT |
 | Microsoft.CodeAnalysis.Analyzers | 5.3.0 | MIT |
 | Microsoft.CodeAnalysis.Common | 5.3.0 | MIT |
 | Microsoft.Data.SqlClient | 7.1.1 | MIT |
@@ -181,12 +181,12 @@ and is marked PROPRIETARY when they are not an OSI-approved open-source license.
 | System.CommandLine | 2.0.0-beta4.22272.1 | MIT |
 | System.Diagnostics.DiagnosticSource | 10.0.13 | MIT |
 | System.Diagnostics.PerformanceCounter | 10.0.13 | MIT |
-| System.Formats.Cbor | 10.0.15 | MIT |
+| System.Formats.Cbor | 10.0.16 | MIT |
 | System.IO.Hashing | 10.0.13 | MIT |
 | System.IdentityModel.Tokens.Jwt | 8.17.0 | MIT |
 | System.Security.Cryptography.Pkcs | 10.0.13 | MIT |
 | System.Security.Cryptography.Xml | 10.0.13 | MIT |
-| System.Text.Json | 10.0.13 | MIT |
+| System.Text.Json | 10.0.16 | MIT |
 | System.Threading.Channels | 10.0.13 | MIT |
 | System.Threading.RateLimiting | 10.0.13 | MIT |
 | Testcontainers | 4.11.0 | MIT |
@@ -238,7 +238,7 @@ link is not a copy. Apache-2.0 is NOT one of the licenses this software is offer
 cannot be elected. See LICENSE.
 
 Adapted repository source:
-src/Dispatch/Excalibur.Dispatch/CloudEvents/MetadataCloudEventFormatter.cs
+src/Dispatch/Excalibur.Dispatch.CloudEvents/CloudEvents/MetadataCloudEventFormatter.cs
 
 Pinned upstream source:
 https://github.com/cloudevents/sdk-csharp/blob/54cbd3ca8576ba92fe441eb86e0c85f0e67d1eb7/src/CloudNative.CloudEvents.SystemTextJson/JsonEventFormatter.cs

@@ -365,7 +365,7 @@ internal sealed class Soc2ComplianceService : ISoc2ComplianceService, ISoc2Audit
 		// Excluding them is the same rule BuildCategoryStatus already applies one level down, where
 		// unassessed criteria leave the percentage. Coverage is not discarded: it travels in each
 		// category's CriteriaAssessed and CriteriaEnabled.
-		statuses = statuses.Where(s => s.Level != ComplianceLevel.Unknown).ToList();
+		statuses = [.. statuses.Where(s => s.Level != ComplianceLevel.Unknown)];
 
 		if (statuses.Count == 0)
 		{

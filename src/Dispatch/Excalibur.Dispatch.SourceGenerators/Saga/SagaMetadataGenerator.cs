@@ -134,6 +134,7 @@ public sealed class SagaMetadataGenerator : IIncrementalGenerator
 		var forStep = (string?)null;
 		var order = 0;
 		var timeoutSeconds = 0;
+		var failureEffect = 0;
 		var isStep = false;
 		var isCompensation = false;
 
@@ -161,6 +162,14 @@ public sealed class SagaMetadataGenerator : IIncrementalGenerator
 							if (kvp.Value.Value is int timeoutVal)
 							{
 								timeoutSeconds = timeoutVal;
+							}
+							break;
+						case "FailureEffect":
+							// The enum arrives as its underlying int. Anything other than the declared
+							// None is left at the default, which is the value that cannot lose an undo.
+							if (kvp.Value.Value is int effectVal)
+							{
+								failureEffect = effectVal;
 							}
 							break;
 					}
@@ -206,6 +215,7 @@ public sealed class SagaMetadataGenerator : IIncrementalGenerator
 			MethodName = methodSymbol.Name,
 			Order = order,
 			TimeoutSeconds = timeoutSeconds,
+			FailureEffect = failureEffect,
 			ContainingTypeFullName = containingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
 			ContainingTypeName = containingType.Name,
 			ContainingNamespace = containingType.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : string.Empty,
@@ -314,8 +324,8 @@ public sealed class SagaMetadataGenerator : IIncrementalGenerator
 		{
 			GenerateStepDeclarations(
 				context,
-				group.ToList(),
-				registrations.Where(r => r is not null && r.ContainingTypeFullName == group.Key).Cast<RegistrationInfo>().ToList());
+				[.. group],
+				[.. registrations.Where(r => r is not null && r.ContainingTypeFullName == group.Key).Cast<RegistrationInfo>()]);
 		}
 
 		GenerateMetadata(context, sagaGroups);
@@ -432,7 +442,10 @@ public sealed class SagaMetadataGenerator : IIncrementalGenerator
 			var timeout = step.TimeoutSeconds > 0
 				? $"global::System.TimeSpan.FromSeconds({step.TimeoutSeconds})"
 				: "global::System.TimeSpan.Zero";
-			sb.AppendLine($"{indent}    steps.Add(\"{EscapeString(step.StepName)}\", this.{step.MethodName}, {compensate}, {timeout});");
+			var failureEffect = step.FailureEffect == 1
+				? "global::Excalibur.Saga.Orchestration.SagaStepFailureEffect.None"
+				: "global::Excalibur.Saga.Orchestration.SagaStepFailureEffect.Unknown";
+			sb.AppendLine($"{indent}    steps.Add(\"{EscapeString(step.StepName)}\", this.{step.MethodName}, {compensate}, {timeout}, {failureEffect});");
 		}
 
 		sb.AppendLine($"{indent}}}");
@@ -453,11 +466,10 @@ public sealed class SagaMetadataGenerator : IIncrementalGenerator
 
 	// Ascending Order; steps with the same Order keep the order they are written in.
 	private static List<SagaMethodInfo> OrderedSteps(IEnumerable<SagaMethodInfo> methods) =>
-		methods.Where(static m => m.IsStep)
+		[.. methods.Where(static m => m.IsStep)
 			.OrderBy(static m => m.Order)
 			.ThenBy(static m => m.FilePath, StringComparer.Ordinal)
-			.ThenBy(static m => m.Position)
-			.ToList();
+			.ThenBy(static m => m.Position)];
 
 	private static string HintName(string fullyQualifiedTypeName)
 	{
@@ -635,10 +647,11 @@ public sealed class SagaMetadataGenerator : IIncrementalGenerator
 		public string MethodName { get; set; } = string.Empty;
 		public int Order { get; set; }
 		public int TimeoutSeconds { get; set; }
+		public int FailureEffect { get; set; }
 		public string ContainingTypeFullName { get; set; } = string.Empty;
 		public string ContainingTypeName { get; set; } = string.Empty;
 		public string ContainingNamespace { get; set; } = string.Empty;
-		public ImmutableArray<string> TypeChain { get; set; } = ImmutableArray<string>.Empty;
+		public ImmutableArray<string> TypeChain { get; set; } = [];
 		public string? WhyNotExecutable { get; set; }
 		public bool DerivesFromSagaBase { get; set; }
 		public bool SignatureSupported { get; set; }

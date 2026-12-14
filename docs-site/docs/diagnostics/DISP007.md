@@ -37,20 +37,18 @@ services.AddDispatch(dispatch => dispatch.AddHandlersFromAssembly(typeof(Program
 ### Compliant
 
 ```csharp
-using Excalibur.Dispatch.Configuration;
-
 services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
 ```
 
 `AddDiscoveredHandlers()` is emitted into your project by the source generator bundled in the
 `Excalibur.Dispatch` package. It registers, by name, every handler the generator found in the
-compilation, so there is nothing for the trimmer to remove.
+compilation, so there is nothing for the trimmer to remove. It needs no `using`: it is generated into
+the global namespace, so it is in scope wherever the dispatch builder is.
 
 ## How to Fix
 
-Apply the code fix, which replaces the call with `AddDiscoveredHandlers()` and adds
-`using Excalibur.Dispatch.Configuration;` when the file lacks it. The generated method takes no
-arguments: it covers the handlers in the project being compiled.
+Apply the code fix, which replaces the call with `AddDiscoveredHandlers()`. The generated method takes
+no arguments: it covers the handlers in the project being compiled.
 
 ## When to Suppress
 

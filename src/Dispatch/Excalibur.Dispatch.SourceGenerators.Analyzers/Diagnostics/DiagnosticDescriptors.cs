@@ -144,4 +144,21 @@ internal static class DiagnosticDescriptors
 		isEnabledByDefault: true,
 		description: "A handler receives the context of the message it is handling as a parameter. A follow-up message dispatched with DispatchAsync(message, cancellationToken) is linked to that message only on a host that registered the ambient context accessor; on any other host it starts a new root and loses the correlation, causation, tenant and user. Passing context.CreateChildContext() makes the link explicit and costs nothing when unused. The check is lexical: it reports every such call written inside a HandleAsync method that has an IMessageContext parameter, including calls inside lambdas and local functions, and it does not see calls made by methods the handler calls.",
 		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP009");
+
+	/// <summary>
+	/// DISP010: Aggregate Declares No Stream Name.
+	/// </summary>
+	/// <remarks>
+	/// Warning when a concrete aggregate carries no StreamName attribute in a project that references event
+	/// sourcing. The sibling of DISP008, which reports the same omission on an event.
+	/// </remarks>
+	public static readonly DiagnosticDescriptor AggregateMissingStreamName = new(
+		id: "DISP010",
+		title: "An event-sourced aggregate must declare its stream name",
+		messageFormat: "'{0}' derives from AggregateRoot but declares no [StreamName]; registering a repository for it fails at startup. Add [StreamName(\"...\")] and choose the name once, because it is permanent.",
+		category: CompatibilityCategory,
+		defaultSeverity: DiagnosticSeverity.Warning,
+		isEnabledByDefault: true,
+		description: "An aggregate's events are stored under the stream category it declares, never under a name derived from its type. A derived name would make renaming the class re-address the stream, which is a refactor in every editor and would leave the existing events unreachable while the aggregate silently loaded an empty history and started again at version zero. Declaring the name is therefore required rather than defaulted, and this diagnostic reports the omission at build time instead of at the startup registration that would otherwise refuse it. It is reported only in projects that reference event sourcing, so a domain library whose aggregates are never event-sourced is not asked for a name it does not need.",
+		helpLinkUri: "https://docs.excalibur-dispatch.dev/docs/diagnostics/DISP010");
 }

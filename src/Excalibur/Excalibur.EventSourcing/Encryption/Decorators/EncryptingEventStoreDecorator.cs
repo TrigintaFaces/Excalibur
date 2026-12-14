@@ -184,11 +184,23 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 		// subject's own key BEFORE the inner store writes it, so the bytes reach the store with the subject's
 		// personal fields already ciphertext ("at rest"), and destroying the subject's key renders only that
 		// subject's fields unrecoverable (GDPR crypto-shred) while non-personal structure stays readable.
-		var result = new List<EventData>();
-		foreach (var evt in events)
+		// Validate the complete owned batch before key access or field encryption. The inner store
+		// rejects duplicate identities too, but reaching it after encryption is already too late.
+		var result = events.ToList();
+		var identities = result.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+		foreach (var evt in result)
 		{
 			ArgumentNullException.ThrowIfNull(evt);
-			result.Add(await EncryptSubjectFieldsAsync(evt, aggregateType, cancellationToken).ConfigureAwait(false));
+			if (identities is not null && !identities.Add(evt.EventId))
+			{
+				throw new ArgumentException("An append requires distinct event identifiers.", nameof(events));
+			}
+		}
+
+		cancellationToken.ThrowIfCancellationRequested();
+		for (var index = 0; index < result.Count; index++)
+		{
+			result[index] = await EncryptSubjectFieldsAsync(result[index], aggregateType, cancellationToken).ConfigureAwait(false);
 		}
 
 		return result;
@@ -235,8 +247,7 @@ public sealed class EncryptingEventStoreDecorator : IsolatingEventStoreDecorator
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)
 	{
-		// Skip magic bytes and deserialize the encrypted data envelope
-		// The format is: [EXCR magic (4 bytes)][JSON envelope]
+		// Validate legacy or versioned EXCR framing, then retain this reader's JSON policy.
 		var envelopeData = EncryptedData.UnwrapEnvelope(data);
 		return System.Text.Json.JsonSerializer.Deserialize(
 			   envelopeData,

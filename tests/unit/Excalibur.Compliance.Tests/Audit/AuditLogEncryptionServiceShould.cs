@@ -116,21 +116,35 @@ public sealed class AuditLogEncryptionServiceShould : IDisposable
 
 		var sut = CreateService();
 
-		// Build a valid envelope: [FmtVer:1][KeyVersion:4][IV:12][Ciphertext:N][AuthTag:16]
-		// (bd-c1rscn + ADR-336 Amendment 2: byte 0 = format-version discriminator (1), then the
-		// little-endian key-version header so decrypt resolves the persisted version).
+		// Build a valid envelope:
+		// [FmtVer:1][KeyVersion:4][GenLen:1][Generation:GenLen][WrapLen:2][WrappedKey:WrapLen]
+		//   [IV:12][Ciphertext:N][AuthTag:16]
+		// Byte 0 is the format-version discriminator, then the little-endian key-version header so decrypt
+		// resolves the persisted version. GenLen is 0 here: the faked provider names no key, so this
+		// envelope records no generation. WrapLen is 0 for the same reason — a faked provider wraps nothing,
+		// and a zero blob length is how the format records "encrypted under raw key material" explicitly.
 		const int formatVersionHeaderSize = 1;
 		const int keyVersionHeaderSize = sizeof(int);
+		const int generationLengthHeaderSize = 1;
+		const int wrappedKeyBlobLengthHeaderSize = sizeof(ushort);
+		const int headerSize = formatVersionHeaderSize + keyVersionHeaderSize + generationLengthHeaderSize
+			+ wrappedKeyBlobLengthHeaderSize;
 		var iv = new byte[12];
 		var ciphertext = new byte[] { 1, 2, 3 };
 		var authTag = new byte[16];
-		var envelope = new byte[formatVersionHeaderSize + keyVersionHeaderSize + iv.Length + ciphertext.Length + authTag.Length];
-		envelope[0] = 1; // current envelope format version
+		var envelope = new byte[headerSize + iv.Length + ciphertext.Length + authTag.Length];
+		envelope[0] = 3; // current envelope format version
 		System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(
 			envelope.AsSpan(formatVersionHeaderSize, keyVersionHeaderSize), 1);
-		iv.CopyTo(envelope, formatVersionHeaderSize + keyVersionHeaderSize);
-		ciphertext.CopyTo(envelope, formatVersionHeaderSize + keyVersionHeaderSize + iv.Length);
-		authTag.CopyTo(envelope, formatVersionHeaderSize + keyVersionHeaderSize + iv.Length + ciphertext.Length);
+		envelope[formatVersionHeaderSize + keyVersionHeaderSize] = 0; // no key generation recorded
+		System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(
+			envelope.AsSpan(
+				formatVersionHeaderSize + keyVersionHeaderSize + generationLengthHeaderSize,
+				wrappedKeyBlobLengthHeaderSize),
+			0); // no wrapped data key recorded
+		iv.CopyTo(envelope, headerSize);
+		ciphertext.CopyTo(envelope, headerSize + iv.Length);
+		authTag.CopyTo(envelope, headerSize + iv.Length + ciphertext.Length);
 
 		var encryptedEntry = new EncryptedAuditEntry
 		{
@@ -227,17 +241,23 @@ public sealed class AuditLogEncryptionServiceShould : IDisposable
 		// Act
 		var encrypted = await sut.EncryptAsync(entry, CancellationToken.None).ConfigureAwait(false);
 
-		// Assert -- envelope = IV(12) + ciphertext(N) + AuthTag(16)
-		// For each encrypted field, verify envelope is at least MinEnvelopeSize (28) bytes
+		// Assert -- envelope = FmtVer(1) + KeyVersion(4) + GenLen(1) + Generation(32) + WrapLen(2)
+		// + IV(12) + ciphertext(N) + AuthTag(16).
+		// The key management provider mints a generation per key, so every field here carries one. It also
+		// exports raw key material, so WrapLen is 0 and no wrapped-key bytes follow it -- a provider that
+		// only wraps adds the blob, its identity and its algorithm here, which is what makes its envelopes
+		// readable at all.
+		const int wrapLengthHeader = sizeof(ushort);
+		const int minEnvelope = 1 + sizeof(int) + 1 + 32 + wrapLengthHeader + 12 + 16;
 		foreach (var (fieldName, envelope) in encrypted.EncryptedFields)
 		{
-			envelope.Length.ShouldBeGreaterThanOrEqualTo(33,
-				$"Envelope for '{fieldName}' should be at least 33 bytes (1 FmtVer + 4 KeyVersion + 12 IV + 0 CT min + 16 AuthTag)");
+			envelope.Length.ShouldBeGreaterThanOrEqualTo(minEnvelope,
+				$"Envelope for '{fieldName}' should be at least {minEnvelope} bytes (1 FmtVer + 4 KeyVersion + 1 GenLen + 32 Generation + 2 WrapLen + 12 IV + 0 CT min + 16 AuthTag)");
 
 			// The original plaintext is the field value encoded as UTF-8
-			// envelope.Length should be 1 (FmtVer) + 4 (KeyVersion) + 12 (IV) + plaintextBytes.Length + 16 (AuthTag)
-			var expectedLength = 1 + sizeof(int) + 12 + System.Text.Encoding.UTF8.GetByteCount(
-				fieldName == "ActorId" ? entry.ActorId : entry.IpAddress!) + 16;
+			var expectedLength = 1 + sizeof(int) + 1 + 32 + wrapLengthHeader + 12
+				+ System.Text.Encoding.UTF8.GetByteCount(
+					fieldName == "ActorId" ? entry.ActorId : entry.IpAddress!) + 16;
 			envelope.Length.ShouldBe(expectedLength,
 				$"Envelope for '{fieldName}' size mismatch");
 		}
@@ -389,11 +409,11 @@ public sealed class AuditLogEncryptionServiceShould : IDisposable
 		// Act
 		var encrypted = await sut.EncryptAsync(entry, CancellationToken.None).ConfigureAwait(false);
 
-		// Assert — byte 0 of every encrypted field is the format-version discriminator (1).
+		// Assert — byte 0 of every encrypted field is the format-version discriminator (3).
 		encrypted.EncryptedFields.ShouldNotBeEmpty();
 		foreach (var (fieldName, envelope) in encrypted.EncryptedFields)
 		{
-			envelope[0].ShouldBe((byte)1, $"envelope byte 0 for '{fieldName}' must be the format-version discriminator (1)");
+			envelope[0].ShouldBe((byte)3, $"envelope byte 0 for '{fieldName}' must be the format-version discriminator (3)");
 		}
 	}
 
@@ -416,6 +436,129 @@ public sealed class AuditLogEncryptionServiceShould : IDisposable
 		var ex = await Should.ThrowAsync<EncryptionException>(
 			() => sut.DecryptAsync(encrypted, CancellationToken.None)).ConfigureAwait(false);
 		ex.Message.ShouldContain("format version");
+	}
+
+	// --- The envelope carries the GENERATION of the key material, not just its version ---
+	// A key version is an ordinal that restarts at 1 once material is destroyed and re-minted, so
+	// (handle, version) can designate two different pieces of key material. The generation is the
+	// identifier of one provisioning lineage, and it is bound into the authentication tag.
+
+	[Fact]
+	public async Task Carry_the_key_generation_of_the_material_it_encrypted_under()
+	{
+		// Arrange
+		var sut = CreateRealService();
+		var entry = CreateAuditEvent();
+		var keyMetadata = await _realKeyManagement
+			.GetKeyAsync("test-audit-key", CancellationToken.None).ConfigureAwait(false);
+		var expectedGeneration = keyMetadata?.Generation?.ToString();
+
+		// The fixture must be in the state that discriminates: a key that HAS a generation. Were it absent,
+		// every assertion below would hold trivially over an empty value and could detect nothing.
+		expectedGeneration.ShouldNotBeNullOrEmpty("the key provider must name a generation for this arm to mean anything");
+		expectedGeneration!.Length.ShouldBe(32);
+
+		// Act
+		var encrypted = await sut.EncryptAsync(entry, CancellationToken.None).ConfigureAwait(false);
+
+		// Assert — every envelope declares a 32-byte generation and stores the key's own.
+		encrypted.EncryptedFields.ShouldNotBeEmpty();
+		foreach (var (fieldName, envelope) in encrypted.EncryptedFields)
+		{
+			envelope[5].ShouldBe((byte)32, $"envelope for '{fieldName}' must declare a 32-byte key generation");
+			System.Text.Encoding.ASCII.GetString(envelope.AsSpan(6, 32))
+				.ShouldBe(expectedGeneration, $"envelope for '{fieldName}' must carry the key's generation");
+		}
+
+		// Liveness — it still round-trips, so the added field is readable and not merely written.
+		var decrypted = await sut.DecryptAsync(encrypted, CancellationToken.None).ConfigureAwait(false);
+		decrypted.ActorId.ShouldBe(entry.ActorId);
+		decrypted.IpAddress.ShouldBe(entry.IpAddress);
+	}
+
+	[Fact]
+	public async Task Round_trip_when_the_key_provider_names_no_generation()
+	{
+		// Liveness for the absent-generation case: constructed without a key management provider, fields
+		// record no generation (GenLen 0) and bind none on either side, so they still round-trip.
+		var sut = CreateRealServiceWithoutKeyManagement();
+		var entry = CreateAuditEvent();
+
+		var encrypted = await sut.EncryptAsync(entry, CancellationToken.None).ConfigureAwait(false);
+
+		encrypted.EncryptedFields.ShouldNotBeEmpty();
+		foreach (var (fieldName, envelope) in encrypted.EncryptedFields)
+		{
+			envelope[5].ShouldBe((byte)0, $"envelope for '{fieldName}' must record no key generation");
+		}
+
+		var decrypted = await sut.DecryptAsync(encrypted, CancellationToken.None).ConfigureAwait(false);
+		decrypted.ActorId.ShouldBe(entry.ActorId);
+	}
+
+	[Fact]
+	public async Task Refuse_a_previous_format_envelope_by_naming_its_version_not_as_corruption()
+	{
+		// Arrange — a genuine previous-format envelope: [FmtVer:1][KeyVersion:4][IV:12][CT:N][AuthTag:16],
+		// built by reframing a current one (drop the GenLen + Generation bytes, stamp version 1). This is
+		// the shape a consumer who called this service before the generation field holds on disk.
+		var sut = CreateRealService();
+		var entry = CreateAuditEvent();
+		var encrypted = await sut.EncryptAsync(entry, CancellationToken.None).ConfigureAwait(false);
+
+		var legacyFields = new Dictionary<string, byte[]>();
+		foreach (var (fieldName, envelope) in encrypted.EncryptedFields)
+		{
+			var generationLength = envelope[5];
+			generationLength.ShouldBe((byte)32, "this arm reframes an envelope that DOES carry a generation");
+
+			var legacy = new byte[envelope.Length - 1 - generationLength];
+			envelope.AsSpan(0, 5).CopyTo(legacy);
+			envelope.AsSpan(6 + generationLength).CopyTo(legacy.AsSpan(5));
+			legacy[0] = 1; // the previous format version
+			legacyFields[fieldName] = legacy;
+		}
+
+		var legacyEntry = new EncryptedAuditEntry
+		{
+			EventId = encrypted.EventId,
+			EncryptedFields = legacyFields,
+			ClearFields = encrypted.ClearFields,
+			KeyIdentifier = encrypted.KeyIdentifier,
+			Algorithm = encrypted.Algorithm
+		};
+
+		// Act
+		var ex = await Should.ThrowAsync<EncryptionException>(
+			() => sut.DecryptAsync(legacyEntry, CancellationToken.None)).ConfigureAwait(false);
+
+		// Assert — the refusal must IDENTIFY the format version. An operator reading an audit trail needs
+		// to know the data is intact and needs a different reader; an authentication-tag failure would tell
+		// them their audit evidence is corrupt, which calls for the opposite response.
+		ex.Message.ShouldContain("format version 1");
+		ex.ErrorCode.ShouldNotBe(EncryptionErrorCode.AuthenticationFailed);
+		ex.Message.ShouldNotContain("Authentication failed");
+	}
+
+	[Fact]
+	public async Task Bind_the_key_generation_into_the_associated_data()
+	{
+		// Arrange — encrypt with a generation present, then alter the stored generation only. The
+		// generation sits outside the IV, the ciphertext and the tag, so if it were NOT bound into the
+		// associated data this mutation would be inert and decryption would succeed.
+		var sut = CreateRealService();
+		var entry = CreateAuditEvent();
+		var encrypted = await sut.EncryptAsync(entry, CancellationToken.None).ConfigureAwait(false);
+
+		foreach (var (_, envelope) in encrypted.EncryptedFields)
+		{
+			envelope[5].ShouldBe((byte)32, "the generation must be present for this mutation to mean anything");
+			envelope[6] = envelope[6] == (byte)'a' ? (byte)'b' : (byte)'a';
+		}
+
+		// Act & Assert — authentication must fail: the tag was computed over the real generation.
+		_ = await Should.ThrowAsync<EncryptionException>(
+			() => sut.DecryptAsync(encrypted, CancellationToken.None)).ConfigureAwait(false);
 	}
 
 	[Fact]
@@ -472,7 +615,18 @@ public sealed class AuditLogEncryptionServiceShould : IDisposable
 			Microsoft.Extensions.Options.Options.Create(_options),
 			_logger);
 
+	// Takes the key management provider, so encrypted fields carry the generation of the key material they
+	// were encrypted under. InMemoryKeyManagementProvider mints one per key, so the arms below run against a
+	// key that HAS a generation -- without that, every generation assertion would hold trivially over an
+	// absent value and could not detect the generation going missing.
 	private AuditLogEncryptionService CreateRealService() =>
+		new(
+			_realEncryptionProvider,
+			_realKeyManagement,
+			Microsoft.Extensions.Options.Options.Create(_options),
+			_logger);
+
+	private AuditLogEncryptionService CreateRealServiceWithoutKeyManagement() =>
 		new(
 			_realEncryptionProvider,
 			Microsoft.Extensions.Options.Options.Create(_options),

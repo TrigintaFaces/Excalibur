@@ -160,6 +160,7 @@ public sealed partial class RetryMiddleware(IOptions<RetryOptions> options, ITel
 				LogAttemptingMessage(attempt, totalAttempts, context.MessageId ?? string.Empty);
 
 				var result = await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+				lastException = null;
 
 				if (result.Succeeded)
 				{

@@ -84,7 +84,7 @@ services.AddMessageContextAccessor();
 
 With the accessor registered, the dispatcher publishes the current context for the duration of each
 handler and `IMessageContextAccessor.MessageContext` returns it; outside a dispatch it returns `null`.
-Publishing is one `AsyncLocal` write per dispatch. Measured in a Release build under the unit-test host,
+Publishing is one `AsyncLocal` write per dispatch. Measured in November 2026 in a Release build under the unit-test host,
 with singleton handlers that complete synchronously, a command and a typed query allocate 0 B per dispatch
 without the accessor and 160 B (on a caller's context) or 184 B (no context passed) with it. Tenant and authorization middleware and scoped handlers
 add their own allocations and were not part of that measurement.
@@ -152,6 +152,7 @@ Cross-cutting concerns are accessed via typed feature interfaces:
 | `IMessageRateLimitFeature` | RateLimitExceeded, RateLimitRetryAfter | Rate limiting |
 | `IMessageRoutingFeature` | RoutingDecision, PartitionKey, Source | Routing decisions |
 | `IMessageTransactionFeature` | Transaction, TransactionId | Transaction context |
+| `ITransportDeliveryFeature` | TransportName, DeliveryId, MessageId, TryGetProperty, TryGetProviderValue | What the transport knows about the delivery (read-only; `null` off the inbound pump) |
 
 ```csharp
 using Excalibur.Dispatch.Features;
@@ -170,6 +171,64 @@ identity.UserId = currentUser.Id;
 var processing = context.GetOrCreateProcessingFeature();
 processing.ProcessingAttempts++;
 ```
+
+### Reading transport metadata in a handler
+
+A message that arrived over a transport carries what the broker reported, on a read-only feature. It lives
+in the transport abstractions package, so a handler that reads it takes a dependency on transports
+deliberately rather than by accident.
+
+```csharp
+using Excalibur.Dispatch.Transport;
+
+public sealed class OrderPlacedHandler : IEventHandler<OrderPlaced>
+{
+    public ValueTask HandleAsync(OrderPlaced message, IMessageContext context, CancellationToken cancellationToken)
+    {
+        var delivery = context.GetTransportDeliveryFeature();
+        if (delivery is null)
+        {
+            // No transport reported metadata for this dispatch.
+            return ValueTask.CompletedTask;
+        }
+
+        // The transport's own name, and the two identifiers.
+        var transport = delivery.TransportName;
+        var deliveryId = delivery.DeliveryId;
+        var messageId = delivery.MessageId;
+
+        // The broker's native values, under the published key constants. Every lookup can miss.
+        if (delivery.TryGetProviderValue(TransportOrderingMetadata.KafkaPartitionKey, out var partition)
+            && delivery.TryGetProviderValue(TransportOrderingMetadata.KafkaOffsetKey, out var offset))
+        {
+            Console.WriteLine($"{transport} {partition}/{offset} delivery {deliveryId} message {messageId}");
+        }
+
+        // A header the sender carried outside the body.
+        if (delivery.TryGetProperty("x-source-system", out var source))
+        {
+            Console.WriteLine($"from {source}");
+        }
+
+        return ValueTask.CompletedTask;
+    }
+}
+```
+
+Four things to know before you rely on it:
+
+- **`null` does not mean the dispatch was in-process.** Several transports hand the pipeline an
+  already-deserialized message with no broker metadata to report, and those read `null` too. Use
+  `IMessageDirectionFeature` for the local-versus-remote question.
+- **Never key an idempotency store on `DeliveryId`.** It names one delivery: a redelivery of the same
+  message reports a different value, and two concurrent receivers of one queue may report the same value
+  for two different messages. `MessageId` is the only member here that may key deduplication, and `null`
+  there means the message has no identity that survives redelivery — so nothing can deduplicate it.
+- **Provider-data keys belong to the transport.** Only the constants on `TransportOrderingMetadata` are a
+  supported contract; any other key is one provider's implementation detail. Every lookup can miss, and a
+  reader must not fail when it does.
+- **The feature is valid for the duration of the dispatch.** Do not capture it beyond the handler's return;
+  by then the provider may have settled the delivery and released what those values name.
 
 ## Context Items
 

@@ -147,8 +147,8 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentNullException.ThrowIfNull(eventHandler);
 
-		// REFUSED, deliberately. Firestore has no change log, so a manual batch can only compare current
-		// documents against a watermark, and no traversal this provider ships makes that sound: paging in
+		// REFUSED, deliberately. This provider observes current documents against a watermark, and no
+		// manual traversal it ships makes that sound: paging in
 		// document-id order while the watermark orders by update time reported a positive count, never
 		// advanced the stored position, and passed over documents its own position had moved beyond, with no
 		// error. A sound one needs every page read at one instant and costs a full collection scan per
@@ -185,13 +185,22 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 
 		LogConfirmingPosition(_options.ProcessorName);
 
-		await _stateStore.SavePositionAsync(
+		var outcome = await _stateStore.SavePositionAsync(
 			_options.ProcessorName,
 			position,
 			cancellationToken).ConfigureAwait(false);
 
-		// AFTER the durable write, never before. A failed save must leave the published position where it
-		// was, or the next caller reads back a confirmation that does not exist in the store.
+		// AFTER the durable write, never before, AND only when the store says it took THIS position. A failed
+		// save must leave the published position where it was, or the next caller reads back a confirmation
+		// that does not exist in the store -- and that is just as true of a save that returned without writing
+		// as of one that threw. Advanced is tested BY NAME so Unknown (the value a default produces) and any
+		// outcome added later both fall on the safe side: redelivery, which the handler must already tolerate.
+		if (outcome != CdcPositionSaveOutcome.Advanced)
+		{
+			LogCheckpointNotAdvanced(_options.ProcessorName, outcome.ToString());
+			return;
+		}
+
 		lock (_positionLock)
 		{
 			_confirmedPosition = position;
@@ -330,7 +339,8 @@ public sealed partial class FirestoreCdcProcessor : IFirestoreCdcProcessor
 			query = _db.Collection(_options.CollectionPath);
 		}
 
-		// Order by update time for consistent position tracking
+		// The listener query orders by document id; ProcessSnapshotAsync separately orders observed
+		// changes by update time and document key before handing them to the processing channel.
 		query = query.OrderBy(FieldPath.DocumentId);
 
 		return query;

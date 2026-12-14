@@ -46,6 +46,7 @@ One-line setup for common scenarios. Each bundles multiple feature packages.
 | Package | Purpose |
 |---------|---------|
 | `Excalibur.Dispatch.Caching` | Response caching with tag-based invalidation |
+| `Excalibur.Dispatch.CloudEvents` | CloudEvents (CNCF) encoding: envelope converter, receive middleware, schema registry |
 | `Excalibur.Dispatch.Observability` | OpenTelemetry metrics, tracing, PII-safe telemetry |
 | `Excalibur.Dispatch.Observability.Aws` | AWS CloudWatch integration |
 | `Excalibur.Dispatch.Resilience.Polly` | Polly retry, circuit breaker, timeout, bulkhead |

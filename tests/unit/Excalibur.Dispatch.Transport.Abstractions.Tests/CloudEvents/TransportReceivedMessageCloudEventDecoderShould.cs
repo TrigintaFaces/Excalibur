@@ -222,7 +222,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("an ordinary payload"),
             Properties = new Dictionary<string, object>(StringComparer.Ordinal)
             {
@@ -268,7 +268,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("an ordinary payload"),
             Properties = new Dictionary<string, object> { ["content-encoding"] = "identity" },
         };
@@ -292,7 +292,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("an ordinary payload"),
             Properties = new Dictionary<string, object> { ["ce-subject"] = "orders/17" },
         };
@@ -323,7 +323,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("an ordinary business message"),
             Properties = new Dictionary<string, object>
             {
@@ -353,7 +353,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("payload"),
             Properties = new Dictionary<string, object>
             {
@@ -385,7 +385,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("payload"),
             Properties = new Dictionary<string, object>
             {
@@ -410,7 +410,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             ContentType = StructuredContentType,
             Body = Encoding.UTF8.GetBytes(
                 """{"id":"evt-1","type":"order.placed","source":"https://example.test/orders","specversion":"1.0"}"""),
@@ -436,7 +436,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             ContentType = "APPLICATION/CloudEvents+JSON; charset=utf-8",
             Body = Encoding.UTF8.GetBytes(
                 """{"id":"evt-1","type":"order.placed","source":"https://example.test/orders","specversion":"1.0"}"""),
@@ -456,7 +456,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             ContentType = StructuredContentType,
             Body = ReadOnlyMemory<byte>.Empty,
         };
@@ -473,7 +473,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             ContentType = StructuredContentType,
             Body = Encoding.UTF8.GetBytes("""["not","an","object"]"""),
         };
@@ -490,7 +490,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             ContentType = StructuredContentType,
             Body = Encoding.UTF8.GetBytes("""{"id":"evt-1","specversion":"1.0"}"""),
         };
@@ -526,7 +526,7 @@ public sealed class TransportReceivedMessageCloudEventDecoderShould
     private static TransportReceivedMessage BinaryMessage(string prefix) =>
         new()
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("the payload"),
             Properties = new Dictionary<string, object>
             {

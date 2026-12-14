@@ -52,7 +52,7 @@ public sealed class GrpcSettlementResponseShould
 	{
 		var invoker = new SettlementCallInvoker(settlementAccepted: false);
 		await using var receiver = new GrpcTransportReceiver(invoker, ReceiverOptions(), NullLogger<GrpcTransportReceiver>.Instance);
-		var message = new TransportReceivedMessage { Id = "msg-1" };
+		var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
 
 		// Bound to the contract type, not its base. InvalidOperationException would also pass here, and
 		// that is exactly the gap: handler code frequently sits in the same try block, so a caller
@@ -90,7 +90,7 @@ public sealed class GrpcSettlementResponseShould
 	{
 		var invoker = new SettlementCallInvoker(settlementAccepted: true);
 		await using var receiver = new GrpcTransportReceiver(invoker, ReceiverOptions(), NullLogger<GrpcTransportReceiver>.Instance);
-		var message = new TransportReceivedMessage { Id = "msg-1" };
+		var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
 
 		await Settle(receiver, message, action);
 

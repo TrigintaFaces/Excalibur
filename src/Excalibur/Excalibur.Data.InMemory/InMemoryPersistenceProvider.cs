@@ -164,7 +164,7 @@ public sealed partial class InMemoryPersistenceProvider : IPersistenceProvider, 
 	[UnconditionalSuppressMessage("AOT", "IL3051", Justification = "Interface-mismatch only. The requirement is declared on the composition entry point a consumer actually calls -- AddExcaliburInMemory in InMemoryServiceCollectionExtensions -- so it propagates to the caller there rather than being silently dropped at this interface boundary.")]
 	[RequiresUnreferencedCode("This method uses reflection and may not work correctly with trimming")]
 	[RequiresDynamicCode("This method uses dynamic code generation and may not work correctly with AOT")]
-	public async Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	public async Task InitializeAsync(CancellationToken cancellationToken)
 	{
 		LogInitializingProvider(_logger, Name);
 

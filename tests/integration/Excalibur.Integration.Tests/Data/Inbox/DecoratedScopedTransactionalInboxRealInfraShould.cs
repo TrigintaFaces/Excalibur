@@ -240,7 +240,11 @@ public sealed class DecoratedScopedTransactionalInboxRealInfraShould
 
 	// ----- harness -----
 
-	private static readonly string MiddlewareHandlerType = typeof(DecoratedScopedProbeMessage).FullName!;
+	// The middleware's second key term is the name the message DECLARES, not its CLR type name, so the
+	// entry this arm looks up is addressed by the declared name.
+	internal const string DecoratedScopedProbeMessageName = "zz.probe.decorated-scoped";
+
+	private const string MiddlewareHandlerType = DecoratedScopedProbeMessageName;
 
 	// The store builds its own MongoClient from its options - the driver's DEFAULT serializer, no hand-configured
 	// client between the lock and the shipped wire shape.
@@ -270,7 +274,9 @@ public sealed class DecoratedScopedTransactionalInboxRealInfraShould
 		Options.Create(new InboxConfigurationOptions { Enabled = true }),
 		store,
 		deduplicator: null,
-		NullLogger<InboxMiddleware>.Instance);
+		NullLogger<InboxMiddleware>.Instance,
+		Excalibur.Dispatch.UntenantedContext.Instance,
+		Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 	private static async Task<IMessageResult> InvokeAsync(
 		InboxMiddleware middleware,
@@ -319,4 +325,5 @@ public sealed class DecoratedScopedTransactionalInboxRealInfraShould
 }
 
 /// <summary>A message whose type name is the handler-type key the middleware derives.</summary>
+[MessageName(DecoratedScopedTransactionalInboxRealInfraShould.DecoratedScopedProbeMessageName)]
 internal sealed class DecoratedScopedProbeMessage : IDispatchMessage;

@@ -1,1 +1,2 @@
 #nullable enable
+*REMOVED*Excalibur.Data.CosmosDb.CosmosDbPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

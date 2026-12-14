@@ -27,6 +27,12 @@ namespace Excalibur.Dispatch.Tests.Middleware;
 [Trait("Component", "Core")]
 public sealed class UseTransactionStartsAndCommitsShould
 {
+	public UseTransactionStartsAndCommitsShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Transfer, TransferHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<SerializableTransfer, TransferHandler>();
+	}
+
 	/// <summary>SAFETY: the host starts with container validation on.</summary>
 	[Fact]
 	public async Task Start_with_nothing_else_registered()
@@ -105,6 +111,28 @@ public sealed class UseTransactionStartsAndCommitsShould
 		own.Begun.ShouldBe(1);
 		own.Committed.ShouldBe(1);
 		observed.WasAmbient.ShouldBeFalse("the host's service decides what a transaction is; this one opens no scope");
+	}
+
+	/// <summary>
+	/// The point of letting a host supply its own service is that the host then runs the handler under the
+	/// isolation level the message asked for. The configuration used to arrive as an <see cref="object"/>
+	/// whose runtime type was internal, so the host's implementation could read nothing from it and had to
+	/// choose a level itself — on a path where the wrong level corrupts data silently rather than failing.
+	/// RED input: a parameter the implementation cannot read, or a middleware that resolves the attribute
+	/// and then does not pass it on.
+	/// </summary>
+	[Fact]
+	public async Task Hand_the_hosts_own_service_the_isolation_level_and_timeout_the_message_asked_for()
+	{
+		var own = new OwnTransactionService();
+		using var host = Build(new Observed(), own);
+
+		_ = await Dispatch(host, new SerializableTransfer());
+
+		var requested = own.Requested.ShouldNotBeNull(
+			"the host's own implementation must be handed the resolved configuration");
+		requested.IsolationLevel.ShouldBe(IsolationLevel.Serializable);
+		requested.Timeout.ShouldBe(TimeSpan.FromSeconds(45));
 	}
 
 	private static async Task<IMessageResult> Dispatch<TMessage>(IHost host, TMessage message)
@@ -193,9 +221,15 @@ public sealed class UseTransactionStartsAndCommitsShould
 
 		public int Committed { get; private set; }
 
-		public Task<ITransaction> BeginTransactionAsync(object configuration, CancellationToken cancellationToken)
+		// What a host's own implementation could actually READ from the call. The parameter was an object
+		// whose runtime type was internal to the framework, so a real consumer got nothing from it and had
+		// to pick an isolation level itself -- silently ignoring the one the pipeline resolved.
+		public TransactionConfiguration? Requested { get; private set; }
+
+		public Task<ITransaction> BeginTransactionAsync(TransactionConfiguration configuration, CancellationToken cancellationToken)
 		{
 			Begun++;
+			Requested = configuration;
 			return Task.FromResult<ITransaction>(new OwnTransaction(this));
 		}
 

@@ -104,7 +104,7 @@ internal sealed partial class GrpcTransportSubscriber : ITransportSubscriber
 					continue;
 				}
 
-				LogMessageReceived(received.Id, Source);
+				LogMessageReceived(received.DeliveryId, Source);
 
 				try
 				{
@@ -119,23 +119,23 @@ internal sealed partial class GrpcTransportSubscriber : ITransportSubscriber
 					switch (action)
 					{
 						case MessageAction.Acknowledge:
-							if (await SettleAsync(received.Id, "acknowledge", reason: null, cancellationToken).ConfigureAwait(false))
+							if (await SettleAsync(received.DeliveryId, "acknowledge", reason: null, cancellationToken).ConfigureAwait(false))
 							{
-								LogMessageAcknowledged(received.Id, Source);
+								LogMessageAcknowledged(received.DeliveryId, Source);
 							}
 
 							break;
 						case MessageAction.Reject:
-							if (await SettleAsync(received.Id, "reject", reason: null, cancellationToken).ConfigureAwait(false))
+							if (await SettleAsync(received.DeliveryId, "reject", reason: null, cancellationToken).ConfigureAwait(false))
 							{
-								LogMessageRejected(received.Id, Source);
+								LogMessageRejected(received.DeliveryId, Source);
 							}
 
 							break;
 						case MessageAction.Requeue:
-							if (await SettleAsync(received.Id, "requeue", reason: null, cancellationToken).ConfigureAwait(false))
+							if (await SettleAsync(received.DeliveryId, "requeue", reason: null, cancellationToken).ConfigureAwait(false))
 							{
-								LogMessageRequeued(received.Id, Source);
+								LogMessageRequeued(received.DeliveryId, Source);
 							}
 
 							break;
@@ -143,7 +143,7 @@ internal sealed partial class GrpcTransportSubscriber : ITransportSubscriber
 				}
 				catch (Exception ex) when (ex is not OperationCanceledException)
 				{
-					LogError(received.Id, Source, ex);
+					LogError(received.DeliveryId, Source, ex);
 				}
 			}
 
@@ -260,7 +260,13 @@ internal sealed partial class GrpcTransportSubscriber : ITransportSubscriber
 
 		return new TransportReceivedMessage
 		{
-			Id = grpcMessage.Id,
+			DeliveryId = grpcMessage.Id,
+
+			// The sender puts its own message id on the wire, so this names the same message on every
+			// redelivery and is a sound deduplication key. Reporting null here would not be an absent value
+			// but a false one: null means no identity survives redelivery, and an inbox reading it that way
+			// stops suppressing duplicates with nothing downstream to show it.
+			MessageId = string.IsNullOrEmpty(grpcMessage.Id) ? null : grpcMessage.Id,
 			Body = Convert.FromBase64String(grpcMessage.Body),
 			ContentType = grpcMessage.ContentType,
 			MessageType = grpcMessage.MessageType,

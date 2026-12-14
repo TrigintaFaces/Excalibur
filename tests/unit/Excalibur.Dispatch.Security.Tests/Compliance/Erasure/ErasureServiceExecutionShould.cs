@@ -36,7 +36,7 @@ public sealed class ErasureServiceExecutionShould
 			DefaultGracePeriod = TimeSpan.FromDays(7),
 			MinimumGracePeriod = TimeSpan.FromDays(1),
 			MaximumGracePeriod = TimeSpan.FromDays(30),
-			EnableAutoDiscovery = true,
+			EnableDataInventoryLookup = true,
 			Retention = new ErasureRetentionOptions
 			{
 				CertificateRetentionPeriod = TimeSpan.FromDays(365),

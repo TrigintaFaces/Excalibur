@@ -18,6 +18,13 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class ResponseTypeMismatchShould
 {
+	public ResponseTypeMismatchShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TwoFaced, StringHandler, string>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Count, CountHandler, int>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Name, NullNameHandler, string?>();
+	}
+
 	// A message that declares two response types; its registered handler produces the string one.
 	internal sealed class TwoFaced : IDispatchAction<int>, IDispatchAction<string>;
 

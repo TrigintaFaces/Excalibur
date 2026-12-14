@@ -66,8 +66,8 @@ internal sealed partial class ProjectionRebuildService
 			// whichever process holds the lease now. Without a token (no election registered) nothing is fenced.
 			var foldServices = lease.Fence(services, store, ProjectionRebuildProgress.Epoch(member.DefinitionHash));
 			page = new RebuildPage(progressName, key, member.BindingId, member.Position, 0,
-				services.GetServices<DependencyInjection.IPositionedProjectionProbe>()
-					.Where(p => p.ProjectionType == typeof(TProjection)).ToArray());
+				[.. services.GetServices<DependencyInjection.IPositionedProjectionProbe>()
+					.Where(p => p.ProjectionType == typeof(TProjection))]);
 			try
 			{
 				while (await FoldPageAsync(foldServices, registration, checkpoints, globalQuery, lease, page, projectionName,

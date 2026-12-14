@@ -29,6 +29,10 @@
     <ProjectReference Include="..\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch.Transport.Abstractions\Excalibur.Dispatch.Transport.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <!-- This transport offers UseCloudEvents(), so it carries the CloudEvents encoding explicitly.
+         It used to arrive transitively through the core messaging package, which made every
+         mediator-only consumer pay for it. -->
+    <ProjectReference Include="..\Excalibur.Dispatch.CloudEvents\Excalibur.Dispatch.CloudEvents.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch.Resilience.Polly\Excalibur.Dispatch.Resilience.Polly.csproj" />
   </ItemGroup>
   <ItemGroup>

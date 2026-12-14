@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -156,6 +157,9 @@ public sealed class AHandlerReceivesTheContextOfItsDispatchShould
 
 	private static ServiceProvider Build(ServiceLifetime lifetime, Action<IServiceCollection>? configure = null)
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeCommand, CommandHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeQuery, QueryHandler, int>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<ProbeEvent, EventHandler>();
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddSingleton<Seen>();

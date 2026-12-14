@@ -15,7 +15,7 @@ Excalibur.LeaderElection.InMemory.InMemoryLeaderElection.LostLeadership -> Syste
 Excalibur.LeaderElection.InMemory.InMemoryLeaderElection.NotificationsCompleted.get -> System.Threading.Tasks.Task!
 Excalibur.LeaderElection.InMemory.InMemoryLeaderElection.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.LeaderElection.InMemory.InMemoryLeaderElection.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.LeaderElection.InMemory.InMemoryLeaderElection.UpdateHealthAsync(bool isHealthy, System.Collections.Generic.IDictionary<string!, string!>? metadata, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.LeaderElection.InMemory.InMemoryLeaderElection.UpdateHealthAsync(bool isHealthy, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? metadata, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome>!
 Excalibur.LeaderElection.InMemory.InMemoryLeaderElectionFactory
 Excalibur.LeaderElection.InMemory.InMemoryLeaderElectionFactory.CreateElection(string! resourceName, string? candidateId) -> Excalibur.Dispatch.LeaderElection.ILeaderElection!
 Excalibur.LeaderElection.InMemory.InMemoryLeaderElectionFactory.CreateHealthBasedElection(string! resourceName, string? candidateId) -> Excalibur.Dispatch.LeaderElection.IHealthBasedLeaderElection!

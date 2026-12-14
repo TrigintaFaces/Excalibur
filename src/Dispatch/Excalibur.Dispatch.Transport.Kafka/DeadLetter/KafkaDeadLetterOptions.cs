@@ -60,6 +60,29 @@ public sealed class KafkaDeadLetterOptions
 	/// <value>The consume timeout. Defaults to 5 seconds.</value>
 	public TimeSpan ConsumeTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
+	/// <summary>Gets or sets the maximum number of unique records retained for non-destructive inspection.</summary>
+	/// <value>Defaults to 10,000. Includes malformed records and terminal records awaiting prefix confirmation.</value>
+	[Range(1, int.MaxValue)]
+	public int MaxTrackedRecords { get; set; } = 10_000;
+
+	/// <summary>Gets or sets the retained replay-content accounting budget, in bytes.</summary>
+	/// <remarks>
+	/// Includes fixed receipt/header charges, UTF-16 string content and byte-array content. This is not
+	/// an exact managed-heap, native-buffer or caller-owned DTO limit. Existing snapshots remain readable
+	/// when capacity prevents fetching another record.
+	/// </remarks>
+	/// <value>Defaults to 64 MiB and must be at least <see cref="MaxRetainedRecordBytes"/>.</value>
+	public long MaxRetainedBytes { get; set; } = 64L * 1024 * 1024;
+
+	/// <summary>Gets or sets the maximum accounted size of one retained replay record.</summary>
+	/// <remarks>
+	/// A record exceeding this limit is refused without advancing its committed offset. Raise this limit
+	/// to inspect larger records, or use explicit purge to discard them. Imported DTO publication is unaffected.
+	/// </remarks>
+	/// <value>Defaults to 4 MiB. Must be at least 1,024 bytes and no greater than <see cref="MaxRetainedBytes"/>.</value>
+	[Range(1024, int.MaxValue)]
+	public int MaxRetainedRecordBytes { get; set; } = 4 * 1024 * 1024;
+
 	/// <summary>
 	/// Gets or sets a value indicating whether to automatically create DLQ topics if they don't exist.
 	/// </summary>

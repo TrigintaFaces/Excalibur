@@ -15,12 +15,14 @@ using Excalibur.Dispatch.Transport.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using CoreDispatcher = Excalibur.Dispatch.Delivery.Dispatcher;
+
 namespace Excalibur.Dispatch.Transport;
 
 /// <summary>
 /// The per-message steps of an inbound endpoint, shared by the pump and the serverless dispatcher: resolve
-/// the type, decide the tenant, restore and deserialize the body, dispatch it through the pipeline in its
-/// own scope, and classify the result.
+/// the type, decide the tenant, resolve the selected scoped dispatcher and check finite admission,
+/// restore and deserialize continuing bodies, dispatch through that same scope, and classify the result.
 /// </summary>
 internal sealed partial class TransportMessageProcessor(
 	string transportName,
@@ -29,7 +31,8 @@ internal sealed partial class TransportMessageProcessor(
 	IPayloadSerializer serializer,
 	TimeProvider timeProvider,
 	bool brokerCountsDeliveries,
-	ILogger logger)
+	ILogger logger,
+	PayloadRestoringTransportReceiver? deferredRestorer = null)
 {
 	private readonly string _transportName = transportName;
 	private readonly IServiceProvider _services = services;
@@ -39,6 +42,7 @@ internal sealed partial class TransportMessageProcessor(
 	private readonly TimeProvider _timeProvider = timeProvider;
 	private readonly bool _brokerCountsDeliveries = brokerCountsDeliveries;
 	private readonly ILogger _logger = logger;
+	private readonly PayloadRestoringTransportReceiver? _deferredRestorer = deferredRestorer;
 
 	internal enum OutcomeKind
 	{
@@ -48,7 +52,13 @@ internal sealed partial class TransportMessageProcessor(
 		DeadLetter,
 	}
 
-	internal async Task<Outcome> DispatchAsync(TransportReceivedMessage message, CancellationToken cancellationToken)
+	internal Task<Outcome> DispatchAsync(TransportReceivedMessage message, CancellationToken cancellationToken) =>
+		DispatchAsync(message, null, cancellationToken);
+
+	internal async Task<Outcome> DispatchAsync(
+		TransportReceivedMessage message,
+		TransportProcessingSession? processingSession,
+		CancellationToken cancellationToken)
 	{
 		_ = message.TryGetCloudEvent(out var cloudEvent);
 		if (message.TryGetCloudEventDecodeError(out var decodeError))
@@ -70,110 +80,86 @@ internal sealed partial class TransportMessageProcessor(
 			return Outcome.DeadLetter(tenantProblem);
 		}
 
-		var payload = Payload(message, cloudEvent);
-
-		// A body the sender protected (encrypted) travels with its marker; it is restored before it is read. With
-		// no protector registered, or a body that does not restore, the message cannot be read and is not retried.
-		var marker = (message.Properties.TryGetValue(TransportPayloadProtection.MarkerItem, out var markerValue) ? markerValue as string : null)
-			?? cloudEvent?[CloudEventPayloadProtection.MarkerAttribute] as string;
-		// A receiver that could not restore the body marks it failed; its body is not the message.
-		if (message.ProviderData.TryGetValue(TransportPayloadProtection.RestoreFailedProviderData, out var restoreFailure))
-		{
-			return Outcome.DeadLetter(restoreFailure as string ?? "the protected body could not be restored");
-		}
-
-		// A receiver used directly restores the body itself and records it; restoring it again would fail.
-		if (marker is not null && !message.ProviderData.ContainsKey(TransportPayloadProtection.RestoredProviderData))
-		{
-			if (_services.GetService<ITransportPayloadProtector>() is not { } protector)
-			{
-				return Outcome.DeadLetter("the body is protected and no ITransportPayloadProtector is registered to restore it");
-			}
-
-			try
-			{
-				payload = (await protector.UnprotectAsync(payload, marker, tenantId, cancellationToken).ConfigureAwait(false)).ToArray();
-			}
-			catch (Exception ex) when (ex is not OperationCanceledException)
-			{
-				return Outcome.DeadLetter($"the protected body could not be restored: {ex.Message}");
-			}
-		}
-
-		IDispatchMessage dispatchMessage;
-		try
-		{
-			dispatchMessage = (IDispatchMessage)_serializer.DeserializeObject(payload, type);
-		}
-		catch (Exception ex) when (ex is not OperationCanceledException)
-		{
-			return Outcome.DeadLetter($"the payload did not deserialize as '{typeName}': {ex.Message}");
-		}
-
 		var scope = _scopeFactory.CreateAsyncScope();
 		await using (scope.ConfigureAwait(false))
 		{
-			var context = new MessageContext(dispatchMessage, scope.ServiceProvider)
-			{
-				CorrelationId = message.CorrelationId,
-			};
-			if (message.MessageId is { } messageId)
-			{
-				context.MessageId = messageId;
-			}
-			else
-			{
-				LogUnkeyed(_transportName, message.Id);
-			}
-
-			if (cloudEvent is not null)
-			{
-				context.Items["cloudevent"] = cloudEvent;
-
-				// The event's own lineage, under the names this framework's encoder writes. Without it the handler
-				// is handed freshly generated identifiers and a correlation chain ends at every transport hop,
-				// with nothing in the handler to show it.
-				if (cloudEvent["correlationid"] is string { Length: > 0 } correlation)
-				{
-					context.CorrelationId = correlation;
-				}
-
-				if (cloudEvent["causationid"] is string { Length: > 0 } cause)
-				{
-					context.CausationId = cause;
-				}
-			}
-
-			// The headers the message arrived with, where the pipeline reads values a sender carried outside the
-			// body (a signature, for one) on a path that is not a CloudEvent.
-			context.Items["transport.properties"] = message.Properties;
-			if (marker is not null)
-			{
-				context.Items[TransportPayloadProtection.RestoredItem] = marker;
-			}
-
-			if (tenantId is not null)
-			{
-				context.GetOrCreateIdentityFeature().TenantId = tenantId;
-			}
-
-			context.SetMessageType(typeName);
-			context.SetReceivedTimestampUtc(_timeProvider.GetUtcNow());
-
-			// Received from outside the process: middleware that verifies or refuses inbound traffic reads this.
-			context.SetMessageDirection(MessageDirection.Inbound);
-
+			// Resolve the selected dispatcher once, before opening the body. Ordinary DI initialization
+			// can run here; only the admission query itself is a metadata-only operation.
+			// Resolution and disposal stay outside the dispatch-time missing-handler catch below.
 			var dispatcher = scope.ServiceProvider.GetRequiredService<IDispatcher>();
+			if (dispatcher is CoreDispatcher standard && standard.CanProveUnhandled(type))
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				return Unhandled(typeName, message.DeliveryId);
+			}
+
+			if (_deferredRestorer is not null)
+			{
+				// The same receiver retains ownership of body/CloudEvent mutation and restoration
+				// markers. Its gate covers restoration only, under this delivery's processing token.
+				await _deferredRestorer.RestoreDeferredAsync(message, cancellationToken).ConfigureAwait(false);
+			}
+
+			// The receiver has already classified this failure. Preserve that known outcome if shutdown
+			// arrives before the processing permit; the pump will still bound its settlement.
+			if (message.ProviderData.TryGetValue(TransportPayloadProtection.RestoreFailedProviderData, out var restoreFailure))
+			{
+				return Outcome.DeadLetter(restoreFailure as string ?? "the protected body could not be restored");
+			}
+
+			if (processingSession is not null)
+			{
+				// The standard wrapper serializes its own restoration and may overlap another delivery's
+				// handler. Keep payload extraction, fallback protection and dispatch within the run limit.
+				cancellationToken = await processingSession.EnterDispatchAsync().ConfigureAwait(false);
+			}
+
+			var payload = Payload(message, cloudEvent);
+
+			// A body the sender protected (encrypted) travels with its marker; it is restored before it is read. With
+			// no protector registered, or a body that does not restore, the message cannot be read and is not retried.
+			var marker = (message.Properties.TryGetValue(TransportPayloadProtection.MarkerItem, out var markerValue) ? markerValue as string : null)
+				?? cloudEvent?[CloudEventPayloadProtection.MarkerAttribute] as string;
+			// A receiver used directly restores the body itself and records it; restoring it again would fail.
+			if (marker is not null && !message.ProviderData.ContainsKey(TransportPayloadProtection.RestoredProviderData))
+			{
+				if (_services.GetService<ITransportPayloadProtector>() is not { } protector)
+				{
+					return Outcome.DeadLetter("the body is protected and no ITransportPayloadProtector is registered to restore it");
+				}
+
+				try
+				{
+					payload = (await protector.UnprotectAsync(payload, marker, tenantId, cancellationToken).ConfigureAwait(false)).ToArray();
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException)
+				{
+					return Outcome.DeadLetter($"the protected body could not be restored: {ex.Message}");
+				}
+			}
+
+			IDispatchMessage dispatchMessage;
+			try
+			{
+				dispatchMessage = (IDispatchMessage)_serializer.DeserializeObject(payload, type);
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException)
+			{
+				return Outcome.DeadLetter($"the payload did not deserialize as '{typeName}': {ex.Message}");
+			}
+
+			var context = CreateContext(dispatchMessage, scope.ServiceProvider, message, cloudEvent, marker, tenantId, typeName);
+
 			Outcome outcome;
 			try
 			{
 				var result = await dispatcher.DispatchAsync(dispatchMessage, context, cancellationToken).ConfigureAwait(false);
-				outcome = Classify(result, typeName, message.Id);
+				outcome = Classify(result, typeName, message.DeliveryId);
 			}
 			catch (Excalibur.Dispatch.Exceptions.HandlerNotRegisteredException)
 			{
 				// The command or document counterpart of an event with no handler: nothing here handles it.
-				outcome = Unhandled(typeName, message.Id);
+				outcome = Unhandled(typeName, message.DeliveryId);
 			}
 			catch (Exception ex) when (ex is not OperationCanceledException)
 			{
@@ -187,6 +173,75 @@ internal sealed partial class TransportMessageProcessor(
 
 			return outcome;
 		}
+	}
+
+	private MessageContext CreateContext(
+		IDispatchMessage dispatchMessage,
+		IServiceProvider scopedServices,
+		TransportReceivedMessage message,
+		CloudEvent? cloudEvent,
+		string? marker,
+		string? tenantId,
+		string typeName)
+	{
+		var context = new MessageContext(dispatchMessage, scopedServices)
+		{
+			CorrelationId = message.CorrelationId,
+		};
+		if (message.MessageId is { } messageId)
+		{
+			context.MessageId = messageId;
+		}
+		else
+		{
+			LogUnkeyed(_transportName, message.DeliveryId);
+		}
+
+		if (cloudEvent is not null)
+		{
+			context.Items["cloudevent"] = cloudEvent;
+
+			// The event's own lineage, under the names this framework's encoder writes. Without it the handler
+			// is handed freshly generated identifiers and a correlation chain ends at every transport hop,
+			// with nothing in the handler to show it.
+			if (cloudEvent["correlationid"] is string { Length: > 0 } correlation)
+			{
+				context.CorrelationId = correlation;
+			}
+
+			if (cloudEvent["causationid"] is string { Length: > 0 } cause)
+			{
+				context.CausationId = cause;
+			}
+		}
+
+		// The headers the message arrived with, where the pipeline reads values a sender carried outside the
+		// body (a signature, for one) on a path that is not a CloudEvent.
+		context.Items["transport.properties"] = message.Properties;
+
+		// What a HANDLER is allowed to read about the delivery: the transport's name, the delivery and
+		// message identifiers, and lookups into the broker's own properties and native values (a Kafka
+		// partition and offset, an Azure Service Bus sequence number). Typed, so nothing a sender writes on
+		// the wire can forge it, and set only here -- a dispatch no transport delivered reads null and pays
+		// for nothing. The Items entry above stays: middleware reads it, and it is a different audience.
+		context.SetTransportDeliveryFeature(_transportName, message);
+		if (marker is not null)
+		{
+			context.Items[TransportPayloadProtection.RestoredItem] = marker;
+		}
+
+		if (tenantId is not null)
+		{
+			context.GetOrCreateIdentityFeature().TenantId = tenantId;
+		}
+
+		context.SetMessageType(typeName);
+		context.SetReceivedTimestampUtc(_timeProvider.GetUtcNow());
+
+		// Received from outside the process: middleware that verifies or refuses inbound traffic reads this.
+		context.SetMessageDirection(MessageDirection.Inbound);
+
+		return context;
 	}
 
 	private Outcome Classify(IMessageResult result, string typeName, string deliveryId)
@@ -340,13 +395,18 @@ internal sealed partial class TransportMessageProcessor(
 
 		try
 		{
-			// The inbox keys a middleware-level entry on the message type's full name.
-			var entry = await store.GetEntryAsync(messageId, type.FullName ?? type.Name, CancellationToken.None).ConfigureAwait(false);
+			// One definition of the deduplication name, shared by the stage that writes an entry, the drain
+			// that re-presents it, and this probe that looks one up. Deriving it locally is what made this
+			// read miss every entry: it used the type's full name while the writer had moved to the declared
+			// name, so the lookup returned null and the attempt count silently fell back to the pump's own.
+			var entry = await store
+				.GetEntryAsync(messageId, MessageNameHelper.GetDeduplicationName(type), CancellationToken.None)
+				.ConfigureAwait(false);
 			return entry?.RetryCount;
 		}
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
-			LogDurableCountUnavailable(_transportName, message.Id, ex);
+			LogDurableCountUnavailable(_transportName, message.DeliveryId, ex);
 			return null;
 		}
 	}

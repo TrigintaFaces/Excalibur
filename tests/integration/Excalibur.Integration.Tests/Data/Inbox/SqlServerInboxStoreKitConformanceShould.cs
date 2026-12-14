@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Text.Json;
+
 using Excalibur.Dispatch;
 using Excalibur.Inbox.SqlServer;
 using Excalibur.Testing.Conformance;
@@ -97,8 +99,7 @@ public sealed class SqlServerInboxStoreKitConformanceShould : InboxStoreConforma
 	/// </remarks>
 	protected override Task CleanupAsync() => _fixture.CleanupTableAsync();
 
-	// The store writes entry metadata and never hands it back, so the only way to see what was stored is
-	// the column itself. This pins the stored JSON on a real table: keys verbatim, default escaping, an
+	// Pin both the stored JSON and public readback on a real table: keys verbatim, default escaping, an
 	// explicit null. Mutant: write with a relaxed encoder, or through a naming policy that touches
 	// dictionary keys -> RED.
 	[Fact]
@@ -125,6 +126,15 @@ public sealed class SqlServerInboxStoreKitConformanceShould : InboxStoreConforma
 		var stored = await command.ExecuteScalarAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
 
 		stored.ShouldBe("{\"Source\":\"a\\u003Cb\",\"attempt\":3,\"ratio\":1.5,\"final\":true,\"none\":null}");
+
+		var read = (await store.GetEntryAsync(messageId, "MetadataHandler", TestContext.Current.CancellationToken)
+			.ConfigureAwait(false)).ShouldNotBeNull();
+		read.Metadata.Count.ShouldBe(5);
+		read.Metadata["Source"].ShouldBeOfType<JsonElement>().GetString().ShouldBe("a<b");
+		read.Metadata["attempt"].ShouldBeOfType<JsonElement>().GetInt32().ShouldBe(3);
+		read.Metadata["ratio"].ShouldBeOfType<JsonElement>().GetDouble().ShouldBe(1.5d);
+		read.Metadata["final"].ShouldBeOfType<JsonElement>().GetBoolean().ShouldBeTrue();
+		read.Metadata["none"].ShouldBeNull();
 	}
 
 	/// <inheritdoc/>
@@ -353,8 +363,24 @@ public sealed class SqlServerInboxStoreKitConformanceShould : InboxStoreConforma
 		ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
 
 	[Fact]
+	public Task RetryAdmission_MustNotRecreateAnAbsentEntry_Test() => RetryAdmission_MustNotRecreateAnAbsentEntry();
+
+	[Fact]
+	public Task RetryAdmission_MustUseCurrentRetryState_Test() => RetryAdmission_MustUseCurrentRetryState();
+
+	[Fact]
+	public Task RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts_Test() => RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts();
+
+	[Fact]
+	public Task RetryFailure_MustRespectBackoffCapability_Test() => RetryFailure_MustRespectBackoffCapability();
+
+	[Fact]
 	public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() =>
 		FailedEntry_MustBeReAdmittedByTheLeasePath();
+
+	[Fact]
+	public Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath_Test() =>
+		FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath();
 
 	[Fact]
 	public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() =>
@@ -377,4 +403,19 @@ public sealed class SqlServerInboxStoreKitConformanceShould : InboxStoreConforma
 		ConformanceSuite_ShouldWireEveryArm();
 
 	#endregion Suite wiring
+	[Fact]
+	public Task RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged_Test() => RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged();
+
+	[Fact]
+	public Task RecoveryDisposition_MustBindAdministrativeTenantAndCount_Test() => RecoveryDisposition_MustBindAdministrativeTenantAndCount();
+
+	[Fact]
+	public Task RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership_Test() => RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership();
+
+	[Fact]
+	public Task RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart_Test() => RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart();
+
+	[Fact]
+	public Task RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation_Test() => RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation();
+
 }

@@ -24,6 +24,12 @@ namespace Excalibur.Dispatch.Tests.Messaging;
 [Trait(TraitNames.Pattern, "Regression")]
 public sealed class MessageTypeFastPathShould
 {
+	public MessageTypeFastPathShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<BaseCommand, BaseCommandHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<DerivedCommand, DerivedCommandHandler>();
+	}
+
 	[Fact]
 	public async Task ReportTheMessageType_AfterDispatchingOnAMessageContext()
 	{

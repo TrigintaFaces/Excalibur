@@ -10,6 +10,22 @@ Low allocation and predictable latency are design goals for the local dispatch p
 page preserves dated measurements, the conditions they were taken under, and the tuning
 levers that matter. These are measurements on one machine, not guarantees.
 
+**Evaluating this framework for a trimmed, AOT-published or serverless host?** The measurements on this
+page are all managed-JIT. The Native AOT figures — dispatch cost, allocation, cold start and executable
+size — are published on the
+[benchmark results page](./competitor-comparison.md#native-aot-dispatch-cost-startup-and-size).
+
+:::info Latency decays with the runtime; allocation does not
+Every figure below names the runtime it was taken on, and none is labelled "current". The reason is
+measured rather than cautionary: MediatR 12.5.0, the same pinned version running unchanged code, moved by
+**up to 35% in latency** between .NET 10.0.12 and 10.0.15 while its allocation stayed **byte-identical**.
+
+So **allocation figures (`B`, `B/op`) are durable across runtime patches** and usable as stated, while
+**latency figures (`ns`, `ms`) are bound to the runtime named beside them** and are comparable only to
+figures from that same runtime. Do not read a latency difference between two epochs on this page as a
+change in this framework.
+:::
+
 ## November 4 component evidence
 
 The November 4 pooled metadata query experiment is a separate managed WarmPath workload;

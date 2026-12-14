@@ -281,10 +281,7 @@ public sealed partial class ReEncryptionService : IReEncryptionService
 		var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
 			encryptedData,
 			EncryptionJsonContext.Default.EncryptedData);
-		var result = new byte[EncryptedData.MagicBytes.Length + jsonBytes.Length];
-		EncryptedData.MagicBytes.CopyTo(result.AsSpan());
-		jsonBytes.CopyTo(result.AsSpan(EncryptedData.MagicBytes.Length));
-		return result;
+		return EncryptedData.WrapEnvelope(jsonBytes);
 	}
 
 	private async Task<IEnumerable<ReEncryptionResult<T>>> ProcessBatchAsync<

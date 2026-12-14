@@ -114,7 +114,7 @@ public sealed class AutoSnapshotIntegrationShould
     }
 	#region Test Aggregate
 
-	[MessageName("SnapshotTestAggregate")]
+	[StreamName("SnapshotTestAggregate")]
 	internal sealed class SnapshotTestAggregate : AggregateRoot
 	{
 		public SnapshotTestAggregate() { }

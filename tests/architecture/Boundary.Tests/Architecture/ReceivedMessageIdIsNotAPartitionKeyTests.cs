@@ -10,10 +10,19 @@ namespace Boundary.Tests.Architecture;
 /// </summary>
 /// <remarks>
 /// <para>
-/// THE REQUIREMENT. <c>TransportMessage.Id</c> and <c>TransportReceivedMessage.Id</c> both promise that
-/// two DISTINCT messages never carry the same value. A Kafka partition key breaks that by construction:
-/// it is the entity id by convention, so every message for one order, customer or account carries the
-/// same key.
+/// THE REQUIREMENT. <c>TransportMessage.Id</c>, <c>TransportReceivedMessage.DeliveryId</c> and
+/// <c>TransportReceivedMessage.MessageId</c> all promise that two DISTINCT messages never carry the same
+/// value. A Kafka partition key breaks that by construction: it is the entity id by convention, so every
+/// message for one order, customer or account carries the same key.
+/// </para>
+/// <para>
+/// THE MEMBER NAMES ARE PART OF THE DETECTOR, which is why the pattern names three of them. The received
+/// message's identifier was once called <c>Id</c>; it is now <c>DeliveryId</c>, and a pattern anchored on
+/// <c>\bId</c> cannot match <c>DeliveryId</c> — there is no word boundary inside the name. So the rename
+/// alone would have left this arm GREEN and blind to the entire received-message surface, which is the
+/// failure mode it exists to catch in others. <c>MessageId</c> is covered too, and it is the most
+/// expensive of the three: it is documented as the key an inbox deduplicates on, so a non-injective value
+/// there does not merely mislabel a message, it suppresses a distinct one.
 /// </para>
 /// <para>
 /// WHY IT IS A SOURCE ASSERTION rather than a behavioural one, stated so nobody reads it as more than it
@@ -47,7 +56,7 @@ public sealed class ReceivedMessageIdIsNotAPartitionKeyTests
 	// ';' runs from the Id member into Properties and flags the one place a partition key BELONGS. That
 	// false positive is pinned as a liveness case below, because the first version of this detector
 	// produced it and a check that forbids correct code gets deleted rather than obeyed.
-	private const string Pattern = @"\bId\s*=\s*[^;,]{0,200}?\bMessage\.Key\b";
+	private const string Pattern = @"\b(?:Delivery|Message)?Id\s*=\s*[^;,]{0,200}?\bMessage\.Key\b";
 
 	private static readonly string RepoRoot = TestHelpers.GetRepositoryRoot();
 
@@ -118,9 +127,29 @@ public sealed class ReceivedMessageIdIsNotAPartitionKeyTests
 			"must match a WRAPPED assignment. A line-based pattern would miss it, and a reformat is "
 			+ "exactly how the forbidden shape would return unnoticed.");
 
+		// THE RENAME ARM. The received message's identifier is now DeliveryId, and the sibling
+		// deduplication key is MessageId. A pattern anchored on `\bId` matches neither -- there is no word
+		// boundary inside either name -- so without these two the rename would have turned the arm above
+		// into a scan that cannot fail over the whole received-message surface, reporting clean.
+		var renamedDeliveryId = "\t\t\tDeliveryId = messageId ?? consumeResult.Message.Key ?? receiptHandle,";
+		regex.IsMatch(renamedDeliveryId).ShouldBeTrue(
+			"must match the forbidden shape under the member's CURRENT name. Mutate the pattern's "
+			+ "'(?:Delivery|Message)?' group away and this arm goes red while the scan above stays green, "
+			+ "which is the whole reason this case is here.");
+
+		var dedupKey = "\t\t\tMessageId = consumeResult.Message.Key,";
+		regex.IsMatch(dedupKey).ShouldBeTrue(
+			"must match a partition key assigned to the DEDUPLICATION key. This is the most expensive "
+			+ "placement of the three: a non-injective value here makes an inbox suppress a message it "
+			+ "has never seen, and nothing downstream ever learns.");
+
 		var compliant = "\t\t\tId = messageId ?? receiptHandle,";
 		regex.IsMatch(compliant).ShouldBeFalse(
 			"must NOT match the compliant form, or it would forbid the fix itself.");
+
+		var compliantRenamed = "\t\t\tDeliveryId = messageId ?? receiptHandle,";
+		regex.IsMatch(compliantRenamed).ShouldBeFalse(
+			"must NOT match the compliant form under the current name either.");
 
 		// The false positive the first version of this detector actually produced.
 		var legitimatePartitionKeyUse =

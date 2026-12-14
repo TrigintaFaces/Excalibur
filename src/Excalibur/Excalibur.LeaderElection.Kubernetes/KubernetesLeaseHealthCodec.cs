@@ -9,7 +9,7 @@ internal static class KubernetesLeaseHealthCodec
     internal static string Serialize(KubernetesHealthAnnotation value) => JsonSerializer.Serialize(value, KubernetesLeaderElectionJsonContext.Default.KubernetesHealthAnnotation);
     internal static KubernetesHealthAnnotation? Deserialize(string value) => JsonSerializer.Deserialize(value, KubernetesLeaderElectionJsonContext.Default.KubernetesHealthAnnotation);
 
-    internal static string SerializeHealth(string candidateId, bool isHealthy, DateTimeOffset lastUpdated, IDictionary<string, string>? metadata) =>
+    internal static string SerializeHealth(string candidateId, bool isHealthy, DateTimeOffset lastUpdated, IReadOnlyDictionary<string, string>? metadata) =>
         Serialize(new KubernetesHealthAnnotation
         {
             CandidateId = candidateId, IsHealthy = isHealthy, HealthScore = isHealthy ? 1 : 0,

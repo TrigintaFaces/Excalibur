@@ -49,10 +49,11 @@ This checklist provides step-by-step guidance for SOC 2 certification preparatio
 
 | Category | Criteria | Description | Required? | Framework Support |
 |----------|----------|-------------|-----------|-------------------|
-| **Security** | CC1-CC9 | Protection against unauthorized access | YES (always) | ✅ Full |
-| **Availability** | A1-A3 | System uptime and reliability | Optional | ⚠️ Validators ship, none can pass |
-| **Processing Integrity** | PI1-PI3 | Data processing accuracy | Optional | ⚠️ Validators ship, none can pass |
-| **Confidentiality** | C1-C3 | Protection of confidential data | Optional | ⚠️ Validators ship, none can pass |
+| **Security** | CC1-CC9 | Protection against unauthorized access | YES (always) | Full |
+| **Availability** | A1-A3 | System uptime and reliability | Optional | **CONSUMER** — validators ship, none can pass |
+| **Processing Integrity** | PI1-PI3 | Data processing accuracy | Optional | **CONSUMER** — validators ship, none can pass |
+| **Confidentiality** | C1-C3 | Protection of confidential data | Optional | **CONSUMER** — validators ship, none can pass |
+| **Privacy** | P1-P8 | Personal information handling | Optional | **CONSUMER** (see GDPR checklist) |
 
 :::warning Three categories ship a validator that cannot report a control as effective
 `AvailabilityControlValidator`, `ProcessingIntegrityControlValidator` and
@@ -60,13 +61,12 @@ This checklist provides step-by-step guidance for SOC 2 certification preparatio
 assigns `ControlEffectiveness.Effective`. So no `AVL-`, `INT-` or `CNF-` control can report effective, on
 any configuration. The validators run, and the finding they make is always a finding.
 
-This table read **✅ Full** for all three until it was measured. Under the legend below, ✅ means only
-"framework provides automated validation", which is defensible for a validator that exists — but the
-column is headed *Framework Support*, and nobody carries a legend from one screen to the next. If you are
-assembling evidence for these three categories, treat them as **your** controls to evidence and read the
-per-criterion rows further down, which already marked A2 and A3 as partial while this summary said Full.
+This table read **Full** for all three until it was measured. The strongest mark on this page,
+`VALIDATION`, means only "framework provides automated validation", which is defensible for a validator
+that exists — but the column is headed *Framework Support*. If you are assembling evidence for these three
+categories, treat them as **your** controls to evidence and read the per-criterion rows further down,
+which already marked A2 and A3 as consumer-owned while this summary said Full.
 :::
-| **Privacy** | P1-P8 | Personal information handling | Optional | ⚠️ Partial (see GDPR checklist) |
 
 **Recommendation:** Start with Security (required) + Availability + Confidentiality for comprehensive cloud service coverage.
 
@@ -81,41 +81,55 @@ per-criterion rows further down, which already marked A2 and A3 as partial while
 | **CC1** | Control Environment | N/A | Management commitment, ethics policies | Business process |
 | **CC2** | Communication | N/A | Communication policies | Business process |
 | **CC3** | Risk Assessment | N/A | Risk assessment procedures | Business process |
-| **CC4** | Monitoring Activities | ✅ `IAuditLogger` (tamper-evident hash chain) | Configure audit logging | [Audit logging](../../security/audit-logging.md#soc-2-controls) |
-| **CC5** | Control Activities | ✅ `[RequirePermission]`, input validation | Implement authorization | [Authorization](../../advanced/security.md#authorization) |
-| **CC6** | Logical Access | ✅ RBAC, encryption, key management | Configure access controls | [Role-based authorization](../../advanced/security.md#role-based-authorization) |
-| **CC7** | System Operations | ✅ Health checks, monitoring | Configure OpenTelemetry | [OpenTelemetry](../../observability/index.md#opentelemetry) |
-| **CC8** | Change Management | ✅ CI/CD pipeline, version control | Review pipeline | [Development process (SA-15)](../fedramp/README.md#development-process-sa-15) |
-| **CC9** | Risk Mitigation | ✅ SAST (CodeQL), secrets (Gitleaks), dependency scanning | Review scan results, and add DAST/container scanning if your assessment needs them | [What this pipeline scans](#26-cc9-risk-mitigation-security-scanning) |
+| **CC4** | Monitoring Activities | **VALIDATION** `IAuditLogger` (tamper-evident hash chain) | Configure audit logging | [Audit logging](../../security/audit-logging.md#soc-2-controls) |
+| **CC5** | Control Activities | **VALIDATION** `[RequirePermission]`, input validation | Implement authorization | [Authorization](../../advanced/security.md#authorization) |
+| **CC6** | Logical Access | **VALIDATION** RBAC, encryption, key management | Configure access controls | [Role-based authorization](../../advanced/security.md#role-based-authorization) |
+| **CC7** | System Operations | **VALIDATION** Health checks, monitoring | Configure OpenTelemetry | [OpenTelemetry](../../observability/index.md#opentelemetry) |
+| **CC8** | Change Management | **VALIDATION** CI/CD pipeline, version control | Review pipeline | [Development process (SA-15)](../fedramp/README.md#development-process-sa-15) |
+| **CC9** | Risk Mitigation | **VALIDATION** SAST (CodeQL), secrets (Gitleaks), dependency scanning | Review scan results, and add DAST/container scanning if your assessment needs them | [What this pipeline scans](#26-cc9-risk-mitigation-security-scanning) |
 
 ### Availability - A1-A3
 
 | Criterion | Title | Framework Implementation | Consumer Action | Evidence Location |
 |-----------|-------|--------------------------|-----------------|-------------------|
-| **A1** | Infrastructure Management | ✅ Health checks, retry policies | Configure health checks | [Health checks](../../observability/health-checks.md) |
-| **A2** | Capacity Management | ⚠️ Partial | Monitor capacity, scale as needed | Cloud provider docs |
-| **A3** | Backup & Recovery | ⚠️ Partial | Configure backups | Cloud provider docs |
+| **A1** | Infrastructure Management | **VALIDATION** Health checks, retry policies | Configure health checks | [Health checks](../../observability/health-checks.md) |
+| **A2** | Capacity Management | **CONSUMER** | Monitor capacity, scale as needed | Cloud provider docs |
+| **A3** | Backup & Recovery | **CONSUMER** | Configure backups | Cloud provider docs |
 
 ### Processing Integrity - PI1-PI3
 
 | Criterion | Title | Framework Implementation | Consumer Action | Evidence Location |
 |-----------|-------|--------------------------|-----------------|-------------------|
-| **PI1** | Input Validation | ✅ `IInputValidator`, FluentValidation | Validate inputs | [Input validation](../../advanced/security.md#input-validation) |
-| **PI2** | Processing Accuracy | ✅ Outbox pattern, idempotency | Configure outbox | [Outbox pattern](../../patterns/outbox.md) |
-| **PI3** | Output Completeness | ✅ Event ordering, correlation IDs | Verify telemetry | [Observability](../../observability/index.md) |
+| **PI1** | Input Validation | **VALIDATION** `IInputValidator`, FluentValidation | Validate inputs | [Input validation](../../advanced/security.md#input-validation) |
+| **PI2** | Processing Accuracy | **VALIDATION** Outbox pattern, idempotency | Configure outbox | [Outbox pattern](../../patterns/outbox.md) |
+| **PI3** | Output Completeness | **VALIDATION** Event ordering, correlation IDs | Verify telemetry | [Observability](../../observability/index.md) |
 
 ### Confidentiality - C1-C3
 
 | Criterion | Title | Framework Implementation | Consumer Action | Evidence Location |
 |-----------|-------|--------------------------|-----------------|-------------------|
-| **C1** | Data Classification | ✅ `[PersonalData]`, `[Sensitive]` attributes | Classify data | [Data masking](../data-masking.md) |
-| **C2** | Data Protection | ✅ AES-256-GCM encryption | Configure encryption | [AES-256-GCM encryption](../../security/encryption-architecture.md#aes-256-gcm-encryption) |
-| **C3** | Data Disposal | ✅ Cryptographic erasure (`IErasureService`) | Configure erasure | [GDPR erasure](../gdpr-erasure.md) |
+| **C1** | Data Classification | **VALIDATION** `[PersonalData]`, `[Sensitive]` attributes | Classify data | [Data masking](../data-masking.md) |
+| **C2** | Data Protection | **VALIDATION** AES-256-GCM encryption | Configure encryption | [AES-256-GCM encryption](../../security/encryption-architecture.md#aes-256-gcm-encryption) |
+| **C3** | Data Disposal | **VALIDATION** Cryptographic erasure (`IErasureService`) | Configure erasure | [GDPR erasure](../gdpr-erasure.md) |
 
 **Legend:**
-- ✅ Framework provides automated validation
-- ⚠️ Framework provides tools, consumer configures
+- **VALIDATION**: Framework provides automated validation
+- **CONSUMER**: Framework provides tools, consumer configures
 - N/A: Organizational control (not technical)
+
+:::caution These marks are defined on THIS page only
+
+The four compliance checklists in this directory make **different** claims, so each uses its own mark
+rather than a shared symbol: `VALIDATION` here, `MECHANISM` in the GDPR and FedRAMP checklists, and
+`IMPLEMENTED` in the HIPAA checklist. `VALIDATION` is the **weakest** of the three — it says a validator
+runs, not that the control it validates is effective, and three of this page's categories ship a validator
+that can never report effective. The mark names what it claims, so a mark copied out of one of these
+tables into an evidence package still carries its meaning.
+
+**No mark on this page means a criterion has been assessed as met.** A SOC 2 criterion is assessed by your
+auditor against your system; this table states only what the framework supplies.
+
+:::
 
 ---
 

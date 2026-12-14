@@ -217,7 +217,7 @@ public sealed class EventSerializationAboveTheStoreShould
 		public int Amount { get; init; }
 	}
 
-	[MessageName(AggregateTypeName)]
+	[StreamName(AggregateTypeName)]
 	internal sealed class CounterAggregate : AggregateRoot
 	{
 		public CounterAggregate() { }

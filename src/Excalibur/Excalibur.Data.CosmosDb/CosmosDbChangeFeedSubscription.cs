@@ -167,8 +167,10 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 			CurrentContinuationToken = await _checkpoint.LoadAsync(linkedToken).ConfigureAwait(false);
 		}
 
-		var startTime = GetStartTime();
-		var iterator = CreateChangeFeedIterator(startTime);
+		// Resolved ONCE. Re-resolving per iterator would move a Now start forward on every empty poll and
+		// skip whatever was committed between the two polls; the position governs the first read only.
+		var resolvedStart = ResolveStartFrom();
+		var iterator = CreateChangeFeedIterator(resolvedStart);
 
 		while (_isActive && !linkedToken.IsCancellationRequested)
 		{
@@ -185,7 +187,7 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 				}
 
 				// Recreate iterator to continue from last position
-				iterator = CreateChangeFeedIterator(null);
+				iterator = CreateChangeFeedIterator(resolvedStart);
 				continue;
 			}
 
@@ -324,38 +326,43 @@ public sealed partial class CosmosDbChangeFeedSubscription<
 		return pkProperty?.GetValue(document)?.ToString() ?? string.Empty;
 	}
 
-	private DateTime? GetStartTime()
+	/// <summary>
+	/// Translates the configured position into the SDK's start, with the durable checkpoint winning.
+	/// </summary>
+	/// <remarks>
+	/// The checkpoint takes precedence over the position so a supplied position can never rewind a resuming
+	/// subscription. Every declared position kind is translated; the final arm refuses rather than starting
+	/// somewhere else, because a position this subscription cannot honour is the consumer's to resolve and
+	/// quietly substituting one loses or duplicates data with nothing reporting it. That arm is reachable
+	/// only for a kind added to <see cref="ChangeFeedPositionKind"/> without a case here, which is the
+	/// mechanism by which the silent-substitution defect would return. Cost is per subscription start, not
+	/// per change.
+	/// </remarks>
+	private ChangeFeedStartFrom ResolveStartFrom()
 	{
-		return _options.StartPosition switch
+		var position = _options.Position;
+		return position.Kind switch
 		{
-			ChangeFeedStartPosition.Beginning => null, // null means from beginning
-			ChangeFeedStartPosition.Now => DateTimeOffset.UtcNow.UtcDateTime,
-			ChangeFeedStartPosition.FromTimestamp when _options.StartTimestamp.HasValue =>
-				_options.StartTimestamp.Value.UtcDateTime,
-			_ => DateTimeOffset.UtcNow.UtcDateTime
+			ChangeFeedPositionKind.Beginning => ChangeFeedStartFrom.Beginning(),
+			ChangeFeedPositionKind.Now => ChangeFeedStartFrom.Time(DateTimeOffset.UtcNow.UtcDateTime),
+			ChangeFeedPositionKind.Timestamp => ChangeFeedStartFrom.Time(position.Timestamp!.Value.UtcDateTime),
+			ChangeFeedPositionKind.Continuation => ChangeFeedStartFrom.ContinuationToken(position.ContinuationToken!),
+			_ => throw new NotSupportedException(
+				$"{nameof(CosmosDbChangeFeedSubscription<>)} cannot start a change feed at position "
+				+ $"'{position}'. It honours {nameof(ChangeFeedPositionKind.Beginning)}, "
+				+ $"{nameof(ChangeFeedPositionKind.Now)}, {nameof(ChangeFeedPositionKind.Timestamp)} and "
+				+ $"{nameof(ChangeFeedPositionKind.Continuation)}. Choose one of those, or a provider that "
+				+ "honours this position; this subscription will not start somewhere else instead."),
 		};
 	}
 
-	private FeedIterator<TDocument> CreateChangeFeedIterator(DateTime? startTime)
+	private FeedIterator<TDocument> CreateChangeFeedIterator(ChangeFeedStartFrom resolvedStart)
 	{
-		ChangeFeedStartFrom startFrom;
-
-		if (!string.IsNullOrEmpty(CurrentContinuationToken))
-		{
-			startFrom = ChangeFeedStartFrom.ContinuationToken(CurrentContinuationToken);
-		}
-		else if (!string.IsNullOrEmpty(_options.ContinuationToken))
-		{
-			startFrom = ChangeFeedStartFrom.ContinuationToken(_options.ContinuationToken);
-		}
-		else if (startTime.HasValue)
-		{
-			startFrom = ChangeFeedStartFrom.Time(startTime.Value);
-		}
-		else
-		{
-			startFrom = ChangeFeedStartFrom.Beginning();
-		}
+		// The durable checkpoint wins over the configured position, so a supplied position can never rewind
+		// a resuming subscription. Within a run the advancing token wins for the same reason.
+		var startFrom = string.IsNullOrEmpty(CurrentContinuationToken)
+			? resolvedStart
+			: ChangeFeedStartFrom.ContinuationToken(CurrentContinuationToken);
 
 		var requestOptions = new ChangeFeedRequestOptions { PageSizeHint = _options.MaxBatchSize };
 

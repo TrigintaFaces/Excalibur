@@ -47,8 +47,8 @@ public sealed class MessageResultExtractorGenerator : IIncrementalGenerator
 		var actionResultTypes = context.SyntaxProvider
 			.CreateSyntaxProvider(
 				predicate: static (s, _) => IsDispatchActionCandidate(s),
-				transform: static (ctx, _) => GetResultTypeFromDispatchAction(ctx))
-			.Where(static m => m is not null)
+				transform: static (ctx, _) => GetResultTypesFromDispatchAction(ctx))
+			.SelectMany(static (types, _) => types)
 			.Collect();
 
 		// Combine all three sources and generate the result factory registry
@@ -66,72 +66,40 @@ public sealed class MessageResultExtractorGenerator : IIncrementalGenerator
 	private static bool IsDispatchActionCandidate(SyntaxNode node) =>
 		node is ClassDeclarationSyntax or RecordDeclarationSyntax;
 
-	private static ResultTypeInfo? GetResultTypeFromDispatchAction(GeneratorSyntaxContext context)
+	private static ImmutableArray<ResultTypeInfo> GetResultTypesFromDispatchAction(GeneratorSyntaxContext context)
 	{
 		var symbol = context.SemanticModel.GetDeclaredSymbol(context.Node);
 		if (symbol is not INamedTypeSymbol typeSymbol || typeSymbol.IsGenericType)
 		{
-			return null;
+			return [];
 		}
 
-		// Look for IDispatchAction<T> or IActionHandler<TAction, TResult> in implemented interfaces
+		var results = ImmutableArray.CreateBuilder<ResultTypeInfo>();
+		var compilation = context.SemanticModel.Compilation;
+		var actionContract = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IDispatchAction`1");
+		var handlerContract = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IActionHandler`2");
+		// Every declared response is independent, including Nullable<T> itself.
 		foreach (var iface in typeSymbol.AllInterfaces)
 		{
-			if (!iface.IsGenericType)
+			ITypeSymbol? resultType = null;
+			if (SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, actionContract))
 			{
-				continue;
+				resultType = iface.TypeArguments[0];
 			}
-
-			// IDispatchAction<T> - T is the result type
-			if (iface.Name == "IDispatchAction" &&
-				iface.TypeArguments.Length == 1)
+			else if (SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, handlerContract))
 			{
-				var resultType = iface.TypeArguments[0];
-
-				// Skip type parameters
-				if (resultType.TypeKind == TypeKind.TypeParameter)
-				{
-					continue;
-				}
-
-				// Unwrap Nullable<T> for nullable value types
-				if (resultType is INamedTypeSymbol { IsGenericType: true, ConstructedFrom.SpecialType: SpecialType.System_Nullable_T } nullable)
-				{
-					resultType = nullable.TypeArguments[0];
-				}
-
-				return new ResultTypeInfo(
+				resultType = iface.TypeArguments[1];
+			}
+			if (resultType is not null && GeneratorTypeNaming.CanNameType(resultType, compilation))
+			{
+				results.Add(new ResultTypeInfo(
 					resultType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
 					resultType.Name,
-					GetSimpleTypeName(resultType));
-			}
-
-			// IActionHandler<TAction, TResult> - TResult is the result type
-			if (iface.Name == "IActionHandler" &&
-				iface.TypeArguments.Length == 2)
-			{
-				var resultType = iface.TypeArguments[1];
-
-				// Skip type parameters
-				if (resultType.TypeKind == TypeKind.TypeParameter)
-				{
-					continue;
-				}
-
-				// Unwrap Nullable<T> for nullable value types
-				if (resultType is INamedTypeSymbol { IsGenericType: true, ConstructedFrom.SpecialType: SpecialType.System_Nullable_T } nullable)
-				{
-					resultType = nullable.TypeArguments[0];
-				}
-
-				return new ResultTypeInfo(
-					resultType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-					resultType.Name,
-					GetSimpleTypeName(resultType));
+					GetSimpleTypeName(resultType)));
 			}
 		}
 
-		return null;
+		return results.ToImmutable();
 	}
 
 	private static bool IsMessageResultCandidate(SyntaxNode node)
@@ -170,8 +138,9 @@ public sealed class MessageResultExtractorGenerator : IIncrementalGenerator
 		{
 			var resultType = innerNamed.TypeArguments[0];
 
-			// Skip type parameters (open generics like T, TResponse, TValue)
-			if (resultType.TypeKind == TypeKind.TypeParameter)
+			// Skips open generics (T, TResponse) and anything the registry cannot name, such as a
+			// private nested result type: the registry emits RegisterFactory<T>() in this assembly.
+			if (!GeneratorTypeNaming.CanNameType(resultType, context.SemanticModel.Compilation))
 			{
 				return null;
 			}
@@ -203,8 +172,8 @@ public sealed class MessageResultExtractorGenerator : IIncrementalGenerator
 		{
 			var resultType = namedType.TypeArguments[0];
 
-			// Skip type parameters (open generics like T, TResponse, TValue)
-			if (resultType.TypeKind == TypeKind.TypeParameter)
+			// Same guard as the handler-return path: open generics and un-nameable types are skipped.
+			if (!GeneratorTypeNaming.CanNameType(resultType, context.SemanticModel.Compilation))
 			{
 				return null;
 			}
@@ -279,10 +248,6 @@ public sealed class MessageResultExtractorGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("/// Generated module initializer that registers AOT-safe result factories");
 		_ = sb.AppendLine("/// into the framework's <see cref=\"ResultFactoryRegistry\"/>.");
 		_ = sb.AppendLine("/// </summary>");
-		_ = sb.AppendLine("[UnconditionalSuppressMessage(\"AOT\", \"IL2026:RequiresUnreferencedCode\",");
-		_ = sb.AppendLine("    Justification = \"Generated code registers typed factories, no reflection.\")]");
-		_ = sb.AppendLine("[UnconditionalSuppressMessage(\"AOT\", \"IL3050:RequiresDynamicCode\",");
-		_ = sb.AppendLine("    Justification = \"Generated code registers typed factories, no runtime code generation.\")]");
 		_ = sb.AppendLine("internal static class GeneratedResultFactoryRegistrations");
 		_ = sb.AppendLine("{");
 

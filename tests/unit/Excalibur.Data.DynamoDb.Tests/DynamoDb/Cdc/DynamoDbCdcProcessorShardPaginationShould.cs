@@ -7,6 +7,8 @@ using Amazon.DynamoDBStreams;
 using Amazon.DynamoDBStreams.Model;
 using Amazon.DynamoDBv2;
 
+using Excalibur.Dispatch;
+
 using Microsoft.Extensions.Logging.Abstractions;
 
 using StreamsRecord = Amazon.DynamoDBStreams.Model.Record;
@@ -322,7 +324,7 @@ public sealed class DynamoDbCdcProcessorShardPaginationShould
 				.Returns(Task.FromResult<DynamoDbCdcPosition?>(null));
 			A.CallTo(() => StateStore.SavePositionAsync(
 					A<string>._, A<DynamoDbCdcPosition>._, A<CancellationToken>._))
-				.Returns(Task.CompletedTask);
+				.Returns(CdcPositionSaveOutcome.Advanced);
 		}
 
 		public IAmazonDynamoDBStreams Streams { get; }

@@ -19,7 +19,7 @@ link is not a copy. Apache-2.0 is NOT one of the licenses this software is offer
 cannot be elected. See LICENSE.
 
 Adapted repository source:
-src/Dispatch/Excalibur.Dispatch/CloudEvents/MetadataCloudEventFormatter.cs
+src/Dispatch/Excalibur.Dispatch.CloudEvents/CloudEvents/MetadataCloudEventFormatter.cs
 
 Pinned upstream source:
 https://github.com/cloudevents/sdk-csharp/blob/54cbd3ca8576ba92fe441eb86e0c85f0e67d1eb7/src/CloudNative.CloudEvents.SystemTextJson/JsonEventFormatter.cs

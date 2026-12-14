@@ -396,9 +396,8 @@ public sealed class MySqlPersistenceProviderShould
 			options.MaxRetryCount = 0;
 		});
 
-		var persistenceOptions = A.Fake<IPersistenceOptions>();
 		await Should.ThrowAsync<InvalidOperationException>(() =>
-			provider.InitializeAsync(persistenceOptions, CancellationToken.None));
+			provider.InitializeAsync(CancellationToken.None));
 	}
 
 	[Fact]

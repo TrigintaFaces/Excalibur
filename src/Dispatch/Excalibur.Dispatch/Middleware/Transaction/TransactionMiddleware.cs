@@ -285,7 +285,13 @@ public sealed partial class TransactionMiddleware : IDispatchMiddleware
 			? TimeSpan.FromSeconds(transactionAttr.TimeoutSeconds)
 			: _options.DefaultTimeout;
 
-		return new TransactionConfiguration(isolationLevel, timeout, _options.EnableDistributedTransactions);
+		// The attribute decides how this message relates to a transaction already in progress. Required is
+		// the default BECAUSE it enlists: a consumer who opens their own scope around several dispatches
+		// gets one atomic unit, which is the only mechanism that spans messages.
+		var scopeOption = transactionAttr?.ScopeOption ?? TransactionScopeOption.Required;
+
+		return new TransactionConfiguration(
+			isolationLevel, timeout, _options.EnableDistributedTransactions, scopeOption);
 	}
 
 	private static TransactionTypeMetadata GetTransactionTypeMetadata(Type messageType)
@@ -330,15 +336,6 @@ public sealed partial class TransactionMiddleware : IDispatchMiddleware
 			config.IsolationLevel.ToString(),
 			config.Timeout.TotalSeconds);
 	}
-
-	/// <summary>
-	/// Internal structure to hold transaction configuration.
-	/// </summary>
-	[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-	internal readonly record struct TransactionConfiguration(
-		IsolationLevel IsolationLevel,
-		TimeSpan Timeout,
-		bool EnableDistributedTransactions);
 
 	private readonly record struct TransactionTypeMetadata(
 		bool HasNoTransactionAttribute,

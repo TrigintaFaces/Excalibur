@@ -30,7 +30,7 @@ namespace Tests.Shared.Conformance.Saga;
 /// <para>
 /// Hosted delivery refuses a timeout store without durable holds, and committing timer-owing saga state
 /// refuses a store without the recovery receiver, so a store that passes only the claim kit
-/// (<see cref="SagaTimeoutStoreConformanceTestBase"/>) cannot run a saga that schedules a timeout. These arms
+/// (<c>SagaTimeoutStoreConformanceTestKit</c>) cannot run a saga that schedules a timeout. These arms
 /// are the rest of the contract, written against behaviour and run against the real database.
 /// </para>
 /// <para>

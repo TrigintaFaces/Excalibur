@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch.Caching;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Messaging;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -17,6 +18,31 @@ namespace Excalibur.Dispatch.Middleware.Tests.Caching;
 [Trait("Component", "Caching")]
 public sealed class CachingReusedContextShould
 {
+	/// <summary>
+	/// Registers the compiled invoker for each handler/message pair this fixture dispatches.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <see cref="Excalibur.Dispatch.Messaging.LocalMessageBus"/> validates its invocation metadata in its
+	/// CONSTRUCTOR and throws when a registered handler has no compiled invoker — a deliberate fail-fast
+	/// for the ahead-of-time path, since a reflective fallback is the deficiency this framework exists to
+	/// remove. Production code satisfies it through the source generator; this test project does not
+	/// reference the generator, so the pairs are registered by hand, exactly as
+	/// <c>FrozenCachePatternShould</c> already does.
+	/// </para>
+	/// <para>
+	/// Without this the two dispatching arms below throw before reaching their assertions, which is how
+	/// they were failing: the error named the registry rather than the cache, so it read as unrelated.
+	/// </para>
+	/// </remarks>
+	static CachingReusedContextShould()
+	{
+		HandlerInvokerRegistry.RegisterInvoker<CachedQueryHandler, CachedQuery, int>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+		HandlerInvokerRegistry.RegisterInvoker<UncachedQueryHandler, UncachedQuery, int>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+	}
+
 	[CacheResult]
 	internal sealed class CachedQuery : IDispatchAction<int>, ICacheable<int>
 	{

@@ -9,7 +9,6 @@ Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteAsync<TResult>(Excalibur.Da
 Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteInTransactionAsync<TConnection, TResult>(Excalibur.Data.IDataRequest<TConnection, TResult>! request, Excalibur.Data.Persistence.ITransactionScope! transactionScope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TResult>!
 Excalibur.Data.MySql.MySqlPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.MySql.MySqlPersistenceProvider.GetService(System.Type! serviceType) -> object?
-Excalibur.Data.MySql.MySqlPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.MySql.MySqlPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.MySql.MySqlPersistenceProvider.MySqlPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.MySql.MySqlProviderOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.MySql.MySqlPersistenceProvider!>! logger) -> void
 Excalibur.Data.MySql.MySqlPersistenceProvider.Name.get -> string!

@@ -59,7 +59,7 @@ middleware they want. Stage ordering gives each decision to whoever holds the fa
 |---|---|---|---|
 | 1 | Two middleware with equal effective stage execute in the order they were added | `MiddlewareChainBuilder.cs:152` — `while (j >= 0 && (middlewares[j].Stage ?? End) > currentStage)`. The **strict `>`** means equal keys never swap, so the insertion sort is stable by construction | `MiddlewareChainBuilderShould.ChainExecutor_WithMiddleware_ExecutesChainInOrder`, `DispatchMiddlewareInvokerShould.InvokeAsync_WithMultipleMiddleware_ExecutesInOrder`. **Mutant: `>` → `>=`** reverses equal runs and reddens both |
 | 2 | A lower stage executes before a higher one, regardless of registration order | `Delivery/Pipeline/MiddlewareChainBuilder.cs:144-160` — `SortByStageInPlace`, a stable insertion sort keyed on `Stage ?? End` | `MiddlewareChainBuilderShould.ChainExecutor_RunsALowerStageFirst_WhateverOrderTheyWereAddedIn` (five stages added in exactly reverse order) and `…RunsAnUnstagedMiddlewareLast_EvenWhenItWasAddedFirst`. **Mutant: make `SortByStageInPlace` a no-op** — both go RED |
-| 3 | A pipeline in which an `IRequiresTenantContext` middleware would run before the last `IEstablishesTenantContext` middleware is **refused when the resolved middleware list is published**, with `InvalidOperationException` naming both concrete types, rather than starting and silently observing no tenant | `Delivery/Pipeline/TenantOrderingRule.cs`, called at `PipelineBuilder.cs:397` as the expression assigned to the resolved-middleware field, so the list cannot be published unverified. Keyed on capability markers read at TYPE level through `MiddlewareIdentity.TypeOf`, so a consumer gets the guarantee by implementing the interface and keeps it when their middleware is registered `Scoped` or wrapped | `TenantContextOrderingThroughRealContainerShould` (4 arms, through a real container) and `TenantContextOrderingShould` (5 unit arms). **Mutant: read the capability off the entry (`m is TCapability`) instead of off the type it stands for** — the two scoped-establisher arms go RED, and all 5 unit arms stay GREEN |
+| 3 | A pipeline in which an `IRequiresTenantContext` middleware would run before the last `IEstablishesTenantContext` middleware is **refused when the resolved middleware list is published**, with `InvalidOperationException` naming both concrete types, rather than starting and silently observing no tenant. **Also refused: a composition in which message-kind filtering removes every establisher from a kind the reader still runs for** — execution filters by `ApplicableMessageKinds`, and filtering cannot reorder a verified pair but it can delete the establisher out from under a surviving reader | `Delivery/Pipeline/TenantOrderingRule.cs`, called at `PipelineBuilder.cs:456` as the expression assigned to the resolved-middleware field, so the list cannot be published unverified. Keyed on capability markers read at TYPE level through `MiddlewareIdentity.TypeOf`, so a consumer gets the guarantee by implementing the interface and keeps it when their middleware is registered `Scoped` or wrapped. The kind check runs once per reachable `MessageKinds` value, derived from the enum rather than written out, and asks the REGISTERED `IMiddlewareApplicabilityStrategy` so the verified population is the executed one | `TenantContextOrderingThroughRealContainerShould` (4 arms, through a real container) and `TenantContextOrderingShould` (9 unit arms). **Mutant: read the capability off the entry (`m is TCapability`) instead of off the type it stands for** — the two scoped-establisher arms go RED, and the unit arms stay GREEN. **Mutant: iterate the three single kind flags instead of every combination** — only `RefuseAReaderUnsafeOnlyForACompositeMessageKind` goes RED, which is what proves a message type implementing two of the message interfaces is reachable |
 | 4 | `AddDispatch()` seats **no** middleware. A host that configures nothing dispatches and does nothing else | `DefaultPipelineProfiles.CreateDefaultProfile()` declares an empty list | `DefaultPipelineProfilesShould.CreateDefaultProfileThatSeatsNoMiddleware` asserts `MiddlewareEntries.ShouldBeEmpty`, paired with `…CreateStrictProfileWithSecurityMiddleware` as its liveness twin so "empty" cannot be satisfied by a profile builder that seats nothing at all |
 | 5 | Every configuration registered for a pipeline name is **invoked**, in call order. "The same name" is matched **case-insensitively**, the same way the dispatcher matches it, so `"Default"` and `"default"` are one pipeline and their configurations compose. *(Superseded, recorded so a reader who absorbed it recognises the change: this sentence previously said the match was exact and case-sensitive, and that two spellings produced two compositions of which one was discarded. That was true and is now fixed; the arm that reddens on its return is in the Evidence table.)* A second `ConfigurePipeline` for a name does not replace the first; the delegates compose. **This is a guarantee about INVOCATION, not about the resulting middleware set** — a callback may still call `Clear()`, so "both were invoked" does not mean "both contributed middleware". Selecting a profile does not do that: see *Selecting a profile keeps explicit middleware* below | `Configuration/DispatchBuilder.cs` — `ConfigurePipeline` **composes** the delegates (`existing + configure`) rather than assigning over them. That dictionary is shared by every builder over one service collection, and the framework's own convenience registrations configure the name `"Default"`, so an assignment discarded whichever configuration was written first — with no exception, no log, and no return value able to report it | `DispatchBuilderBuildMaterializationShould.ApplyBothConfigurationsWhenOnePipelineNameIsConfiguredTwice`, paired with `ApplyASingleConfigurationExactlyOnce` as its liveness twin, so "both apply" cannot be satisfied by a fix that composes a delegate with itself and doubles every consumer's middleware. **Mutant: restore `_pipelineConfigurations[name] = configure;`** — the safety arm goes RED
 
@@ -156,7 +156,8 @@ mutant-proven — a green suite is not evidence that an arm exists, so the mutan
 |---|---|---|
 | 1 — order within a stage | `MiddlewareChainBuilderShould.ChainExecutor_WithMiddleware_ExecutesChainInOrder`, `…ChainExecutor_KeepsRegistrationOrder_WithinASingleStage`, `DispatchMiddlewareInvokerShould.InvokeAsync_WithMultipleMiddleware_ExecutesInOrder` | the strict `>` in `SortByStageInPlace` becomes `>=`, so the insertion sort swaps equal keys — **3 arms RED** |
 | 2 — order across stages | `MiddlewareChainBuilderShould.ChainExecutor_RunsALowerStageFirst_WhateverOrderTheyWereAddedIn`, `…ChainExecutor_RunsAnUnstagedMiddlewareLast_EvenWhenItWasAddedFirst` | `SortByStageInPlace` returns immediately, leaving registration order intact — **2 arms RED** |
-| 3 — a tenant-ordering violation is refused | `TenantContextOrderingThroughRealContainerShould` — 4 arms through a REAL container, including one that resolves only the invoker and never constructs a pipeline; plus `TenantContextOrderingShould` — 5 unit arms | read the capability off the pipeline ENTRY (`m is TCapability`) rather than off the type it stands for — **2 arms RED**. The 5 unit arms stay GREEN under that mutant, which is why they were not sufficient on their own |
+| 3 — a tenant-ordering violation is refused | `TenantContextOrderingThroughRealContainerShould` — 4 arms through a REAL container, including one that resolves only the invoker and never constructs a pipeline; plus `TenantContextOrderingShould` — 9 unit arms | read the capability off the pipeline ENTRY (`m is TCapability`) rather than off the type it stands for — **2 arms RED**. The unit arms stay GREEN under that mutant, which is why they were not sufficient on their own |
+| 3 — an establisher filtered away from a kind the reader runs for is refused | `TenantContextOrderingShould` — 2 safety arms and 3 liveness arms, one of which is unsafe only at a COMPOSITE kind value under a consumer-supplied applicability strategy | make the per-kind loop iterate zero times — **both safety arms RED**; iterate the three single flags instead of all seven reachable values — **only the composite arm RED**. An arm written for the all-kinds early-out was DELETED after its mutant came back green: the strategy sees only an entry's applicable kinds and the dispatch's kinds, so when every entry reports `All` no strategy can admit one entry and refuse another, which makes that property unobservable and any arm for it vacuous |
 | 4 — `AddDispatch()` seats no middleware | `DefaultPipelineProfilesShould.CreateDefaultProfileThatSeatsNoMiddleware`, with `…CreateStrictProfileWithSecurityMiddleware` as the liveness twin | add any entry to `CreateDefaultProfile` — the first arm goes RED while the twin stays green |
 | 5 — every configuration of a pipeline name is invoked, in call order | `DispatchBuilderBuildMaterializationShould.ApplyBothConfigurationsWhenOnePipelineNameIsConfiguredTwice` (safety: records a sequence, not two flags, so ORDER is bound), `ApplyASingleConfigurationExactlyOnce` (liveness) | two, and both redden the safety arm: restore `_pipelineConfigurations[name] = configure;` and only the second configuration is recorded; or compose as `configure + existing` and the sequence inverts. Both run before landing — 1 failed, 1 passed |
 | the default pipeline is the one named `"Default"` | `DefaultPipelineSelectionShould.RunThePipelineNamedDefaultWhateverOrderThePipelinesWereConfiguredIn` — configures another pipeline FIRST, dispatches, and asserts which middleware ran | restore the bare `pipelines.Values.First()`: the earlier-configured pipeline is selected and the arm goes RED. Run in that direction first — it reported `["events"]` where `"default"` was required |
@@ -642,7 +643,19 @@ inbound pump.
 ## Known gaps
 
 - **The refusal fires at first resolve, not at host startup.** It runs inside a DI singleton factory, so a misconfiguration surfaces the first time the pipeline is resolved. If that first resolve happens while handling a message rather than during startup, the consumer meets it as a runtime fault on a live message. Forcing the resolve from a hosted service at startup would make it a startup failure; that is not done today.
-- **The rule is evaluated over the FULL middleware set, while execution filters by message kind.** Filtering preserves relative order, but it can remove the establisher and keep the reader — leaving a reader that runs with nothing establishing tenancy for it, which the rule then treats as having no ordering relation to violate. Whether a reader with no establisher in the applicable subsequence should itself be refused is a contract question and is deliberately not decided.
+- **A reader with NO establisher registered anywhere is accepted, deliberately.** This is a permitted
+  composition, not an undetected one: the rule sees it and lets it through, because accepting it was a
+  considered prior choice and refusing it now would reject compositions that run today. It is the same
+  reachable state as the case below — the reader runs, nothing establishes tenant context, and it observes
+  no tenant — so read this as a guarantee we do not make, not as a risk that cannot arise. A consumer who
+  registers an `IRequiresTenantContext` middleware and no `IEstablishesTenantContext` middleware is
+  responsible for that pairing themselves.
+
+  *(Superseded, quoted so a reader who inherited it recognises it: "The rule is evaluated over the FULL
+  middleware set, while execution filters by message kind … Whether a reader with no establisher in the
+  applicable subsequence should itself be refused is a contract question and is deliberately not decided."
+  The per-message-kind half of that gap is now CLOSED — see guarantee 3 — and only the no-establisher-
+  anywhere case above remains accepted.)*
 - **`IDispatchPipeline` is public and states no contract.** A consumer may implement and register their own, and it will carry none of these guarantees. Nothing detects that, because the published abstraction never promised them.
 - **Two implementations of one stable sort** (`DispatchPipeline.cs:52` LINQ, `MiddlewareChainBuilder.cs:144`
   insertion). They agree today. Nothing enforces that they continue to.
@@ -685,6 +698,12 @@ refuse. Build diagnostics do not certify that later dynamic boundary. See the
 
 ## What a message envelope carries through a CloudEvent
 
+**Where this lives.** The CloudEvents encoding is a separate package, not part of this assembly, and a
+consumer who never publishes a CloudEvent carries none of it. The guarantees below are stated here
+because the envelope and the message context they are about are this package's, and the attribute names
+are an interoperability contract that a reader of this document needs; the types implementing them are
+in the CloudEvents package and the transports that offer `UseCloudEvents()` depend on it.
+
 `CloudEventEnvelopeConverter` round-trips correlation id, causation id, tenant id and user id as extension
 attributes named with the configured `DispatchExtensionPrefix`, and the trace context as `traceparent`,
 unprefixed, as the CloudEvents distributed-tracing extension defines it. A message with no cause writes no
@@ -723,16 +742,32 @@ headers; that list does not include causation. `tracestate` is not carried by th
 
 `SystemTextJsonSerializer.CreateWithMetadata(options)` uses the existing codec under one owned frozen
 wire policy. It copies caller options and resolver/converter membership, composes consumer-first
-metadata with existing Core/CloudEvent generated fallbacks, and validates finite promised root metadata
+metadata with the generated core envelope fallback, and validates finite promised root metadata
 before returning. BCL checks refuse missing/incompatible metadata; no reflection resolver is installed.
+
+**This package composes no CloudEvents metadata, and the change is deliberate.** This chain previously
+also composed a source-generated CloudEvents context and probed it for `CloudEvent`, `Uri` and
+`Dictionary<string, object>`. A source-generated context roots every type it covers, so the CloudEvents
+SDK could not be trimmed out of ANY consumer of this package — including one using the framework only as
+an in-process mediator, who also paid the metadata build on first use, which is startup cost an edge
+instance pays on every scale-out. The encoding and its metadata now live in the CloudEvents package,
+which a consumer installs alongside the transport they publish through.
+
+**The metadata-presence guarantee is RETIRED at runtime and asserted at build time instead**, and the
+reason is measured rather than stylistic: the generated context is a process-wide singleton whose
+type-info cache is shared, so probing it attaches `object`'s metadata to that context's own options
+rather than to the caller's — which `CloudEventMetadataFormatterConformanceShould` asserts against
+directly, and which copying the options does not avoid. What replaces it is
+`CloudEventEnvelopeMetadataIsPresentShould`, which fails if the envelope context stops being composed
+into either CloudEvents serialization path. A consumer therefore finds out at our build rather than at
+their first publish, and pays nothing at startup for an encoding they may not use.
 Resolver/converter objects remain borrowed, not deep-cloned or disposed. Later changes to the original JsonSerializerOptions scalar values or
 membership lists do not replace captured selections; borrowed resolver/converter objects still own
 their internal state.
 
 Advanced `Create(context)` keeps that context metadata's effective options; it is not rebound to a fresh
 policy. Converter behavior and effective writer formatting, including indent/newline settings, remain
-observable. Generic/runtime/buffer paths share the declared policy. Available CloudEvent root metadata
-does not prove the SDK object's entire nested graph serializable; canonical CloudEvents formatting and
+observable. Generic/runtime/buffer paths share the declared policy. Canonical CloudEvents formatting and
 persisted `AotJsonEventSerializer` each retain their separate policy contracts.
 
 The former two AOT codecs and four helper registrations are withdrawn. Register the actual codec through
@@ -781,24 +816,52 @@ NativeAOT execution evidence.
 
 ### Handler invocation plan, JIT and Native AOT
 
-For every (message, handler) pair the source generator discovers, the generated module initializer
-registers a closed typed invoker through `PrecompiledDirectDispatchRegistry.RegisterActionHandler` /
-`RegisterEventHandler`. `LocalMessageBus` builds that pair's dispatch plan from the registered invoker before
-it considers runtime code generation (`TryCreateTyped*AsyncInvoker`), so a discovered handler runs the same
-typed plan under JIT and under Native AOT, and its response is never routed through `IHandlerInvoker`. The
-lookup is keyed on the exact pair: a handler the generator did not see, including one a consumer registered
-in place of a discovered handler, keeps the previous behaviour -- a typed plan built by reflection under JIT,
-the untyped `IHandlerInvoker` path under Native AOT. A handler that must be resolved from a DI scope (it
-depends on a scoped service) is invoked through the same registered typed invoker, with the context rebound to
-the scope (`LocalMessageBus.InvokeScopedObjectAsync`). There is no second generated dispatch table: an action
-type with no registry entry reports the missing handler on JIT and Native AOT alike. The handler's returned
-`ValueTask` is consumed exactly once on every path, including when it completed synchronously
-(`LocalMessageBus.ConsumeIfCompleted`; `HandlerValueTaskConsumptionShould`). The lookup runs once per handler
-when the plan is built, not per message. `GeneratedTypedInvokerPlanShould` (runtime half, through a real container) and
-`HandlerRegistry_RegistersATypedInvokerPerDiscoveredPair_AndTheEmittedCallsCompileAgainstTheFramework`
-(generator half) cover it; `tests/harnesses/TypedDispatchAotProbe` is the native evidence: it replaces
-`IHandlerInvoker` with one that throws and dispatches an action with and without a response, a two-handler
-event, and a query and a command whose handlers depend on a scoped service, in a published native executable.
+`HandlerInvokerRegistry` is the single authority for complete invocation records, keyed by handler and
+message contract. Generated action, event and document bridges publish compiled adapters; explicit
+`RegisterInvoker` overloads support `Task`, `Task<T>`, `ValueTask` and `ValueTask<T>`. Managed and native
+execution use these registrations without expression compilation or runtime generic method construction.
+Generation covers declared framework interfaces, including accessible record classes and inherited
+interfaces; it does not discover arbitrary methods merely because they return one of those task shapes.
+
+A stable cell holds one immutable record: adapter, declared response contract, origin/version and optional
+closed typed plan. Registration publishes the whole record. Manual replacement of the same pair and
+response contract wins over generated initialization and clears any obsolete typed plan. Equivalent
+generated descriptors are no-ops. Conflicting response contracts fail before publication. Distinct generated
+contracts sharing a pair are omitted from generated module initialization, even when one method implements
+both action and event interfaces. The diagnostic names the pair/contracts so application composition can
+register an explicit manual choice. The supported escape composes the chosen closed DI contract too.
+Automatic discovery keeps its existing descriptor-selection policy, and preflight validates the surviving
+entry against the canonical record. Publishing a different response contract for an existing invocation
+pair still fails before precedence. Without an invocation plan, preflight fails before handler effects.
+
+Each dispatch captures one record before handler activation or behaviors and retains it through invocation,
+await and result construction. A replacement affects subsequent selections, never half of an invocation
+already in progress. No registration lock crosses user callbacks or awaits. Freezing retains cell identity;
+internal resets invalidate caches by epoch. Local dispatch uses the selected `HandlerRegistryEntry` key,
+including a base/interface event contract. Direct compatibility invokers require exact handler identity and
+choose the exact message key or a unique most-specific assignable key; incomparable keys fail before effects.
+
+Result wrapping uses the declared response contract, never the runtime class of the returned value. A
+subclass returned for an interface response retains its identity inside that interface's result. Full and
+lean factories share null/type validation; null is invalid for a non-nullable value response. No declared
+typed response means null is ordinary success and a non-null raw result is preserved as an object result.
+Actual `IInvocableHandler` instances retain invocation precedence. An opaque DI factory can use an explicit
+closed service-interface bridge without being activated to discover its implementation type.
+
+At ordinary `LocalMessageBus` construction, the actual resolved invoker establishes ownership. Known
+framework invokers preflight registry metadata before handler activation. A missing plan is a configuration
+error naming its remedy, not evidence that an envelope has no handler. This is a guarantee at first ordinary
+framework-bus resolution or explicit preflight, not every `BuildServiceProvider` or host-start call. A mutable
+captured service collection cannot certify an existing provider's selected descriptors. Custom invokers are
+not activated solely for classification and retain their supported paths. Their provider-scoped adapter
+metadata yields to a later canonical registration; generated/manual plans remain authoritative even when a
+custom raw invoker is registered.
+
+Every terminal invocation consumes its own `ValueTask` once. The original `TypedDispatchAotProbe` keeps a
+throwing raw invoker to detect accidental fallback across typed actions, events and scoped handlers. Its
+seven measurement inputs are held identical for the before/after fresh-process comparison; native functional
+coverage added for unification lives separately. Verification receipts are under
+`artifacts/verification/invoker-unification-20261208/`.
 
 ### Typed response mismatch
 
@@ -836,13 +899,12 @@ printed by `tests/harnesses/TypedDispatchAotProbe --measure-only`.
 
 ### Handler slots
 
-For an action with a response, the typed invoker is a `TypedActionTemplate` per (action, handler, response)
-triple (`Delivery/Handlers/HandlerSlot.cs`), registered by the generated module initializer or, under JIT, built
-by the bus for a handler the generator did not see. It carries both invokers: the one the bus uses where the
-response travels as `object`, and a `TypedActionInvoker<TResponse>` that returns `ValueTask<TResponse>`. The bus
-builds one slot per action type with a registered handler, once, on first use (`LocalMessageBus.GetSlot`): a
-`HandlerSlot<TResponse>` from each template, a `CommandSlot` for an action with no response, and an
-`ObjectResponseSlot` for a handler with a response but no typed invoker. The dispatcher resolves the slot once
+The declared result contract constructs a closed `HandlerSlot<TResponse>` without reflected generic method
+construction; response-less actions use a command slot. Generated records can carry a
+`TypedActionInvoker<TResponse>` that preserves the typed value throughout invocation. A manual record without
+a typed plan uses its compiled erased adapter and the same declared result contract. The bus caches the slot
+and its stable cell, but captures the cell's current record for each dispatch before activation. The
+dispatcher resolves the slot once
 per action type (`LocalMessageBus.TryGetDirectLocalSlot`, which offers no slot to a scoped handler or one that
 needs a context) and keeps it in the per-type dispatch info; that slot is the only invoker the direct-local path
 holds. A dispatch eligible for that path (no middleware applies, no routing decision, a root-resolvable handler
@@ -929,14 +991,17 @@ configuration on a reflection host, where the property convention is refused and
 ### Dispatch behaviours
 
 `IDispatchBehavior<TMessage, TResponse>` registrations (`AddDispatchBehavior`, recorded as
-`DispatchBehaviorRegistration` descriptors) are composed into the action's slot when the bus builds its slots
-(`TypedActionTemplate.CreateSlot`): first registered outermost, each `next` delegate built once, behaviours
-resolved once per container. The slot's invoker is then the composed chain, so the typed direct-local path runs
+`DispatchBehaviorRegistration` descriptors) are composed into the action's closed slot: first registered
+outermost, behaviors resolved once per container. Each invocation binds continuations to its captured
+invocation record. The closure has a cost; this path no longer promises zero allocation. A short-circuiting
+behavior does not start the handler, and each call to `next` starts a fresh invocation using the same record,
+rather than reusing an already-created `ValueTask`. The slot's invoker runs the composed chain, so the typed direct-local path runs
 the behaviours; on every other path the typed object invoker (`LocalMessageBus.InvokeTypedWithResponse`) routes
 through the slot whenever the container has any behaviour, and the bus's direct typed shortcut
 (`TryInvokeUltraLocalTyped`) stands aside. A behaviour for an
-action with no slot (no handler, or under Native AOT a handler the generator did not see) makes slot building
-throw instead of being skipped. A container with no behaviour pays one array-length test per typed handler call.
+action with no usable slot makes slot building throw instead of being skipped. A custom invoker can supply
+the terminal for an otherwise supported slot when its declared result metadata is prebound. It does not
+replace a canonical generated/manual plan or create a second global registry.
 **Guarantee: a behaviour registered for an action runs exactly once on every dispatch of that action**, whatever
 the handler's lifetime, whether or not a generated invoker exists, whether the dispatch is typed or untyped, and
 whether or not it travels a middleware pipeline. The three places that reach an action handler outside the typed
@@ -954,7 +1019,7 @@ the behaviour was skipped without an error; 14 of the 24 cases above failed. It 
 behaviours appeared in a published package.*
 
 `DispatchBehaviorShould` covers wrapping, order, the untyped path, short-circuit, scoping to the action,
-idempotent registration, the refusal and the allocation-free chain; the native probe dispatches a typed and an
+idempotent registration and refusal; the native probe dispatches a typed and an
 untyped query through a behaviour without reaching the untyped invoker.
 
 ### Pooled context lifetime

@@ -482,6 +482,8 @@ internal sealed class ProjectionSessionHarness : IDisposable
         public string ProjectionTypeName => type.Name;
         public bool IsPositioned(IServiceProvider services) => true;
         public Task EnsureVisibleAsync(IServiceProvider services, CancellationToken cancellationToken) => Task.CompletedTask;
+        // Session consistency, not visibility: reports a barrier present so this axis stays out of the arm.
+        public bool HasVisibilityBarrier(IServiceProvider services) => true;
         public string GetDestinationIdentity(IServiceProvider services) => "test/" + type.FullName;
         public string GetDestinationScope(IServiceProvider services) => "estate/test-cluster";
     }

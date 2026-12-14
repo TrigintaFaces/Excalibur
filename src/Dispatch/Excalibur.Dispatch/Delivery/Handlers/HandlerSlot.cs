@@ -7,229 +7,97 @@ using Excalibur.Dispatch.Messaging;
 
 namespace Excalibur.Dispatch.Delivery.Handlers;
 
-/// <summary>
-/// Invokes an action's handler with the response typed end to end.
-/// </summary>
-/// <typeparam name="TResponse"> The response type. </typeparam>
+/// <summary>Invokes an action using the registration captured before activation or behaviors.</summary>
 internal delegate ValueTask<TResponse> TypedActionInvoker<TResponse>(
 	LocalMessageBus bus,
+	InvocationRecord registration,
 	IDispatchAction<TResponse> action,
 	IMessageContext? context,
 	IMessageContext handlerContext,
 	CancellationToken cancellationToken);
 
-/// <summary>
-/// The per-message-type dispatch entry a bus resolves once: an action's <see cref="HandlerSlot" />, or an event's
-/// ordered handler invokers.
-/// </summary>
+/// <summary>A composed action slot or ordered event handler slots.</summary>
 internal abstract class DispatchSlot;
 
-/// <summary>
-/// The per-action-type dispatch entry a bus resolves once: the invoker for the action's handler and the facts every
-/// dispatch path reads about it. A command has a <see cref="CommandSlot" />, an action with a response a
-/// <see cref="HandlerSlot{TResponse}" /> (or, for a handler with no typed invoker, an <see cref="ObjectResponseSlot" />).
-/// </summary>
+/// <summary>Container-owned activation and behavior composition; invocation metadata remains live.</summary>
 internal abstract class HandlerSlot : DispatchSlot
 {
+	private HandlerRegistryEntry _entry = null!;
+	private InvocationCell _cell = null!;
+	private long _epoch;
+	private readonly Lock _resetGate = new();
 	private bool _structuralRequiresContext;
 	private HandlerActivatorRegistry.ContextSetterSlot? _setterSlot;
 
-	/// <summary> Gets the handler type. </summary>
 	[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-	internal Type HandlerType { get; private set; } = typeof(object);
-
-	/// <summary> Gets a value indicating whether the action has a response. </summary>
+	internal Type HandlerType => _entry.HandlerType;
 	internal bool ExpectsResponse { get; private set; }
-
-	/// <summary>
-	/// Gets a value indicating whether the handler must be activated with the dispatch context: structurally, or
-	/// because a context setter has been registered for it since.
-	/// </summary>
 	internal bool RequiresContext => _structuralRequiresContext || _setterSlot?.HasSetter == true;
-
-	/// <summary>
-	/// Gets a value indicating whether dispatch behaviours are composed around this slot's handler. When they
-	/// are, the handler must be reached through the slot and never invoked directly.
-	/// </summary>
 	internal virtual bool HasBehaviors => false;
 
-	/// <summary> Records the facts about the action's handler; called once, before the slot is published. </summary>
-	/// <param name="handlerType"> The handler type. </param>
-	/// <param name="expectsResponse"> Whether the action has a response. </param>
-	/// <param name="structuralRequiresContext"> Whether the handler's shape requires the dispatch context. </param>
-	/// <returns> This slot. </returns>
-	internal HandlerSlot Bind(
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-		Type handlerType,
-		bool expectsResponse,
-		bool structuralRequiresContext)
+	internal HandlerSlot Bind(HandlerRegistryEntry entry, InvocationCell cell, long epoch)
 	{
-		HandlerType = handlerType;
-		ExpectsResponse = expectsResponse;
-		_structuralRequiresContext = structuralRequiresContext;
-		_setterSlot = HandlerActivatorRegistry.GetContextSetterSlot(handlerType);
+		_entry = entry;
+		_cell = cell;
+		_epoch = epoch;
+		ExpectsResponse = entry.ExpectsResponse || cell.Read().Results.ResponseType is not null;
+		_structuralRequiresContext = HandlerActivator.RequiresContextInjection(entry.HandlerType);
+		_setterSlot = HandlerActivatorRegistry.GetContextSetterSlot(entry.HandlerType);
 		return this;
 	}
 
-	/// <summary>
-	/// Runs the action's handler, with its behaviours, and returns the response as <see cref="object" />;
-	/// <see langword="null" /> for a command.
-	/// </summary>
-	/// <param name="bus"> The bus the slot belongs to. </param>
-	/// <param name="action"> The action. </param>
-	/// <param name="context"> The context to activate the handler with, or <see langword="null" /> for a handler whose activation needs none. </param>
-	/// <param name="handlerContext"> The context of the dispatch, passed to the handler. </param>
-	/// <param name="cancellationToken"> The cancellation token. </param>
-	/// <returns> The response. </returns>
+	/// <summary>Captures once per dispatch. Reset invalidates retained cells; replacement retains them.</summary>
+	internal InvocationRecord Capture(LocalMessageBus bus)
+	{
+		var epoch = HandlerInvokerRegistry.ResetEpoch;
+		if (Volatile.Read(ref _epoch) != epoch)
+		{
+			lock (_resetGate)
+			{
+				_cell = bus.GetInvocationCell(_entry);
+				Volatile.Write(ref _epoch, _cell.Epoch);
+			}
+		}
+
+		return bus.CaptureRegistration(_entry, _cell);
+	}
+
 	internal abstract ValueTask<object?> InvokeObject(
-		LocalMessageBus bus,
-		IDispatchAction action,
-		IMessageContext? context,
-		IMessageContext handlerContext,
-		CancellationToken cancellationToken);
+		LocalMessageBus bus, InvocationRecord registration, IDispatchAction action,
+		IMessageContext? context, IMessageContext handlerContext, CancellationToken cancellationToken);
 }
 
-/// <summary>
-/// The dispatch entry for an action with no response.
-/// </summary>
+/// <summary>A command whose typed bridge returns no response.</summary>
 internal sealed class CommandSlot(LocalMessageBus.DirectActionNoResponseAsyncInvoker invoke) : HandlerSlot
 {
-	/// <summary> Gets the invoker that runs the action's handler. </summary>
 	internal LocalMessageBus.DirectActionNoResponseAsyncInvoker Invoke { get; } = invoke;
 
-	/// <inheritdoc />
 	internal override ValueTask<object?> InvokeObject(
-		LocalMessageBus bus,
-		IDispatchAction action,
-		IMessageContext? context,
-		IMessageContext handlerContext,
-		CancellationToken cancellationToken)
-	{
-		var invocation = Invoke(bus, action, context, handlerContext, cancellationToken);
-		if (invocation.IsCompletedSuccessfully)
-		{
-#pragma warning disable CA1849, RS0030 // Guarded by IsCompletedSuccessfully: a result read that consumes the source, never a wait.
-			invocation.GetAwaiter().GetResult();
-#pragma warning restore CA1849, RS0030
-			return default;
-		}
-
-		return AwaitAsync(invocation);
-	}
-
-	private static async ValueTask<object?> AwaitAsync(ValueTask invocation)
-	{
-		await invocation.ConfigureAwait(false);
-		return null;
-	}
+		LocalMessageBus bus, InvocationRecord registration, IDispatchAction action,
+		IMessageContext? context, IMessageContext handlerContext, CancellationToken cancellationToken) =>
+		// The erased contract can preserve a raw capability/custom value even without a declared typed response.
+		bus.InvokeRecord(HandlerType, registration, action, context, handlerContext, cancellationToken);
 }
 
-/// <summary>
-/// The dispatch entry for an action with a response whose handler has no typed invoker: the response travels as
-/// <see cref="object" />.
-/// </summary>
-internal sealed class ObjectResponseSlot(LocalMessageBus.DirectActionWithResponseAsyncInvoker invoke) : HandlerSlot
-{
-	/// <inheritdoc />
-	internal override ValueTask<object?> InvokeObject(
-		LocalMessageBus bus,
-		IDispatchAction action,
-		IMessageContext? context,
-		IMessageContext handlerContext,
-		CancellationToken cancellationToken) => invoke(bus, action, context, handlerContext, cancellationToken);
-}
-
-/// <summary>
-/// The dispatch entry for an action with a response of type <typeparamref name="TResponse" />.
-/// </summary>
-/// <typeparam name="TResponse"> The response type. </typeparam>
+/// <summary>A closed response slot constructed entirely from registered generic metadata.</summary>
 internal sealed class HandlerSlot<TResponse>(TypedActionInvoker<TResponse> invoke, bool hasBehaviors = false) : HandlerSlot
 {
-	/// <summary> Gets the invoker that runs the action's behaviours and handler and returns the response typed. </summary>
 	internal TypedActionInvoker<TResponse> Invoke { get; } = invoke;
-
-	/// <summary> Gets a value indicating whether <see cref="Invoke" /> runs dispatch behaviours around the handler. </summary>
 	internal override bool HasBehaviors { get; } = hasBehaviors;
 
-	/// <inheritdoc />
 	internal override ValueTask<object?> InvokeObject(
-		LocalMessageBus bus,
-		IDispatchAction action,
-		IMessageContext? context,
-		IMessageContext handlerContext,
-		CancellationToken cancellationToken)
+		LocalMessageBus bus, InvocationRecord registration, IDispatchAction action,
+		IMessageContext? context, IMessageContext handlerContext, CancellationToken cancellationToken)
 	{
-		var invocation = Invoke(bus, (IDispatchAction<TResponse>)action, context, handlerContext, cancellationToken);
-		return invocation.IsCompletedSuccessfully
-			? new ValueTask<object?>(invocation.Result)
-			: AwaitAsync(invocation);
-	}
-
-	private static async ValueTask<object?> AwaitAsync(ValueTask<TResponse> invocation) =>
-		await invocation.ConfigureAwait(false);
-}
-
-/// <summary>
-/// The closed typed invokers for one (action, handler, response) triple. Built once per triple (by the
-/// source generator's module initializer, or under JIT by the bus for a handler the generator did not see)
-/// and shared by every bus.
-/// </summary>
-internal abstract class TypedActionTemplate
-{
-	/// <summary> Gets the invoker the bus uses where the response travels as <see cref="object" />. </summary>
-	internal abstract LocalMessageBus.DirectActionWithResponseAsyncInvoker UntypedInvoker { get; }
-
-	/// <summary> Creates the typed dispatch entry for the action, composing its behaviours around the handler. </summary>
-	/// <param name="behaviors"> The behaviours registered for the action, in registration order. </param>
-	/// <param name="bus"> The bus the slot belongs to. </param>
-	/// <param name="services"> The container the behaviours are resolved from. </param>
-	/// <returns> The slot. </returns>
-	internal abstract HandlerSlot CreateSlot(
-		IReadOnlyList<DispatchBehaviorRegistration> behaviors,
-		LocalMessageBus bus,
-		IServiceProvider services);
-}
-
-/// <inheritdoc />
-internal sealed class TypedActionTemplate<
-	TAction,
-	[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] THandler,
-	TResponse> : TypedActionTemplate
-	where TAction : IDispatchAction<TResponse>
-	where THandler : IActionHandler<TAction, TResponse>
-{
-	private static readonly LocalMessageBus.DirectActionWithResponseAsyncInvoker Untyped =
-		static (bus, action, context, handlerContext, cancellationToken) =>
-			bus.InvokeTypedWithResponse<TAction, THandler, TResponse>(action, context, handlerContext, cancellationToken);
-
-	private static readonly TypedActionInvoker<TResponse> Typed =
-		static (bus, action, context, handlerContext, cancellationToken) =>
-			bus.InvokeTypedHandler<TAction, THandler, TResponse>((TAction)action, context, handlerContext, cancellationToken);
-
-	/// <inheritdoc />
-	internal override LocalMessageBus.DirectActionWithResponseAsyncInvoker UntypedInvoker => Untyped;
-
-	/// <inheritdoc />
-	internal override HandlerSlot CreateSlot(
-		IReadOnlyList<DispatchBehaviorRegistration> behaviors,
-		LocalMessageBus bus,
-		IServiceProvider services)
-	{
-		if (behaviors.Count == 0)
+		// Explicit manual TResult is also supported for an action without IAction<TResult>.
+		if (action is not IDispatchAction<TResponse> typed)
 		{
-			return new HandlerSlot<TResponse>(Typed);
+			return bus.InvokeRecord(HandlerType, registration, action, context, handlerContext, cancellationToken);
 		}
 
-		// The first registered behaviour is the outermost, so compose from the last one inwards.
-		var invoke = Typed;
-		for (var index = behaviors.Count - 1; index >= 0; index--)
-		{
-			invoke = behaviors[index] is DispatchBehaviorRegistration<TAction, TResponse> behavior
-				? behavior.Wrap(invoke, bus, services)
-				: throw new InvalidOperationException(
-					$"A dispatch behaviour registered for {typeof(TAction).FullName} declares a response type other than {typeof(TResponse).FullName}.");
-		}
-
-		return new HandlerSlot<TResponse>(invoke, hasBehaviors: true);
+		var pending = Invoke(bus, registration, typed, context, handlerContext, cancellationToken);
+		return pending.IsCompletedSuccessfully ? new ValueTask<object?>(pending.Result) : AwaitAsync(pending);
 	}
+
+	private static async ValueTask<object?> AwaitAsync(ValueTask<TResponse> pending) => await pending.ConfigureAwait(false);
 }

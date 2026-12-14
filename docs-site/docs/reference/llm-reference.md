@@ -92,7 +92,7 @@ CQRS types are in `Excalibur.Application`. They extend Dispatch's `IDispatchActi
 
 | Type | Kind | Key Members |
 |---|---|---|
-| `ICommand` | Command interface | Extends `IDispatchAction`. Has `Id`, `MessageId`, `CorrelationId`, `TenantId`, `TransactionBehavior`. |
+| `ICommand` | Command interface | Extends `IDispatchAction`. Has `Id`, `MessageId`, `CorrelationId`, `TenantId`. Transactions are declared with `[Transaction]` on the message type, not by a property on the command. |
 | `ICommand<TResult>` | Command with result | Extends `ICommand` + `IDispatchAction<TResult>` |
 | `CommandBase` | Command base class | Constructor: `CommandBase(Guid correlationId, string? tenantId = null)`. Provides `Id`, `MessageId`, `Headers`, transaction control. |
 | `CommandBase<TResponse>` | Command with result | Extends `CommandBase`, implements `ICommand<TResponse>` |
@@ -328,7 +328,7 @@ public record OrderCreated(string OrderId, string CustomerId) : DomainEvent;
 public record ItemAdded(string OrderId, string ItemId) : DomainEvent;
 
 // 2. Define the aggregate
-[MessageName("OrderAggregate")]
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot
 {
     public string CustomerId { get; private set; } = string.Empty;

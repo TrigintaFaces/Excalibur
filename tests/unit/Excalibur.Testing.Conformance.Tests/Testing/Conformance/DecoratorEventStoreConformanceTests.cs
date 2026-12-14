@@ -68,6 +68,18 @@ public sealed class DecoratorEventStoreConformanceTests : EventStoreConformanceT
         _meter.Dispose();
     }
 
+    /// <summary>Every decorator preserves duplicate-identity rejection and valid ordinal identity round trips.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch_Test(int decorator)
+    {
+        _decorator = decorator;
+        return AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch();
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -99,6 +111,42 @@ public sealed class DecoratorEventStoreConformanceTests : EventStoreConformanceT
     {
         _decorator = decorator;
         return AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered();
+    }
+
+    // The decorated store here is in-memory, which provides no transactional staging, so every decorator
+    // case declines. The arms are wired anyway: were the inner store ever replaced with a transactional
+    // one, these would start holding the composition to the contract rather than silently not existing.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public Task AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds_Test(int decorator)
+    {
+        _decorator = decorator;
+        return AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public Task AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails_Test(int decorator)
+    {
+        _decorator = decorator;
+        return AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public Task AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails_Test(int decorator)
+    {
+        _decorator = decorator;
+        return AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails();
     }
 
     [Theory]

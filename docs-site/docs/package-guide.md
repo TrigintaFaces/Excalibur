@@ -289,7 +289,7 @@ dotnet add package Excalibur.Domain
 ```
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public OrderStatus Status { get; private set; }

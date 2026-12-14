@@ -17,6 +17,12 @@ namespace Excalibur.Dispatch.Tests.Integration;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class DispatchIntegrationHarnessShould : IAsyncDisposable
 {
+	public DispatchIntegrationHarnessShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TestCommand, TestCommandHandler, string>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TrackedCommand, TrackedCommandHandler, string>();
+	}
+
 	private DispatchIntegrationTestHarness? _harness;
 
 	[Fact]
@@ -57,7 +63,7 @@ public sealed class DispatchIntegrationHarnessShould : IAsyncDisposable
 			configure: services =>
 			{
 				services.AddTransient<IActionHandler<TestCommand, string>, TestCommandHandler>();
-				services.AddDispatchHandlers(typeof(DispatchIntegrationHarnessShould).Assembly);
+				services.AddDispatchHandlers();
 			});
 
 		var command = new TestCommand { Name = "integration-test" };
@@ -77,7 +83,7 @@ public sealed class DispatchIntegrationHarnessShould : IAsyncDisposable
 			configure: services =>
 			{
 				services.AddTransient<IActionHandler<TrackedCommand, string>, TrackedCommandHandler>();
-				services.AddDispatchHandlers(typeof(DispatchIntegrationHarnessShould).Assembly);
+				services.AddDispatchHandlers();
 			});
 
 		// Act

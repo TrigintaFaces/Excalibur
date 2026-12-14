@@ -1,5 +1,6 @@
 #nullable enable
 Excalibur.Compliance.Audit.AuditLogEncryptionService
+Excalibur.Compliance.Audit.AuditLogEncryptionService.AuditLogEncryptionService(Excalibur.Compliance.IEncryptionProvider! encryptionProvider, Excalibur.Compliance.IKeyManagementProvider? keyManagement, Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.AuditLogEncryptionOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Audit.AuditLogEncryptionService!>! logger) -> void
 Excalibur.Compliance.Audit.AuditLogEncryptionService.AuditLogEncryptionService(Excalibur.Compliance.IEncryptionProvider! encryptionProvider, Microsoft.Extensions.Options.IOptions<Excalibur.Compliance.AuditLogEncryptionOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Compliance.Audit.AuditLogEncryptionService!>! logger) -> void
 Excalibur.Compliance.Audit.AuditLogEncryptionService.DecryptAsync(Excalibur.Compliance.EncryptedAuditEntry! encryptedEntry, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.AuditEvent!>!
 Excalibur.Compliance.Audit.AuditLogEncryptionService.EncryptAsync(Excalibur.Compliance.AuditEvent! entry, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Compliance.EncryptedAuditEntry!>!

@@ -29,9 +29,11 @@ changes the listener redelivers.
 
 **`FirestoreCdcStateStore.SavePositionAsync` reads the stored position and writes the new one in one
 Firestore transaction, and refuses with `FirestoreStalePositionException` when the stored position is
-later in (update time, document id ordinal) order.** The `ICdcStateStore` overload reports that as
-`RefusedAsStale`, and a transaction that exhausts its retries on contention (`ABORTED`) as
-`Contended`. Equal positions are admitted. Every document written in one commit shares an update time,
+later in (update time, document id ordinal) order.** The `ICdcStateStore` overload reports that refusal
+as `RefusedAsStale`; a transaction that exhausts its retries on contention (`ABORTED`) is reported as
+`Contended` by BOTH overloads, so a caller holding the provider-typed store reads it rather than having
+to catch `Grpc.Core`'s own type. The processor advances its published position only on `Advanced`.
+Equal positions are admitted. Every document written in one commit shares an update time,
 which is why the document id is part of the comparison. A position with no update time is the beginning of
 the collection: it is refused once a position with an update time is stored, and admitted when nothing is.
 

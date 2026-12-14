@@ -185,7 +185,7 @@ public record CounterCreated(Guid CounterId) : DomainEvent;
 public record CounterIncremented(Guid CounterId) : DomainEvent;
 
 // --- Aggregate ---
-[MessageName("CounterAggregate")]
+[StreamName("CounterAggregate")]
 public class CounterAggregate : AggregateRoot<Guid>
 {
     public int Value { get; private set; }
@@ -409,7 +409,7 @@ public class TodoView
 }
 
 // --- Aggregate ---
-[MessageName("TodoAggregate")]
+[StreamName("TodoAggregate")]
 public class TodoAggregate : AggregateRoot<Guid>
 {
     public string Title { get; private set; } = string.Empty;

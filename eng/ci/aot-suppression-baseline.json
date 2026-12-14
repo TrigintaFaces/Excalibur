@@ -2352,6 +2352,18 @@
       "line": 1130
     },
     {
+      "file": "src/Excalibur/Excalibur.Inbox.Redis/RedisInboxJsonContext.cs",
+      "justification": "Reached only where reflection serialization is available; native hosts use generated metadata below.",
+      "warningId": "IL2026",
+      "line": 51
+    },
+    {
+      "file": "src/Excalibur/Excalibur.Inbox.Redis/RedisInboxJsonContext.cs",
+      "justification": "Reached only where reflection serialization is available; native hosts use generated metadata below.",
+      "warningId": "IL3050",
+      "line": 51
+    },
+    {
       "file": "src/Excalibur/Excalibur.Inbox.Redis/RedisInboxStore.cs",
       "justification": "Inbox entries include dynamic metadata that requires runtime deserialization.",
       "warningId": "IL3050",

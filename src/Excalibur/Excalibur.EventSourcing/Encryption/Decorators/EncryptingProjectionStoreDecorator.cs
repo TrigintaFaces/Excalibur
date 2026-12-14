@@ -411,23 +411,11 @@ public sealed partial class EncryptingProjectionStoreDecorator<
 		}
 	}
 
-	[UnconditionalSuppressMessage(
-		"ReflectionAnalysis",
-		"IL2026:RequiresUnreferencedCode",
-		Justification =
-			"Encryption envelope serialization uses JsonSerializer for a known type at runtime.")]
-	[UnconditionalSuppressMessage(
-		"AOT",
-		"IL3050:Using RequiresDynamicCode member in AOT",
-		Justification =
-			"Encryption envelope serialization uses JsonSerializer for a known type at runtime.")]
 	private static byte[] SerializeEncryptedData(EncryptedData encryptedData)
 	{
-		var jsonBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(encryptedData);
-		var result = new byte[EncryptedData.MagicBytes.Length + jsonBytes.Length];
-		EncryptedData.MagicBytes.CopyTo(result.AsSpan());
-		jsonBytes.CopyTo(result, EncryptedData.MagicBytes.Length);
-		return result;
+		var jsonBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+			encryptedData, EventSourcingEncryptionJsonContext.Default.EncryptedData);
+		return EncryptedData.WrapEnvelope(jsonBytes);
 	}
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)

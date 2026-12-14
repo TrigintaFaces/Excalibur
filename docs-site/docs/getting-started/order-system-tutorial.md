@@ -194,8 +194,9 @@ public sealed class GetCustomerOrdersHandler(OrderStore store)
     : IActionHandler<GetCustomerOrdersQuery, IReadOnlyList<OrderDto>>
 {
     public ValueTask<IReadOnlyList<OrderDto>> HandleAsync(
+        GetCustomerOrdersQuery action,
         IMessageContext context,
-        GetCustomerOrdersQuery action, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         var orders = store.GetByCustomer(action.CustomerId)
             .Select(o => new OrderDto(o.Id, o.CustomerId, o.Total, o.Status.ToString(), o.CreatedAt))

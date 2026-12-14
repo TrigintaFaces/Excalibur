@@ -30,6 +30,19 @@ internal sealed class KafkaDeadLetterOptionsValidator : IValidateOptions<KafkaDe
 				"KafkaDeadLetterOptions.MaxDeliveryAttempts must be at least 1.");
 		}
 
+		if (options.MaxTrackedRecords < 1 || options.MaxRetainedRecordBytes < 1024
+			|| options.MaxRetainedBytes < options.MaxRetainedRecordBytes)
+		{
+			return ValidateOptionsResult.Fail(
+				"KafkaDeadLetterOptions requires MaxTrackedRecords >= 1, MaxRetainedRecordBytes >= 1024, "
+				+ "and MaxRetainedBytes >= MaxRetainedRecordBytes.");
+		}
+
+		if (options.ConsumeTimeout <= TimeSpan.Zero || options.ConsumeTimeout.TotalMilliseconds > int.MaxValue)
+		{
+			return ValidateOptionsResult.Fail("KafkaDeadLetterOptions.ConsumeTimeout must be positive and fit in Int32 milliseconds.");
+		}
+
 		return ValidateOptionsResult.Success;
 	}
 }

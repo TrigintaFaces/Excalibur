@@ -294,7 +294,7 @@ public sealed class DeadLetterTransportSubscriberShould : IDisposable
 		Dictionary<string, object>? properties = null) =>
 		new()
 		{
-			Id = "msg-dlq-1",
+			DeliveryId = "msg-dlq-1",
 			Body = "dead-letter-test"u8.ToArray(),
 			Source = "test-queue",
 			Properties = properties ?? new Dictionary<string, object>(StringComparer.Ordinal),

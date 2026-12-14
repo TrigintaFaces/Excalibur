@@ -80,7 +80,6 @@ internal static class ErasureCertificateSigner
 	private const VerificationMethod AllVerificationMethods =
 		VerificationMethod.AuditLog
 		| VerificationMethod.KeyManagementSystem
-		| VerificationMethod.HsmAttestation
 		| VerificationMethod.DecryptionFailure;
 
 	/// <summary>

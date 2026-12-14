@@ -84,7 +84,7 @@ public static class ServiceBusInboundDispatcherExtensions
 
 		return new TransportReceivedMessage
 		{
-			Id = message.MessageId,
+			DeliveryId = message.MessageId,
 			// Set by the sender and unchanged on redelivery, so it is the key a redelivery is recognised by.
 			MessageId = string.IsNullOrEmpty(message.MessageId) ? null : message.MessageId,
 			Body = message.Body.ToMemory(),

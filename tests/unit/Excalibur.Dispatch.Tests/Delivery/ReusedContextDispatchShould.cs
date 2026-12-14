@@ -19,6 +19,13 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class ReusedContextDispatchShould
 {
+	public ReusedContextDispatchShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Next, NextHandler, int>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Name, NullNameHandler, string?>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Ping, PingHandler>();
+	}
+
 	internal sealed class Next : IDispatchAction<int>;
 
 	internal sealed class Name : IDispatchAction<string?>;

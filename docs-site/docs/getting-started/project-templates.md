@@ -316,6 +316,14 @@ dotnet new dispatch-serverless -n MyFunction --Platform aws
 dotnet new excalibur-ddd -n MyDomain --Database postgresql
 ```
 
+Selecting a database configures the persistence used by that template; it does not start a CDC or
+historical-import pipeline. For a SQL Server import added to a generated application, follow the
+[shared CDC/backfill cutoff](../patterns/cdc.md#run-cdc-alongside-historical-backfill) and
+[reusable target helper](../patterns/data-processing.md#reusable-sql-server-target-helper) recipes.
+Add the provider/processing packages and explicit schemas before registering the window-aware
+fetcher and backfill handler. The standalone `samples/09-advanced/cdc/SqlServerBackfill` consumer
+demonstrates the helper mapping without relying on repository test fixtures.
+
 ### NuGet Package Versions
 
 Templates reference Excalibur packages via a configurable MSBuild property:

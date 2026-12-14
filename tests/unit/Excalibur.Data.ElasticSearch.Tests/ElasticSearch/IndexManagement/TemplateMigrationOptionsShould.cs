@@ -39,16 +39,6 @@ public sealed class TemplateMigrationOptionsShould
 		options.CreateBackup.ShouldBeTrue();
 	}
 
-	[Fact]
-	public void MigrationTimeout_DefaultsToFiveMinutes()
-	{
-		// Arrange & Act
-		var options = new TemplateMigrationOptions();
-
-		// Assert
-		options.MigrationTimeout.ShouldBe(TimeSpan.FromMinutes(5));
-	}
-
 	#endregion
 
 	#region Property Initialization Tests
@@ -60,14 +50,12 @@ public sealed class TemplateMigrationOptionsShould
 		var options = new TemplateMigrationOptions
 		{
 			ValidateBeforeMigration = false,
-			CreateBackup = false,
-			MigrationTimeout = TimeSpan.FromMinutes(10)
+			CreateBackup = false
 		};
 
 		// Assert
 		options.ValidateBeforeMigration.ShouldBeFalse();
 		options.CreateBackup.ShouldBeFalse();
-		options.MigrationTimeout.ShouldBe(TimeSpan.FromMinutes(10));
 	}
 
 	#endregion
@@ -110,27 +98,6 @@ public sealed class TemplateMigrationOptionsShould
 
 	#endregion
 
-	#region Timeout Tests
-
-	[Theory]
-	[InlineData(1)]
-	[InlineData(5)]
-	[InlineData(10)]
-	[InlineData(30)]
-	public void MigrationTimeout_AcceptsVariousMinutes(int minutes)
-	{
-		// Arrange & Act
-		var options = new TemplateMigrationOptions
-		{
-			MigrationTimeout = TimeSpan.FromMinutes(minutes)
-		};
-
-		// Assert
-		options.MigrationTimeout.ShouldBe(TimeSpan.FromMinutes(minutes));
-	}
-
-	#endregion
-
 	#region Safe Migration Configuration Tests
 
 	[Fact]
@@ -142,7 +109,6 @@ public sealed class TemplateMigrationOptionsShould
 		// Assert
 		options.ValidateBeforeMigration.ShouldBeTrue(); // Validate first
 		options.CreateBackup.ShouldBeTrue(); // Create backup
-		options.MigrationTimeout.ShouldBe(TimeSpan.FromMinutes(5)); // Reasonable timeout
 	}
 
 	#endregion
@@ -156,14 +122,12 @@ public sealed class TemplateMigrationOptionsShould
 		var options = new TemplateMigrationOptions
 		{
 			ValidateBeforeMigration = false,
-			CreateBackup = false,
-			MigrationTimeout = TimeSpan.FromMinutes(1)
+			CreateBackup = false
 		};
 
 		// Assert
 		options.ValidateBeforeMigration.ShouldBeFalse();
 		options.CreateBackup.ShouldBeFalse();
-		options.MigrationTimeout.ShouldBe(TimeSpan.FromMinutes(1));
 	}
 
 	#endregion

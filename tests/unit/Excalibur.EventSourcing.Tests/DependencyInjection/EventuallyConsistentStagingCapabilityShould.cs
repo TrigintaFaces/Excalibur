@@ -249,11 +249,77 @@ public sealed class EventuallyConsistentStagingCapabilityShould
 		return registry;
 	}
 
+	/// <summary>
+	/// The refusal names the DECORATOR that answered, not only the store underneath it.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The capability is resolved from the outermost object, and a decorator may deliberately withhold one
+	/// its inner store has — capability resolution on a confidentiality decorator is deny-by-default, so
+	/// withholding is designed behaviour rather than a fault. Unwrapping to the innermost store therefore
+	/// attributed the refusal to the one component that DID have the capability, sending a consumer to a
+	/// provider's source over a decorator they added one line to enable. The remedies attached to the
+	/// message name neither, so the misattribution is the consumer's only lead.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant: unwrap to the innermost store, as this did before — the decorator's name
+	/// disappears from the message while the assertion on the inner store's name still passes, which is
+	/// why both halves are asserted here.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void NameTheDecoratorAndTheStoreItWrapsWhenTheCompositionCannotPrepare()
+	{
+		var inner = StoreWithoutPreparation();
+
+		var result = Validate(OutboxStagingStrategy.EventuallyConsistent, WithholdingDecoratorOver(inner));
+
+		result.Failed.ShouldBeTrue();
+		result.FailureMessage.ShouldContain(
+			nameof(CapabilityWithholdingDecorator),
+			Case.Sensitive,
+			"the object that answered null is the decorator, so a message that does not name it sends the "
+			+ "consumer to the wrong component.");
+		result.FailureMessage.ShouldContain(
+			inner.GetType().Name,
+			Case.Sensitive,
+			"the underlying store must still be named: a consumer needs to know which composition it is.");
+	}
+
 	private static IOutboxStore StoreWithoutPreparation()
 	{
 		var store = A.Fake<IOutboxStore>();
 		_ = A.CallTo(() => store.GetService(A<Type>._)).Returns(null);
 		return store;
+	}
+
+	private static IOutboxStore WithholdingDecoratorOver(IOutboxStore inner) =>
+		new CapabilityWithholdingDecorator(inner);
+
+	/// <summary>
+	/// A decorator that withholds every capability, standing in for any transforming decorator whose
+	/// capability resolution is deny-by-default.
+	/// </summary>
+	private sealed class CapabilityWithholdingDecorator(IOutboxStore inner) : IOutboxStore, IStoreDecorator
+	{
+		public object InnerStore => inner;
+
+		public object? GetService(Type serviceType) => null;
+
+		public ValueTask StageMessageAsync(OutboundMessage message, CancellationToken cancellationToken) =>
+			inner.StageMessageAsync(message, cancellationToken);
+
+		public ValueTask EnqueueAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken) =>
+			inner.EnqueueAsync(message, context, cancellationToken);
+
+		public ValueTask<IEnumerable<OutboundMessage>> GetUnsentMessagesAsync(int batchSize, CancellationToken cancellationToken) =>
+			inner.GetUnsentMessagesAsync(batchSize, cancellationToken);
+
+		public ValueTask MarkSentAsync(string messageId, CancellationToken cancellationToken) =>
+			inner.MarkSentAsync(messageId, cancellationToken);
+
+		public ValueTask MarkFailedAsync(string messageId, string errorMessage, int retryCount, CancellationToken cancellationToken) =>
+			inner.MarkFailedAsync(messageId, errorMessage, retryCount, cancellationToken);
 	}
 
 	private static Microsoft.Extensions.Options.ValidateOptionsResult Validate(

@@ -5,8 +5,10 @@ using Excalibur.Dispatch.Transport;
 using Excalibur.Dispatch.Transport.Kafka;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 using Tests.Shared.Fixtures;
+using Tests.Shared.Helpers;
 
 using static Excalibur.Dispatch.Integration.Tests.Transport.SignedTransportRoundTrip;
 
@@ -35,7 +37,9 @@ public sealed class KafkaSignedRoundTripShould(KafkaContainerFixture fixture)
 		var topic = $"signed-{Guid.NewGuid():N}";
 		var name = $"kafka-signed-{Guid.NewGuid():N}";
 		var probe = new Probe();
+		using var logs = new CapturingLoggerProvider();
 		var services = new ServiceCollection().AddSignedRoundTrip(probe);
+		_ = services.AddLogging(logging => logging.AddProvider(logs).SetMinimumLevel(LogLevel.Debug));
 		_ = services.AddKafkaTransport(name, kafka => kafka
 			.BootstrapServers(fixture.BootstrapServers)
 			.RequireTls(false)
@@ -63,6 +67,9 @@ public sealed class KafkaSignedRoundTripShould(KafkaContainerFixture fixture)
 			await StopPumpAsync(pump);
 		}
 
-		probe.Handled.ToArray().ShouldBe(["p-1"], "the signed message verifies from its headers; the unsigned one is refused");
+		probe.Handled.ToArray().ShouldBe(["p-1"],
+			"the signed message verifies from its headers; the unsigned one is refused" + Environment.NewLine
+			+ string.Join(Environment.NewLine, logs.Entries.Select(entry =>
+				$"{entry.Level} {entry.CategoryName} [{entry.EventId}]: {entry.Message} {entry.Exception}")));
 	}
 }

@@ -234,7 +234,7 @@ public class TestPersistenceProvider : IPersistenceProvider
 		Task.FromResult<IDictionary<string, object>>(new Dictionary<string, object>());
 
 	/// <inheritdoc />
-	public Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken = default) => Task.CompletedTask;
+	public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
 	/// <inheritdoc />
 	public ValueTask DisposeAsync()

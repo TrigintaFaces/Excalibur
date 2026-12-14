@@ -83,7 +83,7 @@ retrieved1.Equals(retrieved2); // true - same identity
 Entities exist within the boundary of an aggregate and are accessed through the aggregate root:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderLine> _lines = new();
@@ -140,7 +140,7 @@ public class OrderLine : EntityBase<Guid>
 }
 
 // Aggregate controls when modifications are allowed
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public void UpdateLineQuantity(Guid lineId, int quantity)
@@ -164,7 +164,7 @@ public class Order : AggregateRoot<Guid>
 Use read-only collection interfaces and internal lists:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderLine> _lines = new();
@@ -265,7 +265,7 @@ through changes to its attributes?
 Entities maintain their identity throughout their lifecycle:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public void RemoveLine(Guid lineId)

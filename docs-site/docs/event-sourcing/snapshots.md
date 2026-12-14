@@ -239,7 +239,7 @@ public record OrderLineState(
 The `ISnapshot` interface uses `ReadOnlyMemory<byte> Data` for serialized state, ensuring immutability. Use the built-in `Snapshot` record:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; }

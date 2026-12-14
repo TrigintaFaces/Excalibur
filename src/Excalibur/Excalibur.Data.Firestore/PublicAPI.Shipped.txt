@@ -106,7 +106,6 @@ Excalibur.Data.Firestore.FirestorePersistenceProvider.GetDocumentStoreStatistics
 Excalibur.Data.Firestore.FirestorePersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.Firestore.FirestorePersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.Firestore.FirestorePersistenceProvider.GetSupportedOperationTypes() -> System.Collections.Generic.IEnumerable<string!>!
-Excalibur.Data.Firestore.FirestorePersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.Firestore.FirestorePersistenceProvider.InitializeAsync(System.Collections.Generic.IDictionary<string!, object!>? initializationParameters, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.Firestore.FirestorePersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.Firestore.FirestorePersistenceProvider.IsAvailable.get -> bool

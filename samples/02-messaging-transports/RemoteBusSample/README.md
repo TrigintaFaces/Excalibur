@@ -80,6 +80,17 @@ builder.Services.AddSingleton<IDeadLetterQueue>(NullDeadLetterQueue.Instance);
 builder.Services.AddInboxHostedService();
 ```
 
+When a retry handler succeeds during shutdown or at the batch deadline, the inbox processor still gives
+its completion writes an independent `BatchProcessingTimeout` window. Keep handlers idempotent: a process
+crash or storage failure can still require redelivery. See
+[cancellation after a retry succeeds](../../../docs-site/docs/patterns/inbox.md#cancellation-after-a-retry-succeeds)
+for the completion and shutdown behavior; the existing registration above enables it automatically.
+
+If replacing the in-memory inbox with Redis, stage the message before relying on background retries.
+The lease path preserves an already-stored message through acquisition, failure and readmission;
+claiming an absent identity alone does not store its payload. See the
+[Redis inbox guidance](../../../docs-site/docs/patterns/inbox.md#redis).
+
 ### Integration Events
 
 `PingEvent` implements `IIntegrationEvent`, which signals that the event is intended for cross-service communication via a transport like RabbitMQ.

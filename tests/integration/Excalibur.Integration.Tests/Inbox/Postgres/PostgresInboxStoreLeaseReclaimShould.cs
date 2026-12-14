@@ -271,6 +271,8 @@ public sealed class PostgresInboxStoreLeaseReclaimShould : IClassFixture<Postgre
 				source VARCHAR(255),
 				last_error TEXT,
 				last_attempt_at TIMESTAMPTZ,
+				recovery_disposition INTEGER NOT NULL DEFAULT 0,
+				lease_token VARCHAR(32) NULL,
 				lease_expires_at TIMESTAMPTZ NULL,
 				PRIMARY KEY (message_id, handler_type)
 			);

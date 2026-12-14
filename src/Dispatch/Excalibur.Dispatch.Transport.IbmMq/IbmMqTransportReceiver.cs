@@ -274,7 +274,13 @@ internal sealed partial class IbmMqTransportReceiver : ITransportReceiver
 
 		return new TransportReceivedMessage
 		{
-			Id = id,
+			DeliveryId = id,
+
+			// The MQMD MsgId is assigned by the queue manager when the message is put and travels with the
+			// message, so a backout and redelivery present the same value. Reporting null here would not be
+			// an absent value but a false one: null means no identity survives redelivery, and an inbox
+			// reading it that way stops suppressing duplicates with nothing downstream to show it.
+			MessageId = string.IsNullOrEmpty(id) ? null : id,
 			Body = body,
 			ContentType = ResolveContentType(properties),
 			CorrelationId = correlationId,

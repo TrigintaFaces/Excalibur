@@ -132,7 +132,7 @@ internal sealed partial class TransportStartupValidator : IHostedService
 			bufferedNames.Add(transportName);
 		}
 
-		return bufferedNames.ToArray();
+		return [.. bufferedNames];
 	}
 
 	#region LoggerMessage Definitions

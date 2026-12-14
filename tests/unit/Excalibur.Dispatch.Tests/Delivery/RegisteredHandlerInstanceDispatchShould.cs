@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Messaging;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -16,6 +17,16 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class RegisteredHandlerInstanceDispatchShould
 {
+	public RegisteredHandlerInstanceDispatchShould()
+	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<Message, Handler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<Message, IActionHandler<Message>>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<Message, ContextWritingHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<Happened, Reaction>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<Happened, SecondReaction>();
+		PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<Report, ReportHandler>();
+	}
+
 	internal sealed class Message : IDispatchAction;
 
 	internal sealed class Happened : IDispatchEvent;

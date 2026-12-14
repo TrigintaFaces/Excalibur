@@ -51,9 +51,14 @@ Excalibur.Dispatch.LeaderElection.Fencing.StaleFencingTokenException.PresentedTo
 Excalibur.Dispatch.LeaderElection.Fencing.StaleFencingTokenException.StaleFencingTokenException() -> void
 Excalibur.Dispatch.LeaderElection.Fencing.StaleFencingTokenException.StaleFencingTokenException(string! message) -> void
 Excalibur.Dispatch.LeaderElection.Fencing.StaleFencingTokenException.StaleFencingTokenException(string! message, System.Exception! innerException) -> void
+Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome
+Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome.Applied = 1 -> Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome
+Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome.NotLeader = 3 -> Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome
+Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome.NotParticipating = 2 -> Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome
+Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome.Unknown = 0 -> Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome
 Excalibur.Dispatch.LeaderElection.IHealthBasedLeaderElection
 Excalibur.Dispatch.LeaderElection.IHealthBasedLeaderElection.GetCandidateHealthAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<Excalibur.Dispatch.LeaderElection.CandidateHealth!>!>!
-Excalibur.Dispatch.LeaderElection.IHealthBasedLeaderElection.UpdateHealthAsync(bool isHealthy, System.Collections.Generic.IDictionary<string!, string!>? metadata, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Dispatch.LeaderElection.IHealthBasedLeaderElection.UpdateHealthAsync(bool isHealthy, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? metadata, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome>!
 Excalibur.Dispatch.LeaderElection.ILeaderElection
 Excalibur.Dispatch.LeaderElection.ILeaderElection.AcquisitionFailed -> System.EventHandler<Excalibur.Dispatch.LeaderElection.LeaderElectionAcquisitionFailedEventArgs!>?
 Excalibur.Dispatch.LeaderElection.ILeaderElection.BecameLeader -> System.EventHandler<Excalibur.Dispatch.LeaderElection.LeaderElectionEventArgs!>?

@@ -1,6 +1,6 @@
 #nullable enable
-Excalibur.Dispatch.CloudEvents.IEnvelopeCloudEventBridge (forwarded, contained in Excalibur.Dispatch)
-Excalibur.Dispatch.CloudEvents.IEnvelopeCloudEventBridge.ToTransportAsync<TTransportMessage>(Excalibur.Dispatch.MessageEnvelope! envelope, Excalibur.Dispatch.CloudEvents.CloudEventMode mode, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TTransportMessage>! (forwarded, contained in Excalibur.Dispatch)
+Excalibur.Dispatch.CloudEvents.IEnvelopeCloudEventBridge (forwarded, contained in Excalibur.Dispatch.CloudEvents)
+Excalibur.Dispatch.CloudEvents.IEnvelopeCloudEventBridge.ToTransportAsync<TTransportMessage>(Excalibur.Dispatch.MessageEnvelope! envelope, Excalibur.Dispatch.CloudEvents.CloudEventMode mode, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TTransportMessage>! (forwarded, contained in Excalibur.Dispatch.CloudEvents)
 Excalibur.Dispatch.Diagnostics.TagCardinalityGuard (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Diagnostics.TagCardinalityGuard.Guard(string? tagValue) -> string! (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Diagnostics.TagCardinalityGuard.TagCardinalityGuard(int maxCardinality = 100, string! overflowValue = "__other__") -> void (forwarded, contained in Excalibur.Dispatch.Abstractions)
@@ -550,8 +550,6 @@ Excalibur.Dispatch.Transport.TransportReceivedMessage.DeliveryCount.get -> int?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.DeliveryCount.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.EnqueuedAt.get -> System.DateTimeOffset
 Excalibur.Dispatch.Transport.TransportReceivedMessage.EnqueuedAt.set -> void
-Excalibur.Dispatch.Transport.TransportReceivedMessage.Id.get -> string!
-Excalibur.Dispatch.Transport.TransportReceivedMessage.Id.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.LockExpiresAt.get -> System.DateTimeOffset?
 Excalibur.Dispatch.Transport.TransportReceivedMessage.LockExpiresAt.set -> void
 Excalibur.Dispatch.Transport.TransportReceivedMessage.MessageGroupId.get -> string?

@@ -316,21 +316,41 @@ dotnet add package Excalibur.LeaderElection
 
 ### Unified Registration
 
-Use `AddExcalibur()` as the single entry point for domain, event sourcing, and saga subsystems. It registers messaging primitives with sensible defaults:
+Use `AddExcalibur()` as the single entry point. Messaging, event sourcing, the outbox and the other
+subsystems all compose inside one block, so you need no second top-level call — including when you
+publish with trimming or Native AOT, as long as you register handlers with `AddDiscoveredHandlers()`.
 
 Feature methods are provided by their feature packages:
+- `.AddDispatch(...)` => `Excalibur.Hosting` (bridges to the Dispatch pipeline)
 - `.AddEventSourcing(...)` => `Excalibur.EventSourcing`
 - `.AddOutbox(...)` => `Excalibur.Outbox`
 - `.AddCdc(...)` => `Excalibur.Cdc`
 - `.AddSagas(...)` => `Excalibur.Saga`
 - `.AddLeaderElection(...)` => `Excalibur.LeaderElection`
 
+Messaging is configured in the same block: `AddDispatch` is available **on the Excalibur builder**, so
+transports, pipeline and middleware compose alongside the other subsystems.
+
 ```csharp
 builder.Services.AddExcalibur(excalibur =>
 {
     excalibur
+        .AddDispatch(dispatch => dispatch
+            // REQUIRED when you configure Dispatch yourself: this overload registers exactly
+            // the handlers you name and scans nothing on its own, so a block that names none
+            // starts up with nothing to handle your messages.
+            //
+            // AddDiscoveredHandlers() is source-generated at compile time — zero reflection,
+            // and it keeps this composition publishable with trimming and Native AOT.
+            .AddDiscoveredHandlers()
+            .UseRabbitMQ(rmq => rmq.HostName("localhost"))
+            .UseObservability())
         .AddEventSourcing(es => es.UseEventStore<SqlServerEventStore>())
-        .AddOutbox(outbox => outbox.UseSqlServer(opts => opts.ConnectionString(connectionString)))
+        .AddOutbox(outbox => outbox
+            .UseSqlServer(sql => sql.ConnectionString(connectionString))
+            // REQUIRED to deliver. Without it the outbox stages messages durably and
+            // nothing ever drains them — see the warning below.
+            .EnableBackgroundProcessing())
         .AddCdc(cdc => cdc.TrackTable<Order>())
         .AddSagas(saga => saga.WithCoordination().WithTimeouts())
         .AddLeaderElection(le => le
@@ -339,24 +359,97 @@ builder.Services.AddExcalibur(excalibur =>
 });
 ```
 
-Need custom messaging configuration (transports, pipelines, middleware)? Call `AddDispatch` with a builder action:
+`AddDiscoveredHandlers()` does not ship in a package — the analyzer that comes with
+`Excalibur.Dispatch` **generates it into your own project** from the handlers it finds at compile time.
+Three consequences worth knowing before you call it:
+
+- **It appears only once your project contains at least one handler.** Call it in a project with none and
+  the compiler reports no such method, because there was nothing to generate. Write a handler first.
+- **It is generated per project, and is internal to that project.** If your handlers live in a class
+  library, the method is generated *there*; call it from that library's own registration code rather than
+  from the host.
+- **You need no `using` for it.** It is generated into the global namespace, so it is in scope wherever
+  the dispatch builder is. Earlier versions put it in `Excalibur.Dispatch.Configuration`, which meant a
+  consumer composing through a lambda — who never names `IDispatchBuilder` and so has no import for its
+  namespace — got "no such method" with nothing explaining why.
+- **It needs no attribute, no partial class and no MSBuild switch.** Any `class` or `record` implementing
+  `IActionHandler<>`, `IActionHandler<,>`, `IEventHandler<>`, `IDocumentHandler<>`,
+  `IStreamConsumerHandler<>` or `IProgressDocumentHandler<>` is discovered automatically.
+
+#### The assembly-scanning alternative, and what it costs
+
+If you would rather not rely on generated code, `AddHandlersFromAssembly` finds handlers at run time:
 
 ```csharp
-// Configure Dispatch with transports and middleware (handlers auto-discovered)
-builder.Services.AddDispatch(dispatch =>
-{
-    dispatch.UseRabbitMQ(rmq => rmq.HostName("localhost"));
-    dispatch.UseObservability();
-});
-
-// Configure Excalibur subsystems
-builder.Services.AddExcalibur(excalibur =>
-{
-    excalibur
-        .AddEventSourcing(es => es.UseEventStore<SqlServerEventStore>())
-        .AddOutbox(outbox => outbox.UseSqlServer(opts => opts.ConnectionString(connectionString)));
-});
+.AddDispatch(dispatch => dispatch
+    .AddHandlersFromAssembly(typeof(Program).Assembly)
+    .UseRabbitMQ(rmq => rmq.HostName("localhost")))
 ```
+
+This is the convenience path, and it is **not** equivalent. It scans the assembly reflectively and
+constructs typed invokers at run time, so it is annotated as unsuitable for trimmed or
+Native-AOT-published applications: trimming can remove the very handler types it expects to find. Prefer
+it only where you are publishing for the managed runtime and have decided you do not need AOT.
+
+:::danger An outbox without background processing never delivers
+`AddOutbox(...)` registers the store and the staging path. It does **not** start a delivery loop. Omit
+`EnableBackgroundProcessing()` and your messages are written durably and then sit there: no error, no
+warning, and a `SELECT` against the outbox table looks healthy because the rows really are saved. The
+failure is silent and indistinguishable from success until someone notices the messages never arrived.
+
+The same applies to the `AddExcaliburSqlServer` stack preset, which registers an outbox and leaves the
+background drain opt-in. If you take that preset and need delivery, enable background processing
+explicitly. Your alternative is to drain it yourself on a schedule through `IOutboxProcessor`, which is
+the supported path for serverless hosts that cannot run a background service.
+:::
+
+:::note Publishing with trimming or Native AOT? The single block above is the right shape
+The composition above publishes clean. Supply the configuration action and register handlers with
+`AddDiscoveredHandlers()`, and nothing on that path reflects over anything: `AddDispatch` on the
+Excalibur builder carries no trimming or AOT annotation in that form, because there is nothing to warn
+about.
+
+What *is* annotated is the overload that scans: call `AddDispatch()` with no action and it discovers
+handlers from the entry assembly, which trimming can remove and AOT has no metadata to find. That one
+reports, and it should. The annotation is on the call that does the scanning rather than on the pipeline
+as a whole, so the diagnostic you get names the thing that actually cost you the guarantee.
+
+Two consequences worth keeping:
+
+- **What you configure *inside* the block still reports for itself.** Naming an assembly with
+  `AddHandlersFromAssembly(...)` reaches an annotated method and is reported there, as it should be —
+  supplying a configuration action does not launder what you put in it.
+- **Serialization, your transport, and every other component carry their own requirements.** Check
+  [AOT compatibility](../advanced/aot-compatibility.md) per package, and verify by publishing — a clean
+  build is not a clean publish.
+:::
+
+> **Changed:** this page previously told you to split Dispatch into its own `services.AddDispatch(...)`
+> call for trimmed and AOT-published applications, because the builder bridge was annotated
+> unconditionally and so warned even when you reflected over nothing. The overload is now split, that
+> workaround is no longer needed, and the single block is what to write.
+
+If you are replacing a mediator library and want nothing else, the standalone `services.AddDispatch()`
+remains available as a shortcut; with no arguments it discovers handlers from the entry assembly.
+
+### Which subsystems take a builder, and which do not
+
+There are two registration shapes, and the rule behind them is simple:
+
+- **A subsystem you choose a backend for is configured through a builder**, because the builder exists to
+  host that choice: `AddOutbox(o => o.UseSqlServer(...))`, `AddLeaderElection(le => le.UseSqlServer(...))`,
+  `AddEventSourcing(es => es.UseEventStore<...>())`.
+- **A subsystem with no backend to choose is a plain registration**: `services.AddCompliance()`,
+  `services.AddDispatchCaching()`, `services.AddDispatchResilience()`.
+
+This is the shape the .NET libraries use for the same reason — `AddAuthentication().AddJwtBearer()`,
+`AddLogging(b => b.AddConsole())`, `AddDbContext(o => o.UseSqlServer(cs))`.
+
+Ten subsystems compose directly inside `AddExcalibur(...)`: `AddDispatch`, `AddEventSourcing`,
+`AddOutbox`, `AddSagas`, `AddCdc`, `AddLeaderElection`, `AddIdentityMap`, `AddAudit`, `AddJobs` and
+`AddDataProcessing`. Others that take a backend have their own entry point rather than hanging off the
+Excalibur builder — the inbox is configured through `services.AddInbox(...)`, and `UseInbox()` on the
+dispatch builder is what puts its deduplication middleware in the pipeline.
 
 Each subsystem binds its own options type from configuration, so you bind the section the
 subsystem actually reads rather than a single root object:

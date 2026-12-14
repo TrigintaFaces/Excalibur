@@ -70,8 +70,8 @@ public sealed class AwsSqsCloudEventConformanceTests : CloudEventTransportConfor
 		{
 			_inbound.Add(new Message
 			{
-				MessageId = message.Id,
-				ReceiptHandle = "receipt-" + message.Id,
+				MessageId = message.DeliveryId,
+				ReceiptHandle = "receipt-" + message.DeliveryId,
 				Body = System.Text.Encoding.UTF8.GetString(message.Body.Span),
 				MessageAttributes = message.Properties.ToDictionary(
 					static pair => pair.Key,
@@ -102,7 +102,7 @@ public sealed class AwsSqsCloudEventConformanceTests : CloudEventTransportConfor
 
 		return new TransportReceivedMessage
 		{
-			Id = "sqs-wire-1",
+			DeliveryId = "sqs-wire-1",
 			Body = System.Text.Encoding.UTF8.GetBytes(request.MessageBody ?? string.Empty),
 			EnqueuedAt = DateTimeOffset.UtcNow,
 			Properties = request.MessageAttributes.ToDictionary(

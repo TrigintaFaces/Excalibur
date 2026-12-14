@@ -7,7 +7,7 @@ namespace Excalibur.Dispatch.Serialization;
 /// <summary>
 /// Comprehensive statistics for the writer pool.
 /// </summary>
-public sealed class PoolStatistics
+internal sealed class PoolStatistics
 {
 	/// <summary>
 	/// Gets current number of writers in the pool.

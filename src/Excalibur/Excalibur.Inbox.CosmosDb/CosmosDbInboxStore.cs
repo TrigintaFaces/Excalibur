@@ -297,6 +297,7 @@ public sealed partial class CosmosDbInboxStore : IInboxStore, IProcessingTrackin
 			}
 
 			document.Status = (int)InboxStatus.Processed;
+			document.RecoveryDisposition = (int)InboxRecoveryDisposition.None;
 			document.ProcessedAt = DateTimeOffset.UtcNow;
 
 			// Stamp the retention TTL now that the entry is terminal so the dedup record is reaped.
@@ -348,6 +349,7 @@ public sealed partial class CosmosDbInboxStore : IInboxStore, IProcessingTrackin
 			}
 
 			document.Status = (int)InboxStatus.Processing;
+			document.RecoveryDisposition = (int)InboxRecoveryDisposition.None;
 			document.LastAttemptAt = DateTimeOffset.UtcNow;
 
 			_ = await _container!.ReplaceItemAsync(
@@ -650,6 +652,7 @@ public sealed partial class CosmosDbInboxStore : IInboxStore, IProcessingTrackin
 			}
 
 			document.Status = (int)InboxStatus.Failed;
+			document.RecoveryDisposition = (int)InboxRecoveryDisposition.None;
 			document.LastError = errorMessage;
 			document.LastAttemptAt = DateTimeOffset.UtcNow;
 			document.RetryCount = retryCount ?? (document.RetryCount + 1);

@@ -251,7 +251,7 @@ public sealed class DefaultCloudEventEnvelopeShould
 	{
 		var message = new TransportReceivedMessage
 		{
-			Id = "r",
+			DeliveryId = "r",
 			Body = "{}"u8.ToArray(),
 			ContentType = contentType,
 			Properties = new Dictionary<string, object>(properties, StringComparer.Ordinal),

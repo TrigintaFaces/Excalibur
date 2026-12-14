@@ -33,6 +33,15 @@ namespace Excalibur.Dispatch.Tests.Messaging;
 [Collection("PooledContextReuse")]
 public sealed class AFlowThatOutlivedItsMessageShould
 {
+	public AFlowThatOutlivedItsMessageShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ParentA, ParentAHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ParentB, ParentBHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ParentLive, ParentLiveHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Child1, Child1Handler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Child2, Child2Handler>();
+	}
+
 	private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
 
 	[Theory]
@@ -92,7 +101,7 @@ public sealed class AFlowThatOutlivedItsMessageShould
 					sp, Microsoft.Extensions.Options.Options.Create(new ContextPoolingOptions())));
 		}
 
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton(probe);
 		_ = services.AddTransient<ParentAHandler>();

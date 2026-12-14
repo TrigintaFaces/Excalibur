@@ -25,13 +25,6 @@ using System.Diagnostics.CodeAnalysis;
 [assembly:
 	SuppressMessage("Performance", "CA1863:Use 'CompositeFormat'", Justification = "Performance optimization deferred to profiling phase")]
 
-// RS0041: Generated code from System.Text.Json.SourceGeneration uses oblivious nullable reference types This is expected and unavoidable in
-// machine-generated serialization code The generated CloudEventJsonContext and similar classes use nullable-oblivious property getters
-[assembly:
-	SuppressMessage("ApiDesign", "RS0041:Public members should not use oblivious types",
-		Justification = "System.Text.Json source generator produces oblivious types for partial context classes; not user-controllable",
-		Scope = "type", Target = "~T:Excalibur.Dispatch.CloudEvents.CloudEventJsonContext")]
-
 // Suppress CA1034 for telemetry constants grouping types
 [assembly:
 	SuppressMessage("Design", "CA1034:Nested types should not be visible", Justification = "Logical grouping of telemetry constants",

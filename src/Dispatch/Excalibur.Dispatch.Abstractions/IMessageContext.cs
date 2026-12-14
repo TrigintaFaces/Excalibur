@@ -43,6 +43,39 @@ public interface IMessageContext
 	string? MessageId { get; set; }
 
 	/// <summary>
+	/// Gets a value indicating whether <see cref="MessageId" /> was ASSIGNED by a producer rather than
+	/// invented by this context.
+	/// </summary>
+	/// <value>
+	/// <see langword="true" /> if <see cref="MessageId" /> carries an identity supplied from outside this
+	/// context; <see langword="false" /> if it was minted by the context, or if the context cannot tell.
+	/// Defaults to <see langword="false" />.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// A context is constructed per delivery, so an identifier a context invents for itself describes
+	/// THAT DELIVERY and not the message. Deduplication needs the opposite — an identity that is the same
+	/// on every delivery of one message — so a consumer of this property must be able to tell the two
+	/// apart. <see cref="MessageId" /> alone cannot: both are a non-empty string.
+	/// </para>
+	/// <para>
+	/// <strong>The default is <see langword="false" /> because that is the safe answer, not because it is
+	/// the common one.</strong> Read as <see langword="false" />, an identifier is not trusted as an
+	/// identity and the reader derives one by other means; read wrongly as <see langword="true" />, a
+	/// per-delivery value becomes a deduplication key, every redelivery gets a different one, and nothing
+	/// detects a duplicate. The failure modes are not symmetric, so an implementation that cannot answer
+	/// must answer <see langword="false" />.
+	/// </para>
+	/// <para>
+	/// <strong>Override this when your context carries an identity supplied by a producer</strong> — a
+	/// wire deserializer, a transport, a test that states the identifier deliberately. An implementation
+	/// that does not override it keeps the safe default and remains correct; it simply does not offer its
+	/// <see cref="MessageId" /> as a deduplication identity.
+	/// </para>
+	/// </remarks>
+	bool MessageIdWasAssigned => false;
+
+	/// <summary>
 	/// Gets or sets the correlation identifier for tracking related messages.
 	/// </summary>
 	/// <value>The correlation identifier or <see langword="null"/>.</value>

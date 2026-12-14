@@ -463,15 +463,17 @@ The `[Activity]` attribute enforces static, type-level metadata because attribut
 
 Commands represent write operations. Use `ICommand` and `CommandBase` for rich functionality:
 
-<!-- ignore: historical or forward-looking API -- not part of the current shipped surface -->
+<!-- ignore: the API is current and shipped; the fence is not compiled here because it depends on DTOs it does not declare (OrderLineDto, ProductDto) -->
 ```csharp ignore
 using Excalibur.Application.Requests;
 using Excalibur.Application.Requests.Commands;
 
-// Convention-based: no overrides needed
+// CommandBase takes the correlation ID as a constructor argument — it has no
+// parameterless constructor, so a derived command must pass one through.
+// Convention-based metadata: no overrides needed
 // ActivityDisplayName => "MyApp.Orders: Place Order"
 // ActivityDescription => "MyApp.Orders: Place Order"
-public class PlaceOrderCommand : CommandBase
+public class PlaceOrderCommand(Guid correlationId) : CommandBase(correlationId)
 {
     public Guid OrderId { get; init; }
     public string CustomerId { get; init; }
@@ -480,7 +482,7 @@ public class PlaceOrderCommand : CommandBase
 
 // Using [Activity] attribute for custom metadata
 [Activity("Create Product", "Creates a new product in the catalog")]
-public class CreateProductCommand : CommandBase<ProductDto>
+public class CreateProductCommand(Guid correlationId) : CommandBase<ProductDto>(correlationId)
 {
     public string Name { get; init; }
     public decimal Price { get; init; }
@@ -491,10 +493,13 @@ public class PlaceOrderHandler : ICommandHandler<PlaceOrderCommand>
 {
     public async ValueTask HandleAsync(PlaceOrderCommand command, IMessageContext context, CancellationToken ct)
     {
-        // Access correlation ID for tracing
-        var correlationId = command.CorrelationId;
+        // Access correlation ID for tracing. CommandBase implements IAmCorrelatable
+        // EXPLICITLY, so CorrelationId is reached through the interface rather than
+        // off the command type.
+        var correlationId = ((IAmCorrelatable)command).CorrelationId;
 
-        // Access tenant ID for multi-tenant scenarios
+        // Access tenant ID for multi-tenant scenarios. TenantId is a plain public
+        // property on CommandBase, so this one needs no cast.
         var tenantId = command.TenantId;
 
         // Business logic...
@@ -507,9 +512,9 @@ public class PlaceOrderHandler : ICommandHandler<PlaceOrderCommand>
 - `CorrelationId` - For distributed tracing across services
 - `TenantId` - Multi-tenant isolation
 - `Headers` - Custom metadata dictionary
-- `TransactionBehavior` - Transaction scope (default: `Required`)
-- `TransactionIsolation` - Isolation level (default: `ReadCommitted`)
-- `TransactionTimeout` - Timeout (default: 1 minute)
+
+Transaction settings are **not** properties on the command. Declare them with `[Transaction]` on the
+message type — see [Transaction Configuration](#transaction-configuration) below.
 
 ### Queries
 
@@ -547,7 +552,7 @@ public class GetOrderSummaryHandler : IQueryHandler<GetOrderSummaryQuery, OrderS
 
 **QueryBase Features:**
 - Same correlation and multi-tenancy support as commands
-- `TransactionTimeout` defaults to 2 minutes (longer for complex reads)
+- Transactions apply to actions (commands), so a query is not wrapped in one by default
 
 ### Jobs
 
@@ -674,16 +679,14 @@ public class PlaceOrderCommandValidator : RequestValidator<PlaceOrderCommand>
 Configure transaction behavior per request:
 
 ```csharp
+// Declare the transaction on the message type. TransactionMiddleware reads this attribute and the
+// configured TransactionOptions; the settings are honoured by the transaction service that opens the scope.
+[Transaction(
+    IsolationLevel = IsolationLevel.ReadCommitted,
+    TimeoutSeconds = 600,
+    ScopeOption = TransactionScopeOption.Required)]
 public class ImportOrdersCommand : CommandBase
 {
-    public ImportOrdersCommand()
-    {
-        // Override transaction defaults for long-running operations
-        TransactionBehavior = TransactionScopeOption.Required;
-        TransactionIsolation = IsolationLevel.ReadCommitted;
-        TransactionTimeout = TimeSpan.FromMinutes(10);
-    }
-
     // ...
 }
 ```

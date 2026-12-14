@@ -146,6 +146,16 @@ public sealed class InboxEntry
 	/// <value> The inbox status indicating the processing state. </value>
 	public InboxStatus Status { get; set; } = InboxStatus.Received;
 
+	/// <summary>Gets or sets the acknowledged background recovery outcome.</summary>
+	/// <value>The recovery disposition, or <see cref="InboxRecoveryDisposition.None"/> when no outcome is recorded.</value>
+	/// <remarks>
+	/// A non-None value applies to a Failed entry and excludes it from background recovery, without
+	/// representing successful handling. Ordinary admission, processing and failure transitions clear it;
+	/// successful completion also clears it. Missing legacy values mean None and may cause replay of an
+	/// earlier dead-letter publication whose acknowledgement was not recorded separately.
+	/// </remarks>
+	public InboxRecoveryDisposition RecoveryDisposition { get; set; }
+
 	/// <summary>
 	/// Gets or sets the error message if processing failed.
 	/// </summary>
@@ -214,6 +224,7 @@ public sealed class InboxEntry
 		}
 
 		Status = InboxStatus.Processing;
+		RecoveryDisposition = InboxRecoveryDisposition.None;
 		LastAttemptAt = DateTimeOffset.UtcNow;
 	}
 
@@ -232,6 +243,7 @@ public sealed class InboxEntry
 		}
 
 		Status = InboxStatus.Processed;
+		RecoveryDisposition = InboxRecoveryDisposition.None;
 		ProcessedAt = DateTimeOffset.UtcNow;
 		LastError = null;
 	}
@@ -266,6 +278,7 @@ public sealed class InboxEntry
 		}
 
 		Status = InboxStatus.Failed;
+		RecoveryDisposition = InboxRecoveryDisposition.None;
 		LastError = error;
 		RetryCount++;
 		LastAttemptAt = DateTimeOffset.UtcNow;

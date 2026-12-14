@@ -8,6 +8,8 @@ using Amazon.DynamoDBStreams;
 using Amazon.DynamoDBStreams.Model;
 using Amazon.DynamoDBv2;
 
+using Excalibur.Dispatch;
+
 using Microsoft.Extensions.Logging.Abstractions;
 
 using StreamsRecord = Amazon.DynamoDBStreams.Model.Record;
@@ -121,7 +123,7 @@ public sealed class DynamoDbCdcProcessorExceptionMaskingShould
 
 		// SavePositionAsync succeeds — confirm step does not interfere.
 		A.CallTo(() => stateStore.SavePositionAsync(A<string>._, A<DynamoDbCdcPosition>._, A<CancellationToken>._))
-			.Returns(Task.CompletedTask);
+			.Returns(CdcPositionSaveOutcome.Advanced);
 
 		await using var processor = BuildProcessor(streams, stateStore, options);
 

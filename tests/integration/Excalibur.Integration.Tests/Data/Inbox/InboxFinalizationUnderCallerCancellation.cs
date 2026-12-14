@@ -87,7 +87,9 @@ internal static class InboxFinalizationUnderCallerCancellation
 				new InboxConfigurationOptions { Enabled = true, ProcessingTimeout = FinalizationBound }),
 			store,
 			deduplicator: null,
-			NullLogger<InboxMiddleware>.Instance);
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 	internal static IInboxStore OnPath(IInboxStore store, InboxAdmissionPath path, bool hangFinalization = false) =>
 		path == InboxAdmissionPath.Scoped ? store : new ProtocolMaskedInboxStore(store, path, hangFinalization);
@@ -496,6 +498,29 @@ internal static class InboxFinalizationUnderCallerCancellation
 
 		public ValueTask<LeaseToken?> TryAcquireLeaseAsync(string messageId, string handlerType, TimeSpan leaseDuration, CancellationToken cancellationToken) =>
 			Leased.TryAcquireLeaseAsync(messageId, handlerType, leaseDuration, cancellationToken);
+
+		public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(string messageId, string handlerType, TimeSpan leaseDuration,
+			int maxAttempts, DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+			Leased.TryAcquireRetryLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken);
+
+		public ValueTask<InboxRetryLease?> TryAcquireRecoveryLeaseAsync(string messageId, string handlerType, TimeSpan leaseDuration,
+			DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+			Leased.TryAcquireRecoveryLeaseAsync(messageId, handlerType, leaseDuration, lastAttemptBefore, cancellationToken);
+
+		public async ValueTask<bool> RecordRecoveryDispositionAsync(string messageId, string handlerType, InboxRetryLease lease,
+			InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken)
+		{
+			await HangIfAskedAsync(cancellationToken).ConfigureAwait(false);
+			return await Leased.RecordRecoveryDispositionAsync(messageId, handlerType, lease, disposition,
+				recordFailure, errorMessage, cancellationToken).ConfigureAwait(false);
+		}
+
+		public async ValueTask<bool> FailRetryAsync(string messageId, string handlerType, InboxRetryLease lease,
+			string errorMessage, DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken)
+		{
+			await HangIfAskedAsync(cancellationToken).ConfigureAwait(false);
+			return await Leased.FailRetryAsync(messageId, handlerType, lease, errorMessage, nextAttemptAt, cancellationToken).ConfigureAwait(false);
+		}
 
 		public async ValueTask<bool> CompleteAsync(string messageId, string handlerType, LeaseToken lease, CancellationToken cancellationToken)
 		{

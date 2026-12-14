@@ -255,6 +255,12 @@ Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.IncludeStackTrace.set 
 Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.KafkaDeadLetterOptions() -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxDeliveryAttempts.get -> int
 Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxDeliveryAttempts.set -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxRetainedBytes.get -> long
+Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxRetainedBytes.set -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxRetainedRecordBytes.get -> int
+Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxRetainedRecordBytes.set -> void
+Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxTrackedRecords.get -> int
+Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MaxTrackedRecords.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MessageRetentionPeriod.get -> System.TimeSpan
 Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.MessageRetentionPeriod.set -> void
 Excalibur.Dispatch.Transport.Kafka.KafkaDeadLetterOptions.ProduceTimeout.get -> System.TimeSpan

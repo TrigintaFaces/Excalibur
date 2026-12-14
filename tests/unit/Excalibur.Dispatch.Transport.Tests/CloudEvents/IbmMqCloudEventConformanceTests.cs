@@ -108,7 +108,7 @@ public sealed class IbmMqCloudEventConformanceTests : CloudEventTransportConform
 
 		return new TransportReceivedMessage
 		{
-			Id = "ibmmq-wire-1",
+			DeliveryId = "ibmmq-wire-1",
 			Body = wire.Body,
 			// Structured mode is identified by its MEDIA TYPE, which this transport carries in a message
 			// property rather than on the envelope. Dropping it here produces a false RED that reads exactly
@@ -155,7 +155,7 @@ public sealed class IbmMqCloudEventConformanceTests : CloudEventTransportConform
 
 		return new TransportReceivedMessage
 		{
-			Id = "ibmmq-wire-1",
+			DeliveryId = "ibmmq-wire-1",
 			Body = Payload,
 			EnqueuedAt = DateTimeOffset.UtcNow,
 			Properties = properties,

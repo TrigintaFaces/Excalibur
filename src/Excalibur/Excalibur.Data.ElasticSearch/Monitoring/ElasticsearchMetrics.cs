@@ -11,14 +11,14 @@ namespace Excalibur.Data.ElasticSearch.Monitoring;
 /// </summary>
 public sealed class ElasticsearchMetrics : IDisposable
 {
-	private readonly Meter _meter;
-	private readonly Counter<long> _operationCounter;
-	private readonly Counter<long> _retryCounter;
-	private readonly Counter<long> _circuitBreakerStateChangeCounter;
-	private readonly Counter<long> _permanentFailureCounter;
-	private readonly Histogram<double> _operationDuration;
-	private readonly Histogram<long> _documentCounter;
-	private readonly UpDownCounter<long> _activeOperationsCounter;
+	private readonly bool _enabled;
+	private readonly Counter<long>? _operationCounter;
+	private readonly Counter<long>? _retryCounter;
+	private readonly Counter<long>? _circuitBreakerStateChangeCounter;
+	private readonly Counter<long>? _permanentFailureCounter;
+	private readonly Histogram<double>? _operationDuration;
+	private readonly Histogram<long>? _documentCounter;
+	private readonly UpDownCounter<long>? _activeOperationsCounter;
 	private volatile bool _disposed;
 
 	/// <summary>
@@ -37,63 +37,90 @@ public sealed class ElasticsearchMetrics : IDisposable
 	/// <param name="meterFactory"> The container's meter factory, which owns the meter. </param>
 	/// <param name="meterName"> The name of the meter for metrics collection. </param>
 	/// <param name="version"> The version of the meter. </param>
-	/// <param name="durationHistogramBuckets"> The histogram buckets for duration measurements. </param>
+	/// <param name="metrics">
+	/// The metrics configuration. Each flag on it decides whether the instrument it names is created at
+	/// all, so a flag left off costs nothing at startup and nothing per operation. Defaults to a fresh
+	/// <see cref="MetricsOptions"/> when <see langword="null"/>.
+	/// </param>
 	/// <exception cref="ArgumentNullException"> <paramref name="meterFactory"/> is <see langword="null"/>. </exception>
 	public ElasticsearchMetrics(IMeterFactory meterFactory, string meterName = "Excalibur.Data.ElasticSearch", string? version = null,
-		double[]? durationHistogramBuckets = null)
+		MetricsOptions? metrics = null)
 	{
 		ArgumentNullException.ThrowIfNull(meterFactory);
-		_meter = meterFactory.Create(meterName, version);
 
-		// Operation counters
-		_operationCounter = _meter.CreateCounter<long>(
-			"elasticsearch_operations_total",
-			"{operations}",
-			"Total number of Elasticsearch operations by type and result");
+		var options = metrics ?? new MetricsOptions();
+		_enabled = options.Enabled;
+		if (!_enabled)
+		{
+			// Metrics off means no meter and no instruments. An edge instance pays instrument
+			// registration on every scale-out, so a consumer who declined metrics must not pay it.
+			return;
+		}
 
-		_retryCounter = _meter.CreateCounter<long>(
-			"elasticsearch_retries_total",
-			"{retries}",
-			"Total number of retry attempts by operation type");
+		var meter = meterFactory.Create(meterName, version);
 
-		_circuitBreakerStateChangeCounter = _meter.CreateCounter<long>(
-			"elasticsearch_circuit_breaker_state_changes_total",
-			"{state_changes}",
-			"Total number of circuit breaker state changes");
+		if (options.IncludeSuccessFailureRates)
+		{
+			_operationCounter = meter.CreateCounter<long>(
+				"elasticsearch_operations_total",
+				"{operations}",
+				"Total number of Elasticsearch operations by type and result");
+		}
 
-		_permanentFailureCounter = _meter.CreateCounter<long>(
+		if (options.IncludeRetryAttempts)
+		{
+			_retryCounter = meter.CreateCounter<long>(
+				"elasticsearch_retries_total",
+				"{retries}",
+				"Total number of retry attempts by operation type");
+		}
+
+		if (options.IncludeCircuitBreakerState)
+		{
+			_circuitBreakerStateChangeCounter = meter.CreateCounter<long>(
+				"elasticsearch_circuit_breaker_state_changes_total",
+				"{state_changes}",
+				"Total number of circuit breaker state changes");
+
+			_ = meter.CreateObservableGauge(
+				"elasticsearch_circuit_breaker_state",
+				() => _circuitBreakerState,
+				"{state}",
+				"Current circuit breaker state (0=Closed, 1=Open, 2=Half-Open)");
+		}
+
+		// Permanent failures and the active-operation count are not named by a flag: they are what
+		// "metrics are on" means, and Enabled above is their switch.
+		_permanentFailureCounter = meter.CreateCounter<long>(
 			"elasticsearch_permanent_failures_total",
 			"{failures}",
 			"Total number of operations that failed permanently after exhausting all resilience mechanisms");
 
-		// Duration and performance metrics
-		_operationDuration = _meter.CreateHistogram(
-			"elasticsearch_operation_duration_ms",
-			"ms",
-			"Duration of Elasticsearch operations in milliseconds",
-			advice: durationHistogramBuckets != null
-				? new InstrumentAdvice<double> { HistogramBucketBoundaries = durationHistogramBuckets }
-				: null);
+		if (options.IncludeDuration)
+		{
+			_operationDuration = meter.CreateHistogram(
+				"elasticsearch_operation_duration_ms",
+				"ms",
+				"Duration of Elasticsearch operations in milliseconds",
+				advice: options.DurationHistogramBuckets != null
+					? new InstrumentAdvice<double> { HistogramBucketBoundaries = options.DurationHistogramBuckets }
+					: null);
+		}
 
-		_documentCounter = _meter.CreateHistogram<long>(
-			"elasticsearch_documents_processed",
-			"{documents}",
-			"Number of documents processed in bulk operations");
+		if (options.IncludeDocumentCounts)
+		{
+			_documentCounter = meter.CreateHistogram<long>(
+				"elasticsearch_documents_processed",
+				"{documents}",
+				"Number of documents processed in bulk operations");
+		}
 
-		// Active operations tracking
-		_activeOperationsCounter = _meter.CreateUpDownCounter<long>(
+		_activeOperationsCounter = meter.CreateUpDownCounter<long>(
 			"elasticsearch_active_operations",
 			"{operations}",
 			"Number of currently active Elasticsearch operations");
 
-		// Observable gauges for state monitoring
-		_ = _meter.CreateObservableGauge(
-			"elasticsearch_circuit_breaker_state",
-			() => _circuitBreakerState,
-			"{state}",
-			"Current circuit breaker state (0=Closed, 1=Open, 2=Half-Open)");
-
-		_ = _meter.CreateObservableGauge(
+		_ = meter.CreateObservableGauge(
 			"elasticsearch_health_status",
 			() => _lastHealthStatus,
 			"{status}",
@@ -110,8 +137,13 @@ public sealed class ElasticsearchMetrics : IDisposable
 	{
 		ThrowIfDisposed();
 
+		if (!_enabled)
+		{
+			return new ElasticsearchOperationContext(this, operationType, indexName, []);
+		}
+
 		var tags = CreateBaseTags(operationType, indexName);
-		_activeOperationsCounter.Add(1, tags);
+		_activeOperationsCounter?.Add(1, tags);
 
 		return new ElasticsearchOperationContext(this, operationType, indexName, tags);
 	}
@@ -126,6 +158,11 @@ public sealed class ElasticsearchMetrics : IDisposable
 	{
 		ThrowIfDisposed();
 
+		if (_retryCounter is null)
+		{
+			return;
+		}
+
 		var tags = CreateRetryTags(operationType, attemptNumber, indexName);
 		_retryCounter.Add(1, tags);
 	}
@@ -139,6 +176,11 @@ public sealed class ElasticsearchMetrics : IDisposable
 	public void RecordCircuitBreakerStateChange(string fromState, string toState, string? operationType = null)
 	{
 		ThrowIfDisposed();
+
+		if (_circuitBreakerStateChangeCounter is null)
+		{
+			return;
+		}
 
 		// Update internal state tracking
 		_circuitBreakerState = toState.ToLowerInvariant() switch
@@ -162,6 +204,11 @@ public sealed class ElasticsearchMetrics : IDisposable
 	public void RecordPermanentFailure(string operationType, string errorType, string? indexName = null)
 	{
 		ThrowIfDisposed();
+
+		if (_permanentFailureCounter is null)
+		{
+			return;
+		}
 
 		var tags = CreatePermanentFailureTags(operationType, errorType, indexName);
 		_permanentFailureCounter.Add(1, tags);
@@ -314,15 +361,21 @@ public sealed class ElasticsearchMetrics : IDisposable
 				return;
 			}
 
+			if (!_metrics._enabled)
+			{
+				_completed = true;
+				return;
+			}
+
 			var duration = (DateTimeOffset.UtcNow - _startTime).TotalMilliseconds;
 			var tags = CreateCompletionTags("success");
 
-			_metrics._operationCounter.Add(1, tags);
-			_metrics._operationDuration.Record(duration, tags);
+			_metrics._operationCounter?.Add(1, tags);
+			_metrics._operationDuration?.Record(duration, tags);
 
 			if (documentCount is > 0)
 			{
-				_metrics._documentCounter.Record(documentCount.Value, tags);
+				_metrics._documentCounter?.Record(documentCount.Value, tags);
 			}
 
 			_completed = true;
@@ -340,15 +393,21 @@ public sealed class ElasticsearchMetrics : IDisposable
 				return;
 			}
 
+			if (!_metrics._enabled)
+			{
+				_completed = true;
+				return;
+			}
+
 			var duration = (DateTimeOffset.UtcNow - _startTime).TotalMilliseconds;
 			var tags = CreateCompletionTags("failure", errorType);
 
-			_metrics._operationCounter.Add(1, tags);
-			_metrics._operationDuration.Record(duration, tags);
+			_metrics._operationCounter?.Add(1, tags);
+			_metrics._operationDuration?.Record(duration, tags);
 
 			if (documentCount is > 0)
 			{
-				_metrics._documentCounter.Record(documentCount.Value, tags);
+				_metrics._documentCounter?.Record(documentCount.Value, tags);
 			}
 
 			_completed = true;
@@ -366,7 +425,7 @@ public sealed class ElasticsearchMetrics : IDisposable
 				}
 
 				// Decrement active operations counter
-				_metrics._activeOperationsCounter.Add(-1, _baseTags);
+				_metrics._activeOperationsCounter?.Add(-1, _baseTags);
 				_disposed = true;
 			}
 		}

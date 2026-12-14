@@ -31,6 +31,11 @@ namespace Excalibur.Dispatch.Tests.Configuration;
 [Trait("Component", "Configuration")]
 public sealed class AddDispatchConfigureMiddlewareWiringShould
 {
+	public AddDispatchConfigureMiddlewareWiringShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<OrderedTestCommand, OrderedTestCommandHandler>();
+	}
+
 	[Fact]
 	public async Task RejectOutOfOrderMessage_WhenOrderingValidationRegisteredViaDI_AndComposedThroughAddDispatchConfigure()
 	{

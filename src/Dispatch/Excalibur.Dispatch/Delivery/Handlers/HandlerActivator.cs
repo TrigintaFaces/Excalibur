@@ -5,9 +5,9 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
-using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 using Excalibur.Dispatch.Messaging;
 
@@ -19,8 +19,8 @@ namespace Excalibur.Dispatch.Delivery.Handlers;
 /// Default handler activator that uses reflection to set context properties.
 /// </summary>
 /// <remarks>
-/// This implementation uses reflection which may not be fully AOT-compatible. For AOT scenarios, the source generator will provide an
-/// optimized implementation.
+/// Context binding prefers the context-aware interface, then registered setters, then preserved property metadata.
+/// Activation plans and property metadata are cached without generating code at runtime.
 /// </remarks>
 public sealed class HandlerActivator : IHandlerActivator
 {
@@ -55,8 +55,7 @@ public sealed class HandlerActivator : IHandlerActivator
 	/// Activates a handler and sets its context property if available.
 	/// </summary>
 	/// <remarks>
-	/// This method uses cached compiled delegates instead of reflection.
-	/// Property setters are compiled once at first access and cached for subsequent calls.
+	/// This method uses cached activation delegates and context-binding metadata.
 	/// In AOT scenarios, the source generator registers context setters into <see cref="HandlerActivatorRegistry"/>.
 	/// </remarks>
 	[MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -70,28 +69,9 @@ public sealed class HandlerActivator : IHandlerActivator
 		ArgumentNullException.ThrowIfNull(context);
 		ArgumentNullException.ThrowIfNull(provider);
 
-		if (!RuntimeFeature.IsDynamicCodeSupported)
-		{
-			ThrowForAotWithoutDynamicCode(handlerType);
-		}
-
 		// Activation plan captures service resolution path + context setting strategy once per handler type.
 		var activationPlan = GetOrCreateActivationPlan(handlerType);
 		return activationPlan(provider, context);
-	}
-
-	/// <summary>
-	/// Throws <see cref="InvalidOperationException"/> when this expression-compiling activator is reached in an
-	/// environment that does not support runtime code generation.
-	/// </summary>
-	[DoesNotReturn]
-	private static void ThrowForAotWithoutDynamicCode(Type handlerType)
-	{
-		throw new InvalidOperationException(
-			$"HandlerActivator cannot activate handler '{handlerType.Name}' because this application does not support " +
-			"runtime code generation, and this activator compiles expressions. " +
-			$"Register {nameof(AotHandlerActivator)} as IHandlerActivator before calling AddDispatch, " +
-			"or register a custom IHandlerActivator that does not require dynamic code.");
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -360,8 +340,7 @@ public sealed class HandlerActivator : IHandlerActivator
 	}
 
 	/// <summary>
-	/// Gets or creates a compiled context setter delegate for the specified handler type.
-	/// Uses expression compilation to avoid per-call reflection overhead.
+	/// Gets or creates a context setter backed by preserved property metadata.
 	/// </summary>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	private static Action<object, IMessageContext>? GetOrCreateContextSetter(
@@ -387,37 +366,16 @@ public sealed class HandlerActivator : IHandlerActivator
 	}
 
 	/// <summary>
-	/// Creates a compiled setter delegate and caches it.
+	/// Creates a property setter delegate and caches it.
 	/// </summary>
 	private static Action<object, IMessageContext>? CreateAndCacheSetter(
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
 		Type handlerType)
 	{
-		PropertyInfo? contextProperty = null;
-		var properties = handlerType.GetProperties();
-		foreach (var property in properties)
-		{
-			var setMethod = property.SetMethod;
-			if (setMethod is null)
-			{
-				continue;
-			}
-
-			// Context injection only applies to writable instance properties.
-			// Static IMessageContext properties (used by some tests/diagnostics handlers)
-			// are not handler context targets and cannot be bound from an instance setter plan.
-			if (!setMethod.IsStatic &&
-				property.GetIndexParameters().Length == 0 &&
-				property.PropertyType == typeof(IMessageContext))
-			{
-				contextProperty = property;
-				break;
-			}
-		}
-
+		var contextProperty = ContextPropertyLookup.Find(handlerType);
 		var setter = contextProperty is null
 			? null
-			: CompilePropertySetter(handlerType, contextProperty);
+			: CreatePropertySetter(contextProperty);
 
 		lock (_cacheLock)
 		{
@@ -456,21 +414,21 @@ public sealed class HandlerActivator : IHandlerActivator
 	}
 
 	/// <summary>
-	/// Compiles an expression tree to a delegate for setting the context property.
-	/// This avoids reflection on every call.
+	/// Binds preserved property metadata without generating runtime code.
 	/// </summary>
-	private static Action<object, IMessageContext> CompilePropertySetter(Type handlerType, PropertyInfo property)
+	private static Action<object, IMessageContext> CreatePropertySetter(PropertyInfo property)
 	{
-		// Build expression: (object handler, IMessageContext context) => ((HandlerType)handler).Property = context
-		var handlerParam = Expression.Parameter(typeof(object), "handler");
-		var contextParam = Expression.Parameter(typeof(IMessageContext), "context");
-
-		var castHandler = Expression.Convert(handlerParam, handlerType);
-		var propertyAccess = Expression.Property(castHandler, property);
-		var assign = Expression.Assign(propertyAccess, contextParam);
-
-		var lambda = Expression.Lambda<Action<object, IMessageContext>>(assign, handlerParam, contextParam);
-		return lambda.Compile();
+		return (handler, context) =>
+		{
+			try
+			{
+				property.SetValue(handler, context);
+			}
+			catch (TargetInvocationException exception) when (exception.InnerException is not null)
+			{
+				ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
+			}
+		};
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -555,7 +513,10 @@ public sealed class HandlerActivator : IHandlerActivator
 	/// <remarks>
 	/// Building an activation plan ahead of first use reflects over the handler's constructors and
 	/// properties, so the types must survive trimming. Skip this call on a trimmed or natively compiled
-	/// application; the plans it warms are only ever used where runtime code generation is available.
+	/// application unless that metadata is explicitly preserved. Dispatch's property-binding fallback does
+	/// not compile expressions. Constructor factory creation is delegated to <see cref="ActivatorUtilities"/>,
+	/// which can compile expressions on JIT runtimes and uses a reflection-based factory when dynamic code
+	/// is not compiled.
 	/// </remarks>
 	[RequiresUnreferencedCode(
 		"Builds activation plans ahead of use, reflecting over each handler's constructors and properties, which trimming may remove.")]

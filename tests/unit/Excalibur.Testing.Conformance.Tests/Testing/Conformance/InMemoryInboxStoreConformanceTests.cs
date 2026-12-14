@@ -268,6 +268,18 @@ public sealed class InMemoryInboxStoreConformanceTests : InboxStoreConformanceTe
 		ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
 
 	[Fact]
+	public Task RetryAdmission_MustNotRecreateAnAbsentEntry_Test() => RetryAdmission_MustNotRecreateAnAbsentEntry();
+
+	[Fact]
+	public Task RetryAdmission_MustUseCurrentRetryState_Test() => RetryAdmission_MustUseCurrentRetryState();
+
+	[Fact]
+	public Task RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts_Test() => RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts();
+
+	[Fact]
+	public Task RetryFailure_MustRespectBackoffCapability_Test() => RetryFailure_MustRespectBackoffCapability();
+
+	[Fact]
 	public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() =>
 		FailedEntry_MustBeReAdmittedByTheLeasePath();
 
@@ -278,6 +290,19 @@ public sealed class InMemoryInboxStoreConformanceTests : InboxStoreConformanceTe
 	[Fact]
 	public Task FailedEntry_MustNotBeReadmittedByTheClaimPath_Test() =>
 		FailedEntry_MustNotBeReadmittedByTheClaimPath();
+
+	// Wired, and it reports UNVERIFIED BY CONSTRUCTION here rather than passing. On this store every
+	// writer of Failed clears the lease term, so the live-term state the arm needs is not constructible:
+	// the TryMarkFailedPreservingTheLeaseAsync hook returns false and the arm declares the absence of a
+	// code path instead of asserting over a state it never built. The guarantee doc binds the arm to the
+	// four providers where the state IS constructible (SqlServer, Oracle, DynamoDB, Firestore).
+	//
+	// It is wired anyway, deliberately: the kit's wiring guard counts arms exposed to the runner, and an
+	// arm left unwired because "it cannot apply here" is indistinguishable from one forgotten. Declaring
+	// it keeps the absence VISIBLE and keeps the count honest.
+	[Fact]
+	public Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath_Test() =>
+		FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath();
 
 	// The mark-failed outcome arms. These arrived with the InboxMarkFailedOutcome contract change and were
 	// wired into the nine PROVIDER suites, every one of which needs a real container or emulator. This suite
@@ -326,4 +351,19 @@ public sealed class InMemoryInboxStoreConformanceTests : InboxStoreConformanceTe
 	public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
 
 	#endregion
+	[Fact]
+	public Task RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged_Test() => RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged();
+
+	[Fact]
+	public Task RecoveryDisposition_MustBindAdministrativeTenantAndCount_Test() => RecoveryDisposition_MustBindAdministrativeTenantAndCount();
+
+	[Fact]
+	public Task RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership_Test() => RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership();
+
+	[Fact]
+	public Task RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart_Test() => RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart();
+
+	[Fact]
+	public Task RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation_Test() => RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation();
+
 }

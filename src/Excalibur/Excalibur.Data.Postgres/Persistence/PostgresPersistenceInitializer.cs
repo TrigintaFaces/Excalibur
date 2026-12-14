@@ -4,21 +4,25 @@
 
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Excalibur.Data.Postgres.Persistence;
 
 /// <summary>
 /// Hosted service to initialize the Postgres persistence provider on startup.
 /// </summary>
+/// <remarks>
+/// No longer takes <c>IOptions&lt;PostgresPersistenceOptions&gt;</c>. It passed that value to
+/// <c>InitializeAsync</c>, and because it resolved the options from DI it handed the provider the SAME
+/// instance the provider's own constructor had been given — which the provider then compared by
+/// reference and skipped. It was the only caller in the repository that supplied options to that
+/// parameter, and it supplied the one value that made it a no-op.
+/// </remarks>
 internal sealed class PostgresPersistenceInitializer(
 	PostgresPersistenceProvider provider,
-	IOptions<PostgresPersistenceOptions> options,
 	ILogger<PostgresPersistenceInitializer> logger)
 	: IHostedService
 {
 	private readonly PostgresPersistenceProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));
-	private readonly IOptions<PostgresPersistenceOptions> _options = options ?? throw new ArgumentNullException(nameof(options));
 	private readonly ILogger<PostgresPersistenceInitializer> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
 	/// <inheritdoc/>
@@ -27,9 +31,7 @@ internal sealed class PostgresPersistenceInitializer(
 		try
 		{
 			_logger.LogInformation("Initializing Postgres persistence provider");
-#pragma warning disable IL2026, IL3050 // Serialization/reflection inherently not AOT-safe
-			await _provider.InitializeAsync(_options.Value, cancellationToken).ConfigureAwait(false);
-#pragma warning restore IL2026, IL3050
+			await _provider.InitializeAsync(cancellationToken).ConfigureAwait(false);
 			_logger.LogInformation("Postgres persistence provider initialized successfully");
 		}
 		catch (Exception ex)

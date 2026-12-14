@@ -40,20 +40,40 @@ This checklist provides a step-by-step guide for FedRAMP certification preparati
 
 | Control | Title | Framework Status | Consumer Action | Evidence Location |
 |---------|-------|------------------|-----------------|-------------------|
-| **AC-3** | Access Enforcement | ✅ SATISFIED | Inherit `[RequirePermission]` | [Attribute-based authorization](../../advanced/security.md#requirepermission-attribute) |
-| **AC-6** | Least Privilege | ✅ SATISFIED | Inherit RBAC | [Role-based authorization](../../advanced/security.md#role-based-authorization) |
-| **AU-2** | Audit Events | ⚠️ PARTIAL | Inherit the `IAuditLogger` API and event taxonomy. Nothing is audited automatically: you choose the events, call `IAuditLogger` at each point, and review the list periodically | [Audit event types](../../security/audit-logging.md#event-types) |
-| **AU-3** | Content of Audit Records | ✅ SATISFIED | Inherit audit schema | [Audit event properties](../../security/audit-logging.md#event-properties) |
-| **AU-9** | Protection of Audit Information | ⚠️ PARTIAL | Inherit tamper-EVIDENCE: a hash chain that detects modification after the fact. Immutability is NOT provided — store audit records where the application cannot update or delete them, and restrict access yourself | [Hash chain integrity](../../security/audit-logging.md#hash-chain-integrity) |
-| **IA-5** | Authenticator Management | ⚠️ PARTIAL | Inherit Argon2id hashing of stored passwords. Issuance, distribution, revocation on compromise and MFA are yours | [Password hashing](../../advanced/security.md#password-hashing) |
-| **SC-8** | Transmission Confidentiality | ⚠️ PARTIAL | Inherit TLS-required message transports (`TransportSecurityOptions.RequireTls` defaults to `true`). Your HTTP host's TLS is yours to configure | [Transport encryption](../../advanced/security.md#transport-encryption) |
-| **SC-13** | Cryptographic Protection | ✅ SATISFIED | Inherit `IEncryptionProvider` | [AES-256-GCM encryption](../../security/encryption-architecture.md#aes-256-gcm-encryption) |
-| **SC-28** | Protection of Information at Rest | ⚠️ PARTIAL | Inherit field encryption for `[PersonalData]` — ONLY in the event, inbox, outbox and projection stores once encryption is registered. Elsewhere the attribute encrypts nothing | [Field-level encryption](../../security/encryption-architecture.md#personaldata-attribute) |
-| **SI-4** | System Monitoring | ⚠️ PARTIAL | Inherit OpenTelemetry traces and metrics. The framework detects no attacks; detection and alerting are yours | [OpenTelemetry](../../observability/index.md#opentelemetry) |
-| **SI-7** | Software Integrity | ⚠️ PARTIAL | Inherit SBOM + dependency scanning; packages are NOT author-signed — they carry only NuGet.org's repository signature, which does not attest publisher provenance | [SBOM generation](../fedramp/CM-8-SBOM.md#sbom-generation) |
-| **PM-11** | Mission/Business Process Definition | ⚠️ PARTIAL | Define your own mission/business processes and their security risk | N/A (business process) |
-| **SA-15** | Development Process | ⚠️ PARTIAL | The framework's own CI/CD is supplier evidence only. SA-15 is about YOUR development process | [Development process (SA-15)](../fedramp/README.md#development-process-sa-15) |
-| **CM-8** | Component Inventory | ⚠️ PARTIAL | The framework's SBOM covers its own packages only — one entry in your inventory, not the inventory | [Component inventory (CM-8)](../fedramp/CM-8-SBOM.md) |
+| **AC-3** | Access Enforcement | **MECHANISM** | Inherit `[RequirePermission]` | [Attribute-based authorization](../../advanced/security.md#requirepermission-attribute) |
+| **AC-6** | Least Privilege | **MECHANISM** | Inherit RBAC | [Role-based authorization](../../advanced/security.md#role-based-authorization) |
+| **AU-2** | Audit Events | **CONSUMER** | Inherit the `IAuditLogger` API and event taxonomy. Nothing is audited automatically: you choose the events, call `IAuditLogger` at each point, and review the list periodically | [Audit event types](../../security/audit-logging.md#event-types) |
+| **AU-3** | Content of Audit Records | **MECHANISM** | Inherit audit schema | [Audit event properties](../../security/audit-logging.md#event-properties) |
+| **AU-9** | Protection of Audit Information | **CONSUMER** | Inherit tamper-EVIDENCE: a hash chain that detects modification after the fact. Immutability is NOT provided — store audit records where the application cannot update or delete them, and restrict access yourself | [Hash chain integrity](../../security/audit-logging.md#hash-chain-integrity) |
+| **IA-5** | Authenticator Management | **CONSUMER** | Inherit Argon2id hashing of stored passwords. Issuance, distribution, revocation on compromise and MFA are yours | [Password hashing](../../advanced/security.md#password-hashing) |
+| **SC-8** | Transmission Confidentiality | **CONSUMER** | Inherit TLS-required message transports (`TransportSecurityOptions.RequireTls` defaults to `true`). Your HTTP host's TLS is yours to configure | [Transport encryption](../../advanced/security.md#transport-encryption) |
+| **SC-13** | Cryptographic Protection | **MECHANISM** | Inherit `IEncryptionProvider` | [AES-256-GCM encryption](../../security/encryption-architecture.md#aes-256-gcm-encryption) |
+| **SC-28** | Protection of Information at Rest | **CONSUMER** | Inherit field encryption for `[PersonalData]` — ONLY in the event, inbox, outbox and projection stores once encryption is registered. Elsewhere the attribute encrypts nothing | [Field-level encryption](../../security/encryption-architecture.md#personaldata-attribute) |
+| **SI-4** | System Monitoring | **CONSUMER** | Inherit OpenTelemetry traces and metrics. The framework detects no attacks; detection and alerting are yours | [OpenTelemetry](../../observability/index.md#opentelemetry) |
+| **SI-7** | Software Integrity | **CONSUMER** | Inherit SBOM + dependency scanning; packages are NOT author-signed — they carry only NuGet.org's repository signature, which does not attest publisher provenance | [SBOM generation](../fedramp/CM-8-SBOM.md#sbom-generation) |
+| **PM-11** | Mission/Business Process Definition | **CONSUMER** | Define your own mission/business processes and their security risk | N/A (business process) |
+| **SA-15** | Development Process | **CONSUMER** | The framework's own CI/CD is supplier evidence only. SA-15 is about YOUR development process | [Development process (SA-15)](../fedramp/README.md#development-process-sa-15) |
+| **CM-8** | Component Inventory | **CONSUMER** | The framework's SBOM covers its own packages only — one entry in your inventory, not the inventory | [Component inventory (CM-8)](../fedramp/CM-8-SBOM.md) |
+
+**Legend:**
+- **MECHANISM**: Framework provides technical implementation
+- **CONSUMER**: Framework provides tools, consumer configures business processes
+
+:::caution These marks are defined on THIS page only
+
+The four compliance checklists in this directory make **different** claims, so each uses its own mark
+rather than a shared symbol: `MECHANISM` here and in the GDPR checklist, `IMPLEMENTED` in the HIPAA
+checklist, and `VALIDATION` in the SOC 2 checklist, which is the weakest of the three. The mark names what
+it claims, so a mark copied out of one of these tables into an evidence package still carries its meaning.
+
+**No mark on any of these pages means a control has been assessed as met.** A FedRAMP control is assessed
+by a 3PAO against your system, never by this table; what the framework supplies is supplier evidence that
+feeds your own control implementation statement.
+
+**If you are assembling evidence, read the legend on the page you took the mark from**, and read the
+per-control row rather than the summary count — the rows carry the consumer action that the mark does not.
+
+:::
 
 **Status:** 4 satisfied (AC-3, AC-6, AU-3, SC-13), 10 partial (AU-2, AU-9, IA-5, SC-8, SC-28, SI-4, SI-7, PM-11, SA-15, CM-8)
 
@@ -523,8 +543,10 @@ public class User
 The information system protects the confidentiality and integrity of information at rest.
 
 **Framework Implementation:**
-- Field-level encryption via `[PersonalData]` attribute
-- Transparent encryption/decryption in data access layer
+- Field-level encryption of `[PersonalData]` properties **by the stores that honour the annotation**, on a
+  record that also carries `[DataSubjectId]`, once crypto-shredding is registered. The annotation is a
+  classification: on its own, and on any write your own code performs, it encrypts nothing.
+- Transparent encryption/decryption for data passing through those stores
 - Integration with `IEncryptionProvider`
 
 **Consumer Checklist:**

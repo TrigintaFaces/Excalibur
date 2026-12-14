@@ -172,7 +172,7 @@ public sealed class AwsSqsTransportReceiverIntegrationShould
 				(await receiver.ReceiveAsync(1, bounded.Token).ConfigureAwait(false)).SingleOrDefault(),
 				TimeSpan.FromSeconds(5), cancellationToken: bounded.Token).ConfigureAwait(false);
 			received.ShouldNotBeNull();
-			received.Id.ShouldBe(sent.MessageId);
+			received.DeliveryId.ShouldBe(sent.MessageId);
 
 			await receiver.RejectAsync(received, "poison", requeue: false, bounded.Token).ConfigureAwait(false);
 
@@ -367,7 +367,7 @@ public sealed class AwsSqsTransportReceiverIntegrationShould
 				(await receiver.ReceiveAsync(1, bounded.Token).ConfigureAwait(false)).SingleOrDefault(),
 				TimeSpan.FromSeconds(5), cancellationToken: bounded.Token).ConfigureAwait(false);
 			received.ShouldNotBeNull();
-			received.Id.ShouldBe(sent.MessageId);
+			received.DeliveryId.ShouldBe(sent.MessageId);
 			received.Source.ShouldBe(queueUrl);
 			Encoding.UTF8.GetString(received.Body.Span).ShouldBe(body);
 

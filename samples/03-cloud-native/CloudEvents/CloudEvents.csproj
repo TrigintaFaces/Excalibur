@@ -12,5 +12,8 @@
   <ItemGroup>
     <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <!-- CloudEvents ships as its own package, so a consumer installs it explicitly:
+         dotnet add package Excalibur.Dispatch.CloudEvents -->
+    <ProjectReference Include="$(DispatchSourceRoot)Excalibur.Dispatch.CloudEvents\Excalibur.Dispatch.CloudEvents.csproj" />
   </ItemGroup>
 </Project>

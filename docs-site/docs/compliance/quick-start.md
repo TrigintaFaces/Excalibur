@@ -473,22 +473,42 @@ at some past moment, and only your run evidences your control.
 ### 4.2 Manual Verification
 
 **Test Encryption:**
+
+:::warning Read this before you verify, or you will verify the wrong thing
+`[PersonalData]` is a **classification**. It encrypts nothing by itself, and it does not encrypt a type
+you persist with your own code — a `Patients` table you write to through your own repository, Dapper, or
+any other data access holds **plaintext**, whatever the annotation says. The annotated property is
+encrypted at rest when it travels on an **event written through the event store with crypto-shredding
+registered**, keyed to the subject named by `[DataSubjectId]`. So verify on an event stream, not on your
+own table.
+:::
+
 ```csharp
-// Create a patient with encrypted fields
-var patient = new Patient
+// The type under test is an EVENT, and the host registered crypto-shredding for event sourcing.
+// The subject id names the key the annotated properties are encrypted under.
+// Derive from DomainEvent rather than implementing IDomainEvent directly: the base supplies EventId,
+// OccurredAt and Metadata, which the interface requires and which an event must not invent itself.
+public sealed record PatientAdmitted : DomainEvent
 {
-    Id = Guid.NewGuid(),
-    FirstName = "John",
-    LastName = "Doe",
-    SSN = "123-45-6789"
-};
+    [DataSubjectId]
+    public Guid PatientId { get; init; }
 
-await _repository.SaveAsync(patient);
+    [PersonalData]
+    public string FirstName { get; init; } = string.Empty;
+}
 
-// Inspect database - should see encrypted values
-// SELECT FirstName FROM Patients WHERE Id = '...'
-// Result: "AQIDBAUGBwgJCgsMDQ4PEA==" (Base64 ciphertext)
+await _eventStore.AppendAsync(
+    streamId, [new PatientAdmitted { PatientId = id, FirstName = "John" }], expectedVersion, ct);
+
+// Inspect the RAW stored event payload, not the model you read back -- reading it back decrypts it,
+// so a round-trip assertion passes whether or not anything was encrypted.
+// Result: FirstName appears as Base64 ciphertext, and destroying the subject's key makes it
+// permanently unreadable.
 ```
+
+To check your own tables instead, there is nothing to check: the framework never saw that write. Either
+route the data through a store that encrypts, or encrypt it yourself and treat the annotation as the
+record of what is personal rather than of what is protected.
 
 **Test Audit Logging:**
 ```csharp
@@ -614,25 +634,33 @@ builder.Services.AddSqlServerAuditStore(options =>
 });
 ```
 
-### 2. Forgetting to Annotate Sensitive Fields
+### 2. Expecting the Annotation to Encrypt
 
-**Problem:** Personal data not encrypted because `[PersonalData]` attribute is missing.
+**Problem:** A field is annotated `[PersonalData]`, the host believes it is encrypted at rest, and it is
+plaintext. This is the most expensive mistake on this page, because the annotation compiles, reads as
+active, and reports nothing.
 
-**Solution:** Audit all domain models and annotate sensitive fields:
+**Solution:** Annotate for classification — erasure scope, masking and retention all read it — and then
+separately choose the component that protects the data:
+
 ```csharp
-// ❌ WRONG (No encryption)
-public class Patient
-{
-    public string SSN { get; set; }  // Stored in plaintext!
-}
-
-// ✅ CORRECT (Encrypted at rest)
+// Classification only. Erasure, masking and retention read this. NOTHING here encrypts.
 public class Patient
 {
     [PersonalData]
-    public string SSN { get; set; }
+    public string SSN { get; set; } = string.Empty;
 }
 ```
+
+| To get encryption at rest for | Register |
+|---|---|
+| annotated properties on an **event**, keyed per data subject | crypto-shredding for event sourcing; the event store honours `[PersonalData]` |
+| the whole **inbox / outbox / snapshot** payload, under one configured key | crypto-shredding; note that destroying a subject's key does **not** make these copies unreadable |
+| selected **projection** properties | `AddProjectionEncryption<TProjection>()`, and mark them `[EncryptedField]` or `[Sensitive]` — `[PersonalData]` alone is stored in the clear there |
+| anything **you** persist with your own code | nothing in this framework; encrypt it yourself |
+
+Saga state, dead-letter stores, scheduled messages, cached results, claim-check payloads, audit events and
+messages sent to a broker are not encrypted by this annotation either.
 
 ### 3. Not Running Conformance Tests
 
@@ -674,11 +702,20 @@ dotnet test --filter "FullyQualifiedName~Conformance" --blame-hang-timeout 10m -
 
 **Symptom:** Data is not encrypted in database.
 
-**Check:**
-1. Is `[PersonalData]` attribute applied to field?
-2. Is `IEncryptionProvider` registered in DI?
-3. Is encryption middleware configured?
-4. Check logs for encryption errors
+**Check, in this order — the first question is the one that is usually wrong:**
+
+1. **Is this write a path that encrypts at all?** An annotated property is encrypted on an event written
+   through the event store with crypto-shredding registered. If your own code wrote the row, nothing in
+   this framework saw it and nothing was encrypted. No amount of registration changes that.
+2. Is crypto-shredding registered for event sourcing, and is `IEncryptionProvider` registered?
+3. Is the property a readable **and writable** `string` or `byte[]`, and does the type carry a
+   `[DataSubjectId]` member? A property the encryption path cannot act on is refused at start-up for a
+   registered event type, and again at the write, naming the type and the property — so check for that
+   refusal rather than for silence.
+4. For a projection, was `AddProjectionEncryption<TProjection>()` called and the property marked
+   `[EncryptedField]` or `[Sensitive]`? `[PersonalData]` alone is stored in the clear there.
+5. Are you inspecting the **raw stored bytes**? Reading the model back decrypts it, so a round-trip
+   check passes whether or not anything was encrypted.
 
 ### Audit Logs Not Persisting
 
@@ -738,7 +775,9 @@ Before proceeding to full certification, verify:
 
 - [ ] Installed required NuGet packages
 - [ ] Configured access control (ASP.NET Core authorization policies)
-- [ ] Configured encryption (`AddEncryption()` or `AddDevEncryption()` + `[PersonalData]`)
+- [ ] Configured encryption (`AddEncryption()` or `AddDevEncryption()`), and confirmed on the raw stored
+      bytes that the writes you care about actually travel a path that encrypts — `[PersonalData]` marks
+      what is personal, not what is protected
 - [ ] Configured audit logging (`IAuditStore` via `AddAuditLogging()` or `AddSqlServerAuditStore()`)
 - [ ] Configured GDPR erasure (`IErasureService`) - if applicable
 - [ ] Configured SOC 2 validation - if applicable

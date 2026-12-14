@@ -12,6 +12,25 @@ The table identifies known constraints; it is not certification that every path 
 
 For setup instructions and source generator usage, see the [Native AOT Guide](native-aot.md).
 
+## What Native AOT costs
+
+This page answers *which packages publish cleanly*. For *what it costs*, the figures are measured and
+published on the [benchmark results page](../performance/competitor-comparison.md#native-aot-dispatch-cost-startup-and-size).
+In summary, on the machines and dates stated there:
+
+| Measured | Native AOT | JIT |
+|---|---:|---:|
+| Mean per typed query dispatch (25 Nov 2026) | 293–332 ns | 2,280–2,995 ns (cold process) |
+| Bytes allocated per dispatch | 264 | 264 |
+| `Main` to first completed dispatch | 3.5–6.9 ms | 173–365 ms |
+| Minimal app executable (24 Nov 2026) | 6.7 MB, self-contained | 4 MB plus the shared runtime |
+| Process start to first dispatch, minimal app | median 78 ms | median 437 ms |
+
+Both rows come from single-machine Windows x64 observations, with provenance, commands and caveats on
+that page — read them there before quoting a number. They are not guarantees, and no Native AOT
+comparison against another messaging framework exists, because the peers cannot be published
+ahead-of-time.
+
 ---
 
 ## How to Read This Matrix
@@ -443,6 +462,33 @@ annotations and internal suppressions. They are not native execution certificate
 | `Excalibur.Dispatch.AspNetCore` | Warns you | Annotated declarations include `DispatchAspNetCoreServiceCollectionExtensions.AddDispatchAspNetCore`. Other paths still require their own trim/AOT validation. |
 
 ---
+
+## Wiring a registered resolver into a provider's options
+
+A provider that serializes event payloads needs an `IJsonTypeInfoResolver` to do it without reflection.
+Registering the resolver in the container is not enough on its own — the provider reads it from *its own*
+options, so the two have to be connected. `UseRegisteredEventTypeInfoResolver` is that connection:
+
+```csharp
+services.AddOptions<MyProviderOptions>()
+    .UseRegisteredEventTypeInfoResolver(
+        static o => o.EventTypeInfoResolver,              // read: has one already been set?
+        static (o, r) => o.EventTypeInfoResolver = r);    // write: adopt the registered one
+```
+
+The two delegates are the whole contract. The getter lets the method see whether you already configured a
+resolver explicitly, so **an explicit choice is never overwritten**; the setter is used only when you did
+not make one, in which case the resolver registered in the container is adopted. That is why it is a pair
+of accessors rather than a single assignment.
+
+**You rarely call this yourself.** The shipped provider registrations already do — for example the SQL
+Server event-sourcing registration calls it for its own options. Reach for it when you are writing your
+own provider's `Add*`/`Use*` method and want it to behave like the in-box ones: pick up a
+source-generated resolver when the host registered one, and leave an explicitly configured resolver alone.
+
+If nothing registers a resolver and nothing sets one on the options, the provider has no metadata to
+serialize with — under a trimmed or ahead-of-time publish that is the failure this page exists to help you
+avoid, so prefer wiring it at registration over discovering it at run time.
 
 ## Related Documentation
 

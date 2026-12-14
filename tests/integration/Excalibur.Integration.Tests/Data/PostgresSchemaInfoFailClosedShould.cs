@@ -46,7 +46,7 @@ public sealed class PostgresSchemaInfoFailClosedShould
 	{
 		// Arrange
 		using var provider = CreateInitializedProvider(out var options);
-		await provider.InitializeAsync(options, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 
 		// Act + Assert — an absent table must fail closed, not return a success-shaped dictionary.
 		// RED on the pre-fix impl (which set schemaInfo["error"] and returned normally, no throw).
@@ -61,7 +61,7 @@ public sealed class PostgresSchemaInfoFailClosedShould
 		// Arrange
 		const string tableName = "rkyos3_liveness_probe";
 		using var provider = CreateInitializedProvider(out var options);
-		await provider.InitializeAsync(options, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 
 		ExecuteNonQuery(provider, $"CREATE TABLE IF NOT EXISTS {tableName} (id integer PRIMARY KEY, name text)");
 		try
@@ -101,7 +101,7 @@ public sealed class PostgresSchemaInfoFailClosedShould
 		// string per call, so the next read fails at connect time. A distinct host means a distinct
 		// connection pool, so nothing this arm does can disturb another test's pooled connections.
 		using var provider = CreateInitializedProvider(out var options);
-		await provider.InitializeAsync(options, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 
 		options.ConnectionString =
 			"Host=127.0.0.1;Port=1;Database=nope;Username=nope;Password=nope;Timeout=1;Command Timeout=1";

@@ -109,7 +109,7 @@ behaviour is yours to add, either by naming middleware on a pipeline or by selec
 declares some.
 
 This is deliberate, and it follows the rule ASP.NET Core uses: a registration call seats
-*infrastructure*, never *behaviour*. Two things drove it. The first is the reported historical configuration differences: the migration fixture reported about
+*infrastructure*, never *behaviour*. Two things drove it. The first is the reported historical configuration differences, **recorded in the September 2026 epoch** — the same epoch the [MediatR migration figures](../migration/from-mediatr.md) preserve, and two benchmark generations behind the December 2026 figures quoted later on this page: the migration fixture reported about
 **1,760 ns and 1,720 B per dispatch** between the four-middleware and empty configurations, and
 **+346 ns and +448 B** for the configuration with a single semantically-inert stage.
 These observations do not isolate middleware cost, verify historical stage-execution parity, or establish current-source costs. The second reason is behavior: two of those four

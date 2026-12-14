@@ -108,7 +108,7 @@ public sealed class TransportReceiverConformanceEffectsShould
 	public async Task ObserveInMemoryCancellationAndIndependentBatchRecordingPolicy()
 	{
 		await using var receiver = new InMemoryTransportReceiver("batch-effects");
-		receiver.Enqueue(new TransportReceivedMessage { Id = "first" }, new TransportReceivedMessage { Id = "second" });
+		receiver.Enqueue(new TransportReceivedMessage { DeliveryId ="first" }, new TransportReceivedMessage { DeliveryId ="second" });
 		var messages = await receiver.ReceiveAsync(2, CancellationToken.None);
 		using var caller = new CancellationTokenSource();
 		caller.Cancel();

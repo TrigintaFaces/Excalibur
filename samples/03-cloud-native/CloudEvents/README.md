@@ -6,9 +6,22 @@ This sample demonstrates how **Excalibur.Dispatch** integrates with the [CNCF Cl
 
 [CloudEvents](https://github.com/cloudevents/spec) is a CNCF specification for describing event data in a common way. It provides a standard envelope format with attributes like `id`, `source`, `type`, `time`, and `specversion` so that events produced by different systems can be consumed uniformly.
 
+## Install
+
+CloudEvents ships as its own package, so a project that uses `Excalibur.Dispatch` only as an in-process
+mediator carries none of it:
+
+```bash
+dotnet add package Excalibur.Dispatch
+dotnet add package Excalibur.Dispatch.CloudEvents
+```
+
+A transport package that offers `UseCloudEvents()` brings it in transitively, so you do not need both
+lines when you already reference one of those.
+
 ## How Excalibur.Dispatch Supports CloudEvents
 
-Excalibur.Dispatch provides CloudEvents support at two levels:
+The `Excalibur.Dispatch.CloudEvents` package provides CloudEvents support at two levels:
 
 ### 1. Pipeline Middleware (`UseCloudEvents()`)
 

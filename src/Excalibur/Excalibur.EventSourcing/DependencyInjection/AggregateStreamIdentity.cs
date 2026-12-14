@@ -24,13 +24,15 @@ internal static class AggregateStreamIdentity
 			return;
 		}
 
-		if (MessageNameHelper.GetDeclaredName(typeof(TAggregate)) is null)
+		if (StreamNameAttribute.GetDeclaredName(typeof(TAggregate)) is null)
 		{
 			throw new InvalidOperationException(
-				$"Aggregate type '{typeof(TAggregate)}' declares no stream name. Add [MessageName(\"...\")] to "
+				$"Aggregate type '{typeof(TAggregate)}' declares no stream name. Add [StreamName(\"...\")] to "
 				+ $"'{typeof(TAggregate).Name}'. The name addresses the aggregate's stream in the event store, so it "
-				+ "must not change when the class is renamed or moved. Streams written before the name was required "
-				+ $"used the class name, so declare [MessageName(\"{typeof(TAggregate).Name}\")] to keep reading them.");
+				+ "must not change when the class is renamed or moved. [MessageName] does not name a stream: it "
+				+ "names a MESSAGE, and an aggregate is never dispatched or serialized as itself. If this type "
+				+ $"previously relied on [MessageName], carry the same value to [StreamName(\"...\")] so any stream "
+				+ "already written stays readable.");
 		}
 
 		if (typeof(TKey) != typeof(string) && !typeof(IFormattable).IsAssignableFrom(typeof(TKey)))
@@ -42,6 +44,22 @@ internal static class AggregateStreamIdentity
 				+ "the key's stable text from ToString(format, formatProvider).");
 		}
 	}
+
+	/// <summary>
+	/// Reports whether a type takes its stream category from the framework's aggregate base.
+	/// </summary>
+	/// <param name="type">The aggregate type.</param>
+	/// <returns>
+	/// <see langword="true"/> when the category comes from a declared attribute, so it is knowable from the
+	/// type alone; otherwise <see langword="false"/>, meaning the type implements the aggregate contracts
+	/// directly and supplies its own value per instance.
+	/// </returns>
+	/// <remarks>
+	/// Exposed so the repository applies the SAME rule this gate does. Two copies of "does the category
+	/// come from the attribute" would be free to drift, and the drift would be silent: the gate exempting a
+	/// type the repository then refused is exactly the contradiction this predicate exists to prevent.
+	/// </remarks>
+	internal static bool TakesCategoryFromAttribute(Type type) => DerivesFromAggregateRoot(type);
 
 	private static bool DerivesFromAggregateRoot(Type type)
 	{

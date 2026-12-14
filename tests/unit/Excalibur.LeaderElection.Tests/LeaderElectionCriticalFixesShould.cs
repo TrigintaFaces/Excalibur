@@ -4,6 +4,7 @@
 using System.Reflection;
 
 using Excalibur.Dispatch.LeaderElection.DependencyInjection;
+using Excalibur.LeaderElection.Postgres;
 using Excalibur.LeaderElection.Redis;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,8 +35,14 @@ public sealed class LeaderElectionCriticalFixesShould
 		var parameters = method.GetParameters();
 		parameters.Length.ShouldBe(3, "UpdateHealthAsync must have 3 params: isHealthy, metadata, cancellationToken");
 		parameters[0].ParameterType.ShouldBe(typeof(bool));
-		parameters[1].ParameterType.ShouldBe(typeof(IDictionary<string, string>));
+		parameters[1].ParameterType.ShouldBe(typeof(IReadOnlyDictionary<string, string>),
+			"metadata is read-only: every provider copies what it needs, so the mutable type advertised a licence none of them took");
 		parameters[2].ParameterType.ShouldBe(typeof(CancellationToken));
+
+		// The RETURN type is the point of the contract, not an incidental detail: a method that can decline
+		// to publish and returns a bare Task has made "declined" and "published" the same observation.
+		method.ReturnType.ShouldBe(typeof(Task<HealthUpdateOutcome>),
+			"UpdateHealthAsync must report whether the health report was actually published");
 
 		// Verify the CancellationToken parameter is NOT optional (no default value)
 		parameters[2].HasDefaultValue.ShouldBeFalse(
@@ -80,10 +87,16 @@ public sealed class LeaderElectionCriticalFixesShould
 	{
 		// Verify all IHealthBasedLeaderElection implementations have the 3-param UpdateHealthAsync
 		// Note: RedisLeaderElection only implements ILeaderElection, NOT IHealthBasedLeaderElection
+		//
+		// ALL FIVE, and Postgres was the one missing. This enumeration listed four for as long as the
+		// provider existed, which is the shape of the problem it was written to catch: a divergence in an
+		// unenumerated implementation is invisible to a check that samples the population. If a sixth
+		// health-based provider lands, it belongs here on the same day.
 		var implTypes = new[]
 		{
 			typeof(InMemoryLeaderElection),
 			typeof(SqlServerHealthBasedLeaderElection),
+			typeof(PostgresHealthBasedLeaderElection),
 			typeof(ConsulLeaderElection),
 			typeof(KubernetesLeaderElection),
 		};
@@ -95,10 +108,18 @@ public sealed class LeaderElectionCriticalFixesShould
 
 			var method = type.GetMethod("UpdateHealthAsync",
 				BindingFlags.Public | BindingFlags.Instance,
-				[typeof(bool), typeof(IDictionary<string, string>), typeof(CancellationToken)]);
+				[typeof(bool), typeof(IReadOnlyDictionary<string, string>), typeof(CancellationToken)]);
 
 			method.ShouldNotBeNull(
-				$"{type.Name} must implement UpdateHealthAsync(bool, IDictionary, CancellationToken)");
+				$"{type.Name} must implement UpdateHealthAsync(bool, IReadOnlyDictionary, CancellationToken)");
+
+			// The return type is the substitution property this interface kept losing: a provider that
+			// returns a bare Task cannot report that it declined, so "declined" and "published" arrive at
+			// the caller as the same observation. Asserted per implementation, not just on the interface,
+			// because an explicit interface implementation can satisfy the interface while the public
+			// method on the class keeps the old shape.
+			method.ReturnType.ShouldBe(typeof(Task<HealthUpdateOutcome>),
+				$"{type.Name}.UpdateHealthAsync must report whether the report was published");
 		}
 	}
 

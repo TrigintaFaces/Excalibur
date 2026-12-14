@@ -39,6 +39,7 @@ internal static partial class Program
 	{
 		Check(!RuntimeFeature.IsDynamicCodeSupported, "dynamic code must be disabled; run the published native executable");
 
+		await TheOneBlockCompositionIsWarningCleanAndDispatches();
 		await DispatchOnlyHostStartsWithoutAnEventSerializer();
 		await EventSourcedHostWithoutAnEventSerializerIsRefusedAtStart();
 		StreamingHandlersSurviveTheGeneratedRegistration();
@@ -97,6 +98,31 @@ internal static partial class Program
 		Check(masked.FullName?.Contains("Jane", StringComparison.Ordinal) == false, "a marked value is masked under Native AOT");
 		Check(masked.Address?.Street?.Contains("Elm", StringComparison.Ordinal) == false, "a marked nested value is masked under Native AOT");
 		Check(masked.Note == "mornings", "an unmarked value is kept under Native AOT");
+	}
+
+	/// <summary>
+	///     The composition we tell a consumer to write: one block through the Excalibur builder, handlers
+	///     registered by the source generator, nothing reflective. This project publishes with
+	///     ILLinkTreatWarningsAsErrors and TreatWarningsAsErrors, so the ARM IS THE BUILD -- a trim or AOT
+	///     diagnostic on this call fails the publish rather than printing a warning nobody reads.
+	/// </summary>
+	/// <remarks>
+	///     The bridge used to carry RequiresUnreferencedCode and RequiresDynamicCode unconditionally,
+	///     because its null-coalescing default was the entry-assembly scan. So the one composition that
+	///     reflects over nothing still received both diagnostics, and the AOT-safe path could not be made
+	///     warning-clean at all. A false positive on an AOT analyzer trains consumers to suppress it, and
+	///     a suppressed analyzer cannot report the real violations afterwards.
+	/// </remarks>
+	private static async Task TheOneBlockCompositionIsWarningCleanAndDispatches()
+	{
+		var builder = Host.CreateApplicationBuilder();
+		_ = builder.Services.AddExcalibur(x => x.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers()));
+		using var host = builder.Build();
+
+		await host.StartAsync();
+		var result = await host.Services.GetRequiredService<IDispatcher>().DispatchAsync(new Ping(), CancellationToken.None);
+		Check(result.Succeeded, $"one-block composition through the Excalibur builder dispatches: {result.ErrorMessage}");
+		await host.StopAsync();
 	}
 
 	private static async Task DispatchOnlyHostStartsWithoutAnEventSerializer()

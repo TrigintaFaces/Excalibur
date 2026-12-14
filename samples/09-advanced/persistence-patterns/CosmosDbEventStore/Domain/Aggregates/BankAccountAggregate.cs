@@ -35,7 +35,7 @@ public enum AccountStatus
 /// </list>
 /// </para>
 /// </remarks>
-[MessageName("BankAccountAggregate")]
+[StreamName("BankAccountAggregate")]
 public class BankAccountAggregate : AggregateRoot<Guid>
 {
 	/// <summary>

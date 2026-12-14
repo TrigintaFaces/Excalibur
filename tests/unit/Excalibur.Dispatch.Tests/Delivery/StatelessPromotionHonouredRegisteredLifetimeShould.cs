@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -202,6 +203,7 @@ public sealed class StatelessPromotionHonouredRegisteredLifetimeShould
 
 	private static ServiceProvider Build(bool autoPromote, ServiceLifetime handlerLifetime)
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<LifetimeProbeAction, LifetimeProbeHandler>();
 		IServiceCollection services = new ServiceCollection();
 		_ = services.AddLogging();
 

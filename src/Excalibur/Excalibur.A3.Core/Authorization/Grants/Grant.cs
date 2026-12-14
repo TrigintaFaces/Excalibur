@@ -21,7 +21,7 @@ namespace Excalibur.A3.Authorization.Grants;
 /// static factory methods for repository integration with event-sourced repositories.
 /// </para>
 /// </remarks>
-[MessageName("Grant")]
+[StreamName("Grant")]
 public sealed class Grant : AggregateRoot, IAggregateRoot<Grant, string>
 {
 	/// <summary>

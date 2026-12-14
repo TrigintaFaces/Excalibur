@@ -262,10 +262,13 @@ throw "Unexpected native stage $stage"
     $definitions=@(Get-ChildItem -LiteralPath $templatesRoot -Directory | Where-Object {Test-Path -LiteralPath (Join-Path $_.FullName '.template.config/template.json')} |
         ForEach-Object {[pscustomobject]@{TemplatePath=$_.FullName}})
     $roster=@(Get-TemplateVariants $definitions)
-    $expected=@{'dispatch-api'=24;'dispatch-worker'=24;'dispatch-minimal-api'=12;'dispatch-serverless'=18;'excalibur-ddd'=12;'excalibur-cqrs'=72;'excalibur-saga'=72;'excalibur-outbox'=72}
-    $matrix=$roster.Count -eq 306 -and @($roster | Group-Object ShortName).Count -eq $expected.Count
+    $expected=@{'dispatch-api'=24;'dispatch-worker'=24;'dispatch-minimal-api'=24;'dispatch-serverless'=18;'excalibur-ddd'=12;'excalibur-cqrs'=72;'excalibur-saga'=72;'excalibur-outbox'=24}
+    $matrix=$roster.Count -eq 270 -and @($roster | Group-Object ShortName).Count -eq $expected.Count
     foreach($group in @($roster|Group-Object ShortName)){$matrix=$matrix -and $expected.ContainsKey($group.Name) -and $group.Count -eq $expected[$group.Name]}
     $matrix=$matrix -and @($roster|Where-Object {$_.ShortName -eq 'dispatch-api' -and $_.Parameters.Transport -eq 'googlepubsub'}).Count -eq 4
+    $matrix=$matrix -and @($roster|Where-Object {$_.ShortName -eq 'dispatch-minimal-api' -and $_.Parameters.IncludeGrpc -ceq 'true'}).Count -eq 12
+    $matrix=$matrix -and @($roster|Where-Object {$_.ShortName -eq 'dispatch-minimal-api' -and $_.Parameters.IncludeGrpc -ceq 'false'}).Count -eq 12
+    $matrix=$matrix -and @($roster|Where-Object {$_.ShortName -eq 'excalibur-outbox' -and $_.Parameters.Database -cne 'sqlserver'}).Count -eq 0
     Write-Host "manifest matrix: $matrix (variants=$($roster.Count))"
     if(-not $matrix){$failed++}
     $install=@($ast.FindAll({param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-TemplateInstallation'},$true))[0].Extent.Text

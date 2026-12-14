@@ -167,6 +167,12 @@ public sealed class AutoSnapshotRegistrationShould
         return (ConfigurationRoot)new ConfigurationBuilder().AddInMemoryCollection(values).Build();
     }
 
+    // Declares the category explicitly, because the options these arms compose are KEYED by it and the
+    // repository looks them up under the same name. The fixture previously declared nothing and the
+    // registration fell back to the CLR name -- which keyed the options under "Order" while an aggregate
+    // declaring any other name read them under that other name, so every setting here was silently
+    // unreachable for the one configuration that matters. The fallback is gone; the name is declared.
+    [StreamName("Order")]
     private sealed class Order;
 
     private sealed class CountingCache : IOptionsMonitorCache<AutoSnapshotOptions>

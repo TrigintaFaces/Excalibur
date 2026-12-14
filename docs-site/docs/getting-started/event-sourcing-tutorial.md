@@ -113,13 +113,15 @@ public record OrderLineData(string ProductId, string ProductName, decimal Price,
 
 The aggregate is the consistency boundary. It validates commands, raises events, and applies them to update internal state via pattern matching.
 
+The aggregate carries `[MessageName]` too, for a different reason than the events do: it is the name of the aggregate's **stream** in the event store. It is required on any type deriving from `AggregateRoot<TKey>` — registering a repository for an aggregate that declares no name throws — and like an event name it is permanent, so renaming or moving the class never orphans the stored stream.
+
 ```csharp title="Domain/OrderAggregate.cs"
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 
 namespace OrderSystem;
 
-[MessageName("OrderAggregate")]
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
     private readonly List<OrderLineData> _lines = [];

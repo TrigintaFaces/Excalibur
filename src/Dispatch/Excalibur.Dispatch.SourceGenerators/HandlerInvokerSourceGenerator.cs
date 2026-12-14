@@ -6,7 +6,6 @@ using System.Collections.Immutable;
 using System.Text;
 
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
 
@@ -47,12 +46,11 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 	}
 
 	private static bool IsHandlerCandidate(SyntaxNode node) =>
-		node is ClassDeclarationSyntax { BaseList: not null } classDecl &&
-		!classDecl.Modifiers.Any(static m => m.IsKind(SyntaxKind.AbstractKeyword));
+		node is ClassDeclarationSyntax { BaseList: not null } or RecordDeclarationSyntax { BaseList: not null };
 
 	private static HandlerInfo? GetHandlerInfo(GeneratorSyntaxContext context)
 	{
-		if (context.SemanticModel.GetDeclaredSymbol(context.Node) is not INamedTypeSymbol typeSymbol || typeSymbol.IsAbstract ||
+		if (context.SemanticModel.GetDeclaredSymbol(context.Node) is not INamedTypeSymbol typeSymbol || typeSymbol.TypeKind != TypeKind.Class || typeSymbol.IsAbstract ||
 			typeSymbol.IsGenericType || !CanNameType(typeSymbol, context.SemanticModel.Compilation))
 		{
 			return null;
@@ -84,10 +82,14 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 
 			handlerInterfaces.Add(new HandlerInterfaceInfo
 			{
+				Kind = @interface.Name,
 				InterfaceName = @interface.ToDisplayString(GeneratorDisplayFormats.TypeReference),
 				MessageType = messageType,
 				ResultType = resultType,
-				HasResult = resultType != null
+				HasResult = resultType != null,
+				InvalidActionResponses = @interface.Name == "IActionHandler" && resultType is null
+					? GetDeclaredActionResponses(messageType, compilation)
+					: null
 			});
 		}
 
@@ -105,27 +107,46 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 		};
 	}
 
-	private static bool CanNameType(ITypeSymbol type, Compilation compilation)
+	private static string? GetDeclaredActionResponses(ITypeSymbol messageType, Compilation compilation)
 	{
-		if (type is IArrayTypeSymbol array)
+		if (messageType is not INamedTypeSymbol named)
 		{
-			return CanNameType(array.ElementType, compilation);
+			return null;
 		}
-		if (type is not INamedTypeSymbol named || named.IsAnonymousType || named.IsUnboundGenericType
-			|| named.IsFileLocal || named.TypeKind == TypeKind.Error
-			|| !compilation.IsSymbolAccessibleWithin(named, compilation.Assembly))
-		{
-			return false;
-		}
-		return (named.ContainingType is null || CanNameType(named.ContainingType, compilation))
-			&& named.TypeArguments.All(argument => CanNameType(argument, compilation));
+		var contract = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IDispatchAction`1");
+		var responses = named.AllInterfaces.Prepend(named)
+			.Where(type => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, contract))
+			.Select(static type => type.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+			.Distinct(StringComparer.Ordinal).OrderBy(static name => name, StringComparer.Ordinal).ToArray();
+		return responses.Length == 0 ? null : string.Join(", ", responses);
 	}
+
+	private static bool CanNameType(ITypeSymbol type, Compilation compilation)
+		=> GeneratorTypeNaming.CanNameType(type, compilation);
 
 	private static void GenerateHandlerInvokerRegistry(SourceProductionContext context, ImmutableArray<HandlerInfo> handlers)
 	{
 		if (handlers.IsDefaultOrEmpty)
 		{
 			return;
+		}
+
+		var ambiguousPairs = new HashSet<(string Handler, string Message)>();
+		foreach (var group in handlers.SelectMany(static handler => handler.Interfaces.Select(contract =>
+			(Handler: handler.FullName, Message: contract.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), Contract: contract.InterfaceName)))
+			.GroupBy(static item => (item.Handler, item.Message)))
+		{
+			var contracts = group.Select(static item => item.Contract).Distinct(StringComparer.Ordinal).OrderBy(static name => name, StringComparer.Ordinal).ToArray();
+			if (contracts.Length < 2)
+			{
+				continue;
+			}
+			_ = ambiguousPairs.Add(group.Key);
+			context.ReportDiagnostic(Diagnostic.Create(new DiagnosticDescriptor(
+				"HND002", "Ambiguous generated invocation contract",
+				"Handler '{0}' declares multiple invocation contracts for message '{1}': {2}. Automatic invocation registration is omitted for this pair. Register one explicit HandlerInvokerRegistry.RegisterInvoker and explicitly compose the chosen closed handler contract in DI before resolving the framework bus.",
+				"Excalibur.Dispatch.Messaging.Generators", DiagnosticSeverity.Info, isEnabledByDefault: true),
+				Location.None, group.Key.Handler, group.Key.Message, string.Join(", ", contracts)));
 		}
 
 		var sb = new StringBuilder();
@@ -146,17 +167,13 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine();
 
 		// Generate a module initializer that registers invokers into the framework's
-		// HandlerInvokerRegistry via its public RegisterInvoker<> API.
+		// canonical registry via the complete generated-registration bridges.
 		// This ensures HandlerInvokerAot (in the framework assembly) can find
 		// the invokers at runtime — partial classes cannot span assemblies.
 		_ = sb.AppendLine("/// <summary>");
 		_ = sb.AppendLine("/// Generated module initializer that registers AOT-safe handler invokers");
 		_ = sb.AppendLine("/// into the framework's <see cref=\"HandlerInvokerRegistry\"/>.");
 		_ = sb.AppendLine("/// </summary>");
-		_ = sb.AppendLine("[UnconditionalSuppressMessage(\"AOT\", \"IL2026:RequiresUnreferencedCode\",");
-		_ = sb.AppendLine("    Justification = \"Generated code uses direct handler method calls, no reflection.\")]");
-		_ = sb.AppendLine("[UnconditionalSuppressMessage(\"AOT\", \"IL3050:RequiresDynamicCode\",");
-		_ = sb.AppendLine("    Justification = \"Generated code uses direct handler method calls, no runtime code generation.\")]");
 		_ = sb.AppendLine("internal static class GeneratedHandlerInvokerRegistrations");
 		_ = sb.AppendLine("{");
 
@@ -171,18 +188,37 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 		{
 			foreach (var @interface in handler.Interfaces)
 			{
+				if (@interface.InvalidActionResponses is { } declaredResponses)
+				{
+					context.ReportDiagnostic(Diagnostic.Create(new DiagnosticDescriptor(
+						"HND003", "Response-less action handler for a response action",
+						"Handler '{0}' uses a response-less action contract for message '{1}', which declares response type(s) '{2}'. Its invalid action bridge is omitted. Use a response-bearing handler contract or explicitly register a compiled adapter with a declared response type and compose that handler in DI before resolving the framework bus.",
+						"Excalibur.Dispatch.Messaging.Generators", DiagnosticSeverity.Info, isEnabledByDefault: true),
+						Location.None, handler.FullName, @interface.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), declaredResponses));
+					continue;
+				}
+				if (ambiguousPairs.Contains((handler.FullName, @interface.MessageType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))))
+				{
+					continue;
+				}
 				var messageTypeName = @interface.MessageType.ToDisplayString(GeneratorDisplayFormats.TypeReference);
 
-				if (@interface.HasResult)
+				if (@interface.Kind == "IEventHandler")
+				{
+					_ = sb.AppendLine($"        PrecompiledDirectDispatchRegistry.RegisterEventHandler<{messageTypeName}, {handler.FullName}>();");
+				}
+				else if (@interface.Kind == "IDocumentHandler")
+				{
+					_ = sb.AppendLine($"        PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<{messageTypeName}, {handler.FullName}>();");
+				}
+				else if (@interface.HasResult)
 				{
 					var resultTypeName = @interface.ResultType!.ToDisplayString(GeneratorDisplayFormats.TypeReference);
-					_ = sb.AppendLine($"        HandlerInvokerRegistry.RegisterInvoker<{handler.FullName}, {messageTypeName}, {resultTypeName}>(");
-					_ = sb.AppendLine($"            static (handler, message, context, ct) => (({@interface.InterfaceName})handler).HandleAsync(message, context, ct));");
+					_ = sb.AppendLine($"        PrecompiledDirectDispatchRegistry.RegisterActionHandler<{messageTypeName}, {handler.FullName}, {resultTypeName}>();");
 				}
 				else
 				{
-					_ = sb.AppendLine($"        HandlerInvokerRegistry.RegisterInvoker<{handler.FullName}, {messageTypeName}>(");
-					_ = sb.AppendLine($"            static (handler, message, context, ct) => (({@interface.InterfaceName})handler).HandleAsync(message, context, ct));");
+					_ = sb.AppendLine($"        PrecompiledDirectDispatchRegistry.RegisterActionHandler<{messageTypeName}, {handler.FullName}>();");
 				}
 			}
 		}
@@ -203,9 +239,11 @@ public sealed class HandlerInvokerSourceGenerator : IIncrementalGenerator
 
 	private sealed class HandlerInterfaceInfo
 	{
+		public string Kind { get; set; } = string.Empty;
 		public string InterfaceName { get; set; } = string.Empty;
 		public ITypeSymbol MessageType { get; set; } = null!;
 		public ITypeSymbol? ResultType { get; set; }
 		public bool HasResult { get; set; }
+		public string? InvalidActionResponses { get; set; }
 	}
 }

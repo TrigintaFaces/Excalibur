@@ -41,7 +41,7 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate using string key (default AggregateRoot).
 	/// </summary>
-	[MessageName("TestAggregate")]
+	[StreamName("TestAggregate")]
 	internal sealed class TestAggregate : AggregateRoot
 	{
 		// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
@@ -95,7 +95,7 @@ public sealed class AggregateRootShould
 	/// <summary>
 	/// Test aggregate with snapshot support.
 	/// </summary>
-	[MessageName("SnapshottableAggregate")]
+	[StreamName("SnapshottableAggregate")]
 	internal sealed class SnapshottableAggregate : AggregateRoot
 	{
 		public SnapshottableAggregate()

@@ -313,6 +313,16 @@ public sealed class AdvertisedRegistrationSeamGuardShould
 	{
 		["AddDispatchWithDefaults"] =
 			"takes the handler assembly as a parameter and registers its handlers by name",
+		["AddDispatch"] =
+			"ExcaliburBuilderDispatchExtensions.AddDispatch is TWO overloads and the decision is made by "
+			+ "the split, which is why this reads as undecided to a syntax-only survey. The overload "
+			+ "taking a REQUIRED Action<IDispatchBuilder> deliberately registers no handlers of its own: "
+			+ "the consumer names them, which is what keeps the call free of the trimming and AOT "
+			+ "annotations -- a scan inside it is the whole reason the single annotated method warned for "
+			+ "every caller, including one that reflected over nothing. The parameterless overload takes "
+			+ "branch (a): it calls AddHandlersFromEntryAssembly() and carries both annotations for doing "
+			+ "so. The survey sees one method name for both because it parses syntax rather than resolving "
+			+ "overloads, which its own remarks note is a deliberate over-approximation.",
 	};
 
 	/// <summary>

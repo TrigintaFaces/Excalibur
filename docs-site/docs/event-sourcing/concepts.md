@@ -138,7 +138,7 @@ stored name. There is no derived default: the name is the stream's identity in t
 change when the class is renamed or moved.
 
 ```csharp
-[MessageName("Sales.Order")]
+[StreamName("Sales.Order")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
     // AggregateType returns "Sales.Order"

@@ -16,7 +16,9 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
+using Excalibur.Dispatch.Caching.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -589,6 +591,14 @@ public static class CachingServiceCollectionExtensions
 		// Register cross-property validator for CacheOptions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<CacheOptions>, CacheOptionsValidator>());
+
+		// A distributed CacheMode with no IDistributedCache registered is silently in-process, so it is
+		// refused at startup. This cannot live on CacheOptionsValidator: whether a provider is registered
+		// is a property of the service graph, not of the options object.
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IHostedService, CachingPrerequisiteValidator>());
+		services.TryAddEnumerable(
+			ServiceDescriptor.Singleton<IStartupPrerequisiteValidator, CachingPrerequisiteValidator>());
 
 		// HybridCache is required by CachingMiddleware regardless of CacheMode.
 		// In Memory-only mode it acts as L1-only; in Distributed mode the DisableLocalCache flag is set.

@@ -14,6 +14,17 @@
     <ProjectReference Include="..\Excalibur.Data.DynamoDb\Excalibur.Data.DynamoDb.csproj" />
     <ProjectReference Include="..\Excalibur.Outbox\Excalibur.Outbox.csproj" />
   </ItemGroup>
+  <!-- Same reason as the Cosmos sibling: this project's own code uses Excalibur.Dispatch types
+       directly, so it declares the reference that provides them rather than inheriting one
+       transitively. A transitive path compiles inside the solution and fails when the package is
+       built with only its declared dependencies. -->
+  <ItemGroup Condition="'$(UsePackageReferences)' != 'true'">
+    <ProjectReference Include="..\..\Dispatch\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
+  </ItemGroup>
+  <!-- CI mode: PackageReference for Dispatch packages -->
+  <ItemGroup Condition="'$(UsePackageReferences)' == 'true'">
+    <PackageReference Include="Excalibur.Dispatch.Abstractions" VersionOverride="$(DispatchPackageVersion)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="AWSSDK.DynamoDBv2" />
     <PackageReference Include="AWSSDK.DynamoDBStreams" />

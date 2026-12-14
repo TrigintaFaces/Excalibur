@@ -44,7 +44,7 @@ public record OrderSnapshot : ISnapshot
 
 // ── Test aggregate ──
 
-[MessageName("OrderAggregate")]
+[StreamName("OrderAggregate")]
 public sealed class OrderAggregate : AggregateRoot
 {
 	// ApplyEvent is protected: a caller outside the aggregate cannot change its state without an event.
@@ -138,7 +138,7 @@ public sealed class OrderAggregate : AggregateRoot
 
 // ── Test aggregate with Guid key ──
 
-[MessageName("GuidAggregate")]
+[StreamName("GuidAggregate")]
 public sealed class GuidAggregate : AggregateRoot<Guid>
 {
     public string Name { get; private set; } = string.Empty;

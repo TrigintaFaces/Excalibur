@@ -103,10 +103,14 @@ internal sealed partial class ErasureRetentionStalenessGate
 		string.IsNullOrWhiteSpace(tenantId) ? TenantScope.UntenantedSentinel : tenantId;
 
 	/// <summary>
-	/// Whether this instance may perform an irreversible erasure for <paramref name="tenantId"/>, and the
+	/// Whether this instance may perform an irreversible erasure for <paramref name="tenant"/>, and the
 	/// reason when it may not.
 	/// </summary>
-	/// <param name="tenantId">The tenant the erasure request itself recorded.</param>
+	/// <param name="tenant">
+	/// The tenant PARTITION the erasure request recorded — <see cref="ErasureStatus.TenantPartition"/>,
+	/// never <see cref="ErasureStatus.TenantId"/>. The two differ in the default single-tenant case, and
+	/// this parameter is typed rather than a string so that passing the identity does not compile.
+	/// </param>
 	/// <param name="cancellationToken">A token to cancel the operation.</param>
 	/// <returns>
 	/// <see langword="null"/> when this instance holds every recorded live declaration for that tenant;
@@ -126,7 +130,7 @@ internal sealed partial class ErasureRetentionStalenessGate
 	/// </para>
 	/// </remarks>
 	public async Task<RetentionViewVerdict> DescribeRefusalAsync(
-		string? tenantId,
+		KeyedTenantPartition tenant,
 		CancellationToken cancellationToken)
 	{
 		if (_ledger is null)
@@ -143,12 +147,20 @@ internal sealed partial class ErasureRetentionStalenessGate
 			return RetentionViewVerdict.Proceed;
 		}
 
-		var tenant = TenantKeyOf(tenantId);
+		// THE PARAMETER IS A PARTITION, NOT AN IDENTITY, AND THAT IS THE WHOLE POINT OF ITS TYPE.
+		// This read is joined against declarations, and a declaration is keyed by the partition that owes
+		// the obligation -- never by the tenant identity a request was filed as. Those are different values
+		// in the default single-tenant case: the identity is TenantDefaults.DefaultTenantId while the
+		// partition is KeyedTenantPartition.Untenanted, so a read keyed on the identity finds a slice
+		// nothing was ever written to and a written record reads as never-written. Taking a
+		// KeyedTenantPartition rather than a string is what makes that mistake fail to compile instead of
+		// failing silently; the ledger's own parameter contract says the same thing in prose.
+		var tenantKey = TenantKeyOf(tenant.TenantId);
 
 		IReadOnlyCollection<RecordedRetentionDeclaration> recorded;
 		try
 		{
-			recorded = await _ledger.ListDeclaredRetentionsAsync(tenant, cancellationToken)
+			recorded = await _ledger.ListDeclaredRetentionsAsync(tenantKey, cancellationToken)
 				.ConfigureAwait(false);
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -159,7 +171,7 @@ internal sealed partial class ErasureRetentionStalenessGate
 		catch (Exception ex)
 #pragma warning restore CA1031
 		{
-			LogRetentionRecordUnreadable(tenant, ex);
+			LogRetentionRecordUnreadable(tenantKey, ex);
 
 			return RetentionViewVerdict.Unreadable(
 				"the deployment's recorded retention declarations could not be read, so this erasure "
@@ -168,7 +180,7 @@ internal sealed partial class ErasureRetentionStalenessGate
 		}
 
 		var held = _retentions.Declared
-			.Where(r => string.Equals(TenantKeyOf(r.Tenant.TenantId), tenant, StringComparison.Ordinal))
+			.Where(r => string.Equals(TenantKeyOf(r.Tenant.TenantId), tenantKey, StringComparison.Ordinal))
 			.Select(static r => r.AggregateType)
 			.ToHashSet(StringComparer.Ordinal);
 
@@ -186,7 +198,7 @@ internal sealed partial class ErasureRetentionStalenessGate
 			return RetentionViewVerdict.Proceed;
 		}
 
-		LogRetentionViewStale(tenant, missing.Length, string.Join(", ", missing));
+		LogRetentionViewStale(tenantKey, missing.Length, string.Join(", ", missing));
 
 		return RetentionViewVerdict.Stale(
 			missing,

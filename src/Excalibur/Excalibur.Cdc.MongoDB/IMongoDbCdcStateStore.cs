@@ -31,8 +31,19 @@ public interface IMongoDbCdcStateStore : ICdcStateStore, IAsyncDisposable, IDisp
 	/// <param name="processorId">The unique identifier for the processor.</param>
 	/// <param name="position">The position to save.</param>
 	/// <param name="cancellationToken">A token to observe while waiting for the task to complete.</param>
-	/// <returns>A task representing the asynchronous operation.</returns>
-	Task SavePositionAsync(
+	/// <returns>
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/> when the stored resume token now is
+	/// <paramref name="position"/>; <see cref="CdcPositionSaveOutcome.RefusedAsStale"/> when the stored token
+	/// already sorts after it, so nothing was written; or <see cref="CdcPositionSaveOutcome.Contended"/> when a
+	/// concurrent writer kept the conditional write from applying and nothing was decided.
+	/// </returns>
+	/// <remarks>
+	/// <b>A caller MUST treat anything other than <see cref="CdcPositionSaveOutcome.Advanced"/> as not saved</b>,
+	/// testing for that member by name rather than by excluding the refusals. Deciding success by exclusion makes
+	/// every member added later a success, and <see cref="CdcPositionSaveOutcome.Unknown"/> — the value an
+	/// unassigned field or a <c>default</c> produces — would then assert a checkpoint that was never written.
+	/// </remarks>
+	Task<CdcPositionSaveOutcome> SavePositionAsync(
 		string processorId,
 		MongoDbCdcPosition position,
 		CancellationToken cancellationToken);

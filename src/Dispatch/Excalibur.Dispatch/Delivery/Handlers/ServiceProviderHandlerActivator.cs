@@ -85,28 +85,10 @@ internal sealed class ServiceProviderHandlerActivator : IHandlerActivator
 		if (!ContextPropertyPlans.TryGetValue(handlerType, out var plan))
 		{
 			// Discover from the annotated requested type, never an unannotated DI proxy's GetType().
-			plan = ContextPropertyPlans.GetOrAdd(handlerType, new ContextPropertyPlan(FindContextProperty(handlerType)));
+			plan = ContextPropertyPlans.GetOrAdd(handlerType, new ContextPropertyPlan(ContextPropertyLookup.Find(handlerType)));
 		}
 
 		plan.Apply(handler, context);
-	}
-
-	private static PropertyInfo? FindContextProperty(
-		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)]
-		Type handlerType)
-	{
-		foreach (var property in handlerType.GetProperties())
-		{
-			// Match HandlerActivator's selection, including a private setter on a public property.
-			if (property.SetMethod is { IsStatic: false } &&
-				property.GetIndexParameters().Length == 0 &&
-				property.PropertyType == typeof(IMessageContext))
-			{
-				return property;
-			}
-		}
-
-		return null;
 	}
 
 	private sealed class ContextPropertyPlan(PropertyInfo? property)

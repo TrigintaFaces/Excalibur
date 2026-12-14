@@ -25,10 +25,11 @@ namespace Excalibur.Outbox.CosmosDb;
 /// <c>IncrementRetryCountAsync</c>). A published message is not delivered.
 /// </para>
 /// <para>
-/// This is a notification feed, not a delivery guarantee. With no checkpoint store and the default
-/// options it starts at "now", so a message stored before the subscription started is not delivered;
-/// <see cref="ChangeFeedStartPosition.Beginning"/> reads the container from its start. With a checkpoint
-/// store the position saved is the last page handed to the caller, whether or not the caller sent those
+/// This is a notification feed, not a delivery guarantee. On the default options it reads the container
+/// from its start, so a message stored before the subscription started is delivered;
+/// <see cref="ChangeFeedPosition.Now"/> skips the container's history instead and does not deliver
+/// it. With a checkpoint store the saved position is resumed from in preference to the start position, and
+/// the position saved is the last page handed to the caller, whether or not the caller sent those
 /// messages. Without a checkpoint store nothing excludes a second subscription, and two subscriptions over
 /// one container each deliver every message. A message whose send fails and whose document is not written
 /// afterwards is not delivered again; <c>GetPendingAsync</c> finds it.
@@ -147,8 +148,10 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 			CurrentContinuationToken = await _checkpoint.LoadAsync(linkedToken).ConfigureAwait(false);
 		}
 
-		var startTime = GetStartTime();
-		var iterator = CreateChangeFeedIterator(startTime);
+		// Resolved ONCE. Re-resolving per iterator would move a Now start forward on every empty poll and
+		// skip messages staged between the two polls; the position governs the first read only.
+		var resolvedStart = ResolveStartFrom();
+		var iterator = CreateChangeFeedIterator(resolvedStart);
 
 		while (_isActive && !linkedToken.IsCancellationRequested)
 		{
@@ -163,7 +166,7 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 					yield break;
 				}
 
-				iterator = CreateChangeFeedIterator(null);
+				iterator = CreateChangeFeedIterator(resolvedStart);
 				continue;
 			}
 
@@ -281,38 +284,42 @@ public sealed partial class CosmosDbOutboxChangeFeedSubscription : IChangeFeedSu
 		_cts.Dispose();
 	}
 
-	private DateTime? GetStartTime()
+	/// <summary>
+	/// Translates the configured position into the SDK's start, refusing a position it cannot honour.
+	/// </summary>
+	/// <remarks>
+	/// Every declared position kind is translated; the final arm refuses rather than starting somewhere
+	/// else. For an outbox that matters more than elsewhere: a position silently read as "now" skips
+	/// messages that were already staged, and nothing downstream ever learns they were not delivered.
+	/// The arm is reachable only for a kind added to <see cref="ChangeFeedPositionKind"/> with no case
+	/// here. Cost is per subscription start, not per message.
+	/// </remarks>
+	private ChangeFeedStartFrom ResolveStartFrom()
 	{
-		return _options.StartPosition switch
+		var position = _options.Position;
+		return position.Kind switch
 		{
-			ChangeFeedStartPosition.Beginning => null,
-			ChangeFeedStartPosition.Now => DateTimeOffset.UtcNow.UtcDateTime,
-			ChangeFeedStartPosition.FromTimestamp when _options.StartTimestamp.HasValue =>
-				_options.StartTimestamp.Value.UtcDateTime,
-			_ => DateTimeOffset.UtcNow.UtcDateTime
+			ChangeFeedPositionKind.Beginning => ChangeFeedStartFrom.Beginning(),
+			ChangeFeedPositionKind.Now => ChangeFeedStartFrom.Time(DateTimeOffset.UtcNow.UtcDateTime),
+			ChangeFeedPositionKind.Timestamp => ChangeFeedStartFrom.Time(position.Timestamp!.Value.UtcDateTime),
+			ChangeFeedPositionKind.Continuation => ChangeFeedStartFrom.ContinuationToken(position.ContinuationToken!),
+			_ => throw new NotSupportedException(
+				$"{nameof(CosmosDbOutboxChangeFeedSubscription)} cannot start the outbox change feed at "
+				+ $"position '{position}'. It honours {nameof(ChangeFeedPositionKind.Beginning)}, "
+				+ $"{nameof(ChangeFeedPositionKind.Now)}, {nameof(ChangeFeedPositionKind.Timestamp)} and "
+				+ $"{nameof(ChangeFeedPositionKind.Continuation)}. Choose one of those; this subscription "
+				+ "will not start somewhere else instead, because a start it picked for you would skip "
+				+ "staged messages silently."),
 		};
 	}
 
-	private FeedIterator<CosmosDbOutboxDocument> CreateChangeFeedIterator(DateTime? startTime)
+	private FeedIterator<CosmosDbOutboxDocument> CreateChangeFeedIterator(ChangeFeedStartFrom resolvedStart)
 	{
-		ChangeFeedStartFrom startFrom;
-
-		if (!string.IsNullOrEmpty(CurrentContinuationToken))
-		{
-			startFrom = ChangeFeedStartFrom.ContinuationToken(CurrentContinuationToken);
-		}
-		else if (!string.IsNullOrEmpty(_options.ContinuationToken))
-		{
-			startFrom = ChangeFeedStartFrom.ContinuationToken(_options.ContinuationToken);
-		}
-		else if (startTime.HasValue)
-		{
-			startFrom = ChangeFeedStartFrom.Time(startTime.Value);
-		}
-		else
-		{
-			startFrom = ChangeFeedStartFrom.Beginning();
-		}
+		// The durable checkpoint, and then the advancing token within a run, win over the configured
+		// position so a supplied position can never rewind a resuming subscription.
+		var startFrom = string.IsNullOrEmpty(CurrentContinuationToken)
+			? resolvedStart
+			: ChangeFeedStartFrom.ContinuationToken(CurrentContinuationToken);
 
 		var requestOptions = new ChangeFeedRequestOptions { PageSizeHint = _options.MaxBatchSize };
 

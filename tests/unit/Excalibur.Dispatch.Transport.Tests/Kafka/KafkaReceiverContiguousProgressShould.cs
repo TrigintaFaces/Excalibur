@@ -113,7 +113,7 @@ public sealed class KafkaReceiverContiguousProgressShould
 		var messages = await CreateReceiver(consumer).ReceiveAsync(10, CancellationToken.None);
 
 		messages.Count.ShouldBe(1);
-		messages[0].Id.ShouldBe("m0");
+		messages[0].DeliveryId.ShouldBe("m0");
 		commits.ShouldBeEmpty();
 	}
 
@@ -252,7 +252,7 @@ public sealed class KafkaReceiverContiguousProgressShould
 		var replay = await receiver.ReceiveAsync(10, CancellationToken.None);
 
 		replay.Count.ShouldBe(1);
-		replay[0].Id.ShouldBe("m0");
+		replay[0].DeliveryId.ShouldBe("m0");
 	}
 
 	// ---- Ownership ----
@@ -402,7 +402,7 @@ public sealed class KafkaReceiverContiguousProgressShould
 		seeks.ShouldBe([0]);
 
 		var retry = await receiver.ReceiveAsync(10, CancellationToken.None);
-		retry.Select(m => m.Id).ShouldBe(["m0"]);
+		retry.Select(m => m.DeliveryId).ShouldBe(["m0"]);
 		await receiver.AcknowledgeAsync(retry[0], CancellationToken.None);
 		commits.ShouldBe([1]);
 	}

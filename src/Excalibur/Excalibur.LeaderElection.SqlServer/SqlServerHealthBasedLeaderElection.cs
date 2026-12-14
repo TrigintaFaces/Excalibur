@@ -206,7 +206,7 @@ public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLea
     }
 
 	/// <inheritdoc/>
-	public async Task UpdateHealthAsync(bool isHealthy, IDictionary<string, string>? metadata, CancellationToken cancellationToken)
+	public async Task<HealthUpdateOutcome> UpdateHealthAsync(bool isHealthy, IReadOnlyDictionary<string, string>? metadata, CancellationToken cancellationToken)
     {
         var copy = metadata is null ? null : new Dictionary<string, string>(metadata, StringComparer.Ordinal);
         var metadataJson = copy is null ? "{}" : JsonSerializer.Serialize(copy, JsonContext.IDictionaryStringString);
@@ -254,6 +254,16 @@ public sealed partial class SqlServerHealthBasedLeaderElection : IHealthBasedLea
         LogHealthUpdated(CandidateId, isHealthy);
         if (steppedDown) { LogSteppingDown(CandidateId); }
         if (resumed) { LogStarted(CandidateId); }
+        // Always Applied when it returns. The health row is keyed by candidate, not by leadership, so a
+        // follower can publish and there is no NotLeader case; and the lifetime either runs the write or
+        // throws -- it has no silent-skip path -- so a refusal cannot arrive here disguised as success.
+        //
+        // This DOES diverge from the in-memory provider, deliberately and visibly: a candidate that never
+        // started still gets a row here (observable through GetCandidateHealthAsync), where in-memory has
+        // nowhere to put one and reports NotParticipating. Both answers are true of what the call DID,
+        // which is what the outcome reports. The conformance arms are where that difference belongs, so it
+        // is recorded rather than smoothed over by picking one answer for both.
+        return HealthUpdateOutcome.Applied;
     }
 
 	/// <inheritdoc/>

@@ -149,7 +149,7 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 				}
 
 				messages.Add(received);
-				LogMessageReceived(received.Id, Source);
+				LogMessageReceived(received.DeliveryId, Source);
 			}
 
 			return messages;
@@ -179,7 +179,7 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 			// use dedicated timeout instead of caller's cancellation token
 			using var ackCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 			await _sqsClient.DeleteMessageAsync(request, ackCts.Token).ConfigureAwait(false);
-			LogMessageAcknowledged(message.Id, Source);
+			LogMessageAcknowledged(message.DeliveryId, Source);
 		}
 		catch (TransportSettlementException)
 		{
@@ -187,8 +187,8 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 		}
 		catch (Exception ex)
 		{
-			LogAcknowledgeError(message.Id, Source, ex);
-			throw SettlementFailed(message.Id, "acknowledge", ex);
+			LogAcknowledgeError(message.DeliveryId, Source, ex);
+			throw SettlementFailed(message.DeliveryId, "acknowledge", ex);
 		}
 	}
 
@@ -215,7 +215,7 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 				};
 
 				await _sqsClient.ChangeMessageVisibilityAsync(request, rejectCts.Token).ConfigureAwait(false);
-				LogMessageRejectedRequeue(message.Id, Source, reason ?? "no reason");
+				LogMessageRejectedRequeue(message.DeliveryId, Source, reason ?? "no reason");
 			}
 			else if (SqsPoisonPayloadSettlement.ShouldDelete(_hasDeadLetterQueue))
 			{
@@ -227,13 +227,13 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 				};
 
 				await _sqsClient.DeleteMessageAsync(request, rejectCts.Token).ConfigureAwait(false);
-				LogMessageRejected(message.Id, Source, reason ?? "no reason", "discarded: no dead-letter queue is configured");
+				LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason", "discarded: no dead-letter queue is configured");
 			}
 			else
 			{
 				// Deleting would destroy the copy the dead-letter queue exists to keep. Leaving the message
 				// lets the visibility timeout expire, which advances the receive count that drives redrive.
-				LogMessageRejected(message.Id, Source, reason ?? "no reason", "left for redrive to the dead-letter queue");
+				LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason", "left for redrive to the dead-letter queue");
 			}
 		}
 		catch (TransportSettlementException)
@@ -242,8 +242,8 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 		}
 		catch (Exception ex)
 		{
-			LogRejectError(message.Id, Source, ex);
-			throw SettlementFailed(message.Id, requeue ? "requeue" : "reject", ex);
+			LogRejectError(message.DeliveryId, Source, ex);
+			throw SettlementFailed(message.DeliveryId, requeue ? "requeue" : "reject", ex);
 		}
 	}
 
@@ -383,7 +383,7 @@ internal sealed partial class SqsTransportReceiver : ITransportReceiver, ISqsVis
 
 		return new TransportReceivedMessage
 		{
-			Id = sqsMessage.MessageId,
+			DeliveryId = sqsMessage.MessageId,
 			// The producer's id when it sent one; otherwise the SQS message id, which every redelivery keeps.
 			MessageId = properties.TryGetValue("message-id", out var producerId) && producerId is string { Length: > 0 } pid
 				? pid

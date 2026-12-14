@@ -248,11 +248,22 @@ public sealed class AotSerializationRegistrationContractShould
         }
     }
 
+    /// <summary>
+    /// Answers the codec's envelope-metadata probe with the WRONG thing: either metadata for a different
+    /// type, or metadata bound to a different options instance.
+    /// </summary>
+    /// <remarks>
+    /// Keyed on <see cref="Uri"/>, which is one of the envelope types this codec requires. It used to be
+    /// keyed on <c>CloudEvent</c>, back when the core codec composed the CloudEvents source-generated
+    /// context into its own resolver chain and probed for it. The CloudEvents encoding is its own package
+    /// now and the core requires no CloudEvents metadata, so a double keyed on <c>CloudEvent</c> is never
+    /// consulted — it would answer a question nothing asks, and the arm would pass having refused nothing.
+    /// </remarks>
     private sealed class IncorrectEnvelopeResolver(bool foreignOptions) : IJsonTypeInfoResolver
     {
         public JsonTypeInfo? GetTypeInfo(Type type, JsonSerializerOptions options)
         {
-            if (type != typeof(CloudEvent))
+            if (type != typeof(Uri))
             {
                 return null;
             }
@@ -260,10 +271,10 @@ public sealed class AotSerializationRegistrationContractShould
             if (foreignOptions)
             {
                 var foreign = new JsonSerializerOptions(options) { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseUpper };
-                return ((IJsonTypeInfoResolver)CloudEventJsonContext.Default).GetTypeInfo(type, foreign);
+                return ((IJsonTypeInfoResolver)CoreMessageJsonContext.Default).GetTypeInfo(type, foreign);
             }
 
-            return ((IJsonTypeInfoResolver)CloudEventJsonContext.Default).GetTypeInfo(typeof(Uri), options);
+            return ((IJsonTypeInfoResolver)CoreMessageJsonContext.Default).GetTypeInfo(typeof(Guid), options);
         }
     }
 

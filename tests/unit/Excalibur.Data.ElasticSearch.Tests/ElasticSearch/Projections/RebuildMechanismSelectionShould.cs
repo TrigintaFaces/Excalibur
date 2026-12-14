@@ -489,7 +489,7 @@ public sealed class RebuildMechanismSelectionShould
 		}
 
 		var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
-		_ = services.AddElasticsearchIndexManagement(configuration);
+		_ = services.AddElasticsearchIndexManagement();
 		_ = services.AddElasticSearchProjectionManagement(configuration);
 
 		using var provider = services.BuildServiceProvider();

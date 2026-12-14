@@ -106,7 +106,8 @@ public sealed class InboxProcessorDeduplicationShould
 			?? throw new InvalidOperationException("Expected IsDuplicateAsync method");
 
 		// Act
-		var result = await (Task<bool>)method.Invoke(processor, ["msg-123", CancellationToken.None])!;
+		var result = await (Task<bool>)method.Invoke(
+			processor, ["tenant-a", "msg-123", "HandlerA", CancellationToken.None])!;
 
 		// Assert -- without dedup store, nothing is a duplicate
 		result.ShouldBeFalse();
@@ -122,10 +123,25 @@ public sealed class InboxProcessorDeduplicationShould
 		var serializer = new DispatchJsonSerializer();
 		var logger = NullLogger<InboxProcessor>.Instance;
 		var dedupStore = A.Fake<IDeduplicationStore>();
-		A.CallTo(() => dedupStore.ContainsAsync("msg-duplicate", A<CancellationToken>._))
+		// The identity is the COMPOSED TRIPLE, not the message id. These stubs name it explicitly rather
+		// than matching any string, because a stub that accepts anything asserts nothing about the key and
+		// would stay green if a term were dropped again. Composed through the same helper the production
+		// path uses, so an escaping change cannot make the expectation and the call disagree silently.
+		A.CallTo(() => dedupStore.ContainsAsync(
+				SegmentedKey.Compose("tenant-a", "msg-duplicate", "HandlerA"), A<CancellationToken>._))
 			.Returns(true);
-		A.CallTo(() => dedupStore.ContainsAsync("msg-new", A<CancellationToken>._))
+		A.CallTo(() => dedupStore.ContainsAsync(
+				SegmentedKey.Compose("tenant-a", "msg-new", "HandlerA"), A<CancellationToken>._))
 			.Returns(false);
+
+		// The bare message id must NOT be consulted. Without this the arm above would pass even if the
+		// production path asked for both forms, which is the shape a half-applied fix would take.
+		A.CallTo(() => dedupStore.ContainsAsync("msg-duplicate", A<CancellationToken>._))
+			.Throws(() => new InvalidOperationException(
+				"IsDuplicateAsync asked for the bare message id. The deduplication identity must be the "
+				+ "composed (TenantId, MessageId, HandlerType) triple: a shorter key makes another tenant's "
+				+ "entry, or a sibling handler's entry, read as already handled and be finalized processed "
+				+ "with no invocation."));
 
 		var processor = new InboxProcessor(
 			options, inboxStore, MeteredServiceProvider.With(serviceProvider), serializer, logger,
@@ -137,11 +153,13 @@ public sealed class InboxProcessorDeduplicationShould
 			?? throw new InvalidOperationException("Expected IsDuplicateAsync method");
 
 		// Act & Assert -- duplicate message detected
-		var isDuplicate = await (Task<bool>)method.Invoke(processor, ["msg-duplicate", CancellationToken.None])!;
+		var isDuplicate = await (Task<bool>)method.Invoke(
+			processor, ["tenant-a", "msg-duplicate", "HandlerA", CancellationToken.None])!;
 		isDuplicate.ShouldBeTrue();
 
 		// Act & Assert -- new message not flagged as duplicate
-		var isNew = await (Task<bool>)method.Invoke(processor, ["msg-new", CancellationToken.None])!;
+		var isNew = await (Task<bool>)method.Invoke(
+			processor, ["tenant-a", "msg-new", "HandlerA", CancellationToken.None])!;
 		isNew.ShouldBeFalse();
 	}
 
@@ -166,11 +184,18 @@ public sealed class InboxProcessorDeduplicationShould
 			?? throw new InvalidOperationException("Expected MarkDeduplicatedAsync method");
 
 		// Act
-		await (Task)method.Invoke(processor, ["msg-processed", CancellationToken.None])!;
+		await (Task)method.Invoke(
+			processor, ["tenant-a", "msg-processed", "HandlerA", CancellationToken.None])!;
 
 		// Assert
-		A.CallTo(() => dedupStore.AddAsync("msg-processed", null, A<CancellationToken>._))
+		// The WRITE carries the same composed triple as the read. If these two ever disagree the store
+		// records an identity nothing will later look up, which is the silent half of the same defect:
+		// the suppression simply never fires and the message is handled again.
+		A.CallTo(() => dedupStore.AddAsync(
+				SegmentedKey.Compose("tenant-a", "msg-processed", "HandlerA"), null, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
+		A.CallTo(() => dedupStore.AddAsync("msg-processed", null, A<CancellationToken>._))
+			.MustNotHaveHappened();
 	}
 
 	[Fact]
@@ -193,7 +218,8 @@ public sealed class InboxProcessorDeduplicationShould
 
 		// Act & Assert -- should not throw, just silently skip
 		await Should.NotThrowAsync(async () =>
-			await (Task)method.Invoke(processor, ["msg-123", CancellationToken.None])!);
+			await (Task)method.Invoke(
+				processor, ["tenant-a", "msg-123", "HandlerA", CancellationToken.None])!);
 	}
 
 	private static IOptions<DeliveryInboxOptions> CreateDefaultOptions()

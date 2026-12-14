@@ -216,7 +216,7 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
 	private static TransportReceivedMessage CreateTestMessage() =>
 		new()
 		{
-			Id = "msg-dlq-1",
+			DeliveryId = "msg-dlq-1",
 			Body = "dead-letter-test"u8.ToArray(),
 			Source = "test-queue",
 		};

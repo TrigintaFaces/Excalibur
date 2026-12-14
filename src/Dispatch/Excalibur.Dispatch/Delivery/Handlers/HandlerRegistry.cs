@@ -17,6 +17,76 @@ internal sealed class HandlerRegistry : IHandlerRegistry
 	private readonly ConcurrentDictionary<Type, (object? Instance, Type ServiceType)> _registeredServices = new();
 	private readonly ConcurrentDictionary<Type, HandlerRegistryEntry[]> _handlerSnapshots = new();
 	private readonly Lock _updateLock = new();
+	private readonly ConcurrentDictionary<Type, AdmissionCell> _eventAdmission = new();
+
+	/// <summary>
+	/// Reads admission metadata without resolving handlers or building invocation state.
+	/// A first event query prepares a cell; registration maintains it before publishing new keys.
+	/// </summary>
+	internal bool HasHandlerForAdmission(Type messageType, bool isEvent)
+	{
+		if (_handlers.ContainsKey(messageType))
+		{
+			return true;
+		}
+
+		if (!isEvent)
+		{
+			return false;
+		}
+
+		if (_eventAdmission.TryGetValue(messageType, out var cell))
+		{
+			return Volatile.Read(ref cell.HasHandler);
+		}
+
+		lock (_updateLock)
+		{
+			// Cold publication shares the writer lock. A scan outside it could publish an obsolete
+			// absence after a registration completed without finding a cell to update.
+			if (!_eventAdmission.TryGetValue(messageType, out cell))
+			{
+				var hasHandler = false;
+				foreach (var pair in _handlers)
+				{
+					if (typeof(IDispatchEvent).IsAssignableFrom(pair.Key) && pair.Key.IsAssignableFrom(messageType))
+					{
+						hasHandler = true;
+						break;
+					}
+				}
+
+				cell = new AdmissionCell(hasHandler);
+				_eventAdmission[messageType] = cell;
+			}
+
+			return Volatile.Read(ref cell.HasHandler);
+		}
+	}
+
+	private void PromoteEventAdmission(Type registeredType)
+	{
+		if (!typeof(IDispatchEvent).IsAssignableFrom(registeredType))
+		{
+			return;
+		}
+
+		// Called under _updateLock BEFORE any key/list/snapshot mutation. If subsequent allocation
+		// fails, a promoted cell merely continues normal dispatch. Publishing a key first could
+		// strand a false cell on failure. Keys and positive cells are never removed or reset.
+		foreach (var pair in _eventAdmission)
+		{
+			if (!Volatile.Read(ref pair.Value.HasHandler) && registeredType.IsAssignableFrom(pair.Key))
+			{
+				Volatile.Write(ref pair.Value.HasHandler, true);
+			}
+		}
+	}
+
+	private sealed class AdmissionCell(bool hasHandler)
+	{
+		internal bool HasHandler = hasHandler;
+	}
 
 	/// <inheritdoc />
 	IReadOnlyList<IHandlerRegistryEntry> IHandlerRegistry.GetAll() => GetAll();
@@ -164,20 +234,19 @@ internal sealed class HandlerRegistry : IHandlerRegistry
 	public void Register(Type messageType, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicConstructors)] Type handlerType, bool expectsResponse, Type? responseType = null)
 	{
 		var entry = new HandlerRegistryEntry(messageType, handlerType, expectsResponse, responseType);
-		HandlerRegistryEntry[]? snapshot = null;
+		lock (_updateLock)
+		{
+			PromoteEventAdmission(messageType);
+			HandlerRegistryEntry[]? snapshot = null;
 
-		_ = _handlers.AddOrUpdate(
-			messageType,
-			_ =>
-			{
-				snapshot = [entry];
-				return [entry];
-			},
-			(_, existing) =>
-			{
-				// Lock required: List<T> is not thread-safe for concurrent modifications.
-				// Without this lock, concurrent Clear()/Add() calls can result in duplicate entries.
-				lock (_updateLock)
+			_ = _handlers.AddOrUpdate(
+				messageType,
+				_ =>
+				{
+					snapshot = [entry];
+					return [entry];
+				},
+				(_, existing) =>
 				{
 					// For events, allow multiple handlers; for commands/documents, replace
 					if (typeof(IDispatchEvent).IsAssignableFrom(messageType))
@@ -197,12 +266,12 @@ internal sealed class HandlerRegistry : IHandlerRegistry
 
 					snapshot = [.. existing];
 					return existing;
-				}
-			});
+				});
 
-		if (snapshot is { Length: > 0 })
-		{
-			_handlerSnapshots[messageType] = snapshot;
+			if (snapshot is { Length: > 0 })
+			{
+				_handlerSnapshots[messageType] = snapshot;
+			}
 		}
 	}
 

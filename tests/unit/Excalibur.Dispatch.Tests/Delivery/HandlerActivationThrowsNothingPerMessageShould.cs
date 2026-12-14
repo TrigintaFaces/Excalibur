@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.Tests.Helpers;
+
 using System.Runtime.ExceptionServices;
 
 using Excalibur.Dispatch.Messaging;
@@ -261,6 +263,7 @@ public sealed class HandlerActivationThrowsNothingPerMessageShould
 		_ = services.AddScoped<ScopedDependency>();
 		_ = services.AddActionHandler<ScopedProbe, int, ScopedProbeHandler>(lifetime);
 		_ = services.AddDispatchBehavior<ScopedProbe, int, ScopedPassThrough>();
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Probe, int>), typeof(IActionHandler<ScopedProbe, int>));
 		return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = validateScopes });
 	}
 

@@ -65,6 +65,30 @@ seams:
     implemented_by: ["src/Excalibur/Excalibur.Outbox.*/", "src/Dispatch/Excalibur.Dispatch.Abstractions/Outbox/", "src/Excalibur/Excalibur.EventSourcing/Outbox/"]
     blast_radius: catastrophic
     why: "An atomic claim that is inert publishes one message twice, or marks sent a message never sent. Silent at the consumer."
+    # ⚠ R2 IS NOT MET FOR ONE CLAUSE OF W1, AND THIS ROW CANNOT EXPRESS THAT. Measured
+    # 2026-12-10. The row's granularity is per-SEAM; the finding is per-CLAUSE, so R2 stays in
+    # `met` because it genuinely IS met -- with mutant-proven arms -- for W2, for W3, and for
+    # W1's provider-clock half. Moving it to `unmet` would discard real coverage and be wrong
+    # in the other direction. What has NO RUNG AT ALL is W1's ATOMICITY clause:
+    #   R1  nothing -- no type or analyzer expresses it
+    #   R2  NO arm RED-detects its violation. Two independent removals of mutual exclusion --
+    #       `lock (new object())` in memory, and UPDLOCK/HOLDLOCK replaced with READUNCOMMITTED
+    #       against a LIVE container -- both left OutboxPreparerConformanceTestKit green at 9/9.
+    #       Structural, not a weak arm: removing serialization changes only WHICH REFUSING
+    #       OUTCOME a loser is told, which the contract leaves unassigned, so the kit must not
+    #       assert it; and the cardinality the arm CAN assert is enforced by primary keys
+    #       OUTSIDE the seam (001_CreateOutboxSchema.sql:55 and :459; zero PKs in the
+    #       preparation file). The arm measures the schema, not the serialization.
+    #   R3  same closed loop -- a generator can only vary inputs and read outcomes, and the
+    #       outcome is the unassigned value
+    #   R4  BOTH outbox models abstract concurrency away IN THEIR OWN WORDS:
+    #       OutboxRowWithoutWitness.tla "ABSTRACTED AWAY ... ordering, concurrency, more than
+    #       one message"; OutboxAppendStageReconcile.tla "no concurrent savers". Its
+    #       InvNoDuplicate == Cardinality(staged) <= 1 READS like W1's at-most-one and, with no
+    #       concurrent savers, guards the CRASH-AND-RETRY duplicate instead.
+    # So do not read `met: [R2]` as covering W1 whole. Closing the atomicity clause needs a
+    # model that DERIVES mutual exclusion from modelled lock state, which is an R4 deliverable
+    # and SoftwareArchitect's at design time. Full reasoning: the referenced spec, 6d.
     met: [R1, R2]
     unmet: [R3, R4]
 
@@ -306,6 +330,15 @@ seams:
     architecture_md: src/Excalibur/Excalibur.Cdc/ARCHITECTURE.md
     blast_radius: catastrophic
     why: "The shared fault decision is the only thing between a handler throw and a checkpoint advanced past the change; a wrong answer drops the change silently in every provider at once."
+    # A TLA+ model of this seam EXISTS -- spec/tla/CdcCheckpointDurability.tla, 14 arms wired into
+    # spec/tla/check-models.sh, three safety predicates, three reach controls, and arms whose required
+    # answer is a violation. R4 is deliberately STILL UNMET and the model's own SCOPE block says why:
+    # it models ONE processor, it treats the processor-driven retention of Excalibur.Cdc.Postgres as the
+    # only retention (every other provider's trim horizon / feed TTL / oplog window is excluded, and an
+    # adversarial review reached the same bad state through one of those with none of the mechanisms the
+    # model exercises), it UNDER-approximates the confirm path by bundling the save and the source
+    # acknowledgement into one atomic step, and it has a single scalar checkpoint so the SQL Server
+    # provider's per-table checkpoint is inexpressible. An existing artifact is not a discharged rung.
     met: [R1, R2]
     unmet: [R3, R4]
 

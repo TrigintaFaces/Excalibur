@@ -89,6 +89,27 @@ public static class DispatchServiceCollectionExtensions
 		// one would have failed to resolve. TryAdd, so a test or a consumer can substitute a fake clock.
 		RegisterTimeProvider(services);
 
+		// Same reasoning as the TimeProvider above, and the same failure if it is omitted: InboxMiddleware
+		// resolves ITenantContext and IOptions<TenantContextOptions> as REQUIRED constructor parameters, and
+		// PipelineBuilder constructs middleware from "services from the container AND default values" -- so
+		// while those parameters were optional, an unregistered tenant context was silently filled with
+		// null and the deployment's tenant partition depended on whether any unrelated feature happened to
+		// register one. Required parameters make that inexpressible, which means the pipeline core has to
+		// supply them or UseInbox() cannot build.
+		// TryAdd throughout, so a consumer who called AddMultiTenancy() or registered their own resolving
+		// context keeps theirs and this adds nothing.
+		//
+		// GUARDED for the same reason as the baggage block below, and the comment there predicted this
+		// exactly: AddDefaultTenantContext calls AddOptions<TenantContextOptions>().ValidateOnStart(), and
+		// the Configure<StartupValidatorOptions> that ValidateOnStart registers is ADDITIVE -- so an
+		// unguarded repeat AddDispatchPipeline() accumulates one descriptor per call. The sentinel is the
+		// consistency validator AddDefaultTenantContext TryAddEnumerable's, which is present exactly when
+		// this has already run. Caught by AddDispatchIdempotenceShould rather than by reading.
+		if (!services.Any(static d => d.ServiceType == typeof(IValidateOptions<TenantContextOptions>)))
+		{
+			_ = services.AddDefaultTenantContext();
+		}
+
 		// Baggage propagation is default-deny, and the caps that bound an opted-in key are only meaningful
 		// if a misconfigured one fails at startup. Registering the options here rather than leaving it to
 		// the consumer is what makes ValidateOnStart non-vacuous: without a registered validator the call
@@ -170,13 +191,11 @@ public static class DispatchServiceCollectionExtensions
 		services.TryAddSingleton<ITransportCircuitBreakerRegistry, TransportCircuitBreakerRegistry>();
 		services.TryAddSingleton<FinalDispatchHandler>();
 
-		// Configure handler invocation based on AOT requirements
+		// Select the compatibility facade over the shared compiled invocation authority.
 		services.ConfigureHandlerInvoker();
 
-		// The activator and event serializer have alternatives compatible with Native AOT.
-		// Select on what the runtime can actually do, the way
-		// ConfigureHandlerInvoker already selects the invoker -- rather than registering the reflective
-		// one unconditionally and then annotating this method to say so.
+		// Retain the runtime-selected activator defaults. Both use preserved context-binding metadata
+		// without expression compilation; event serialization has a separate runtime-dependent default.
 		if (RuntimeFeature.IsDynamicCodeSupported)
 		{
 			services.TryAddSingleton<IHandlerActivator, HandlerActivator>();
@@ -499,14 +518,9 @@ public static class DispatchServiceCollectionExtensions
 
 			RefuseSharedContextReceivingHandlers(registryEntries, sharedHandlerTypes);
 
-			// Only pre-warm reflection-based caches in JIT mode. Under AOT the generated
-			// direct-dispatch table resolves handlers with closed-generic calls and bypasses
-			// these caches entirely, and pre-warming would fail anyway because BuildInvoker
-			// uses GetMethod/Expression.Compile, which are unavailable there.
-			if (System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
-			{
-				PreWarmJitCaches(serviceProvider, registryEntries);
-			}
+			// Invocation preflight belongs to the ordinary LocalMessageBus construction, after
+			// its actual invoker has been resolved. Registry construction must neither activate
+			// handlers nor assume a custom invoker needs framework-generated plans.
 
 			return registry;
 		});
@@ -614,40 +628,6 @@ public static class DispatchServiceCollectionExtensions
 	}
 
 	/// <summary>
-	/// Pre-warms the reflection-backed invoker and activator caches. Reachable only when the runtime
-	/// supports dynamic code.
-	/// </summary>
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification =
-			"Every call site is behind RuntimeFeature.IsDynamicCodeSupported. The native compiler substitutes that "
-			+ "property to false and removes the branch, so this method is unreachable in a trimmed, natively "
-			+ "compiled application; under a JIT runtime the reflection it performs is available and correct.")]
-	[UnconditionalSuppressMessage(
-		"AOT",
-		"IL3050:Members annotated with 'RequiresDynamicCodeAttribute' may break when AOT compiling",
-		Justification =
-			"Every call site is behind RuntimeFeature.IsDynamicCodeSupported. The native compiler substitutes that "
-			+ "property to false and removes the branch, so the expression compilation these calls perform is "
-			+ "unreachable in a natively compiled application.")]
-	private static void PreWarmJitCaches(
-		IServiceProvider serviceProvider,
-		IReadOnlyCollection<HandlerRegistryEntry> registryEntries)
-	{
-		var handlerTypes = registryEntries
-			.Select(static entry => entry.HandlerType)
-			// A factory-registered action handler is indexed by its service interface; nothing to construct.
-			.Where(static type => !type.IsInterface)
-			.Distinct()
-			.ToArray();
-
-		HandlerActivator.PreWarmCache(handlerTypes);
-		HandlerActivator.PreBindResolutionModes(serviceProvider, handlerTypes);
-		HandlerInvoker.PreWarmGeneratedInvokerCache(registryEntries);
-	}
-
-	/// <summary>
 	/// Registers the core Dispatch pipeline and message handlers.
 	/// </summary>
 	/// <param name="services"> The service collection. </param>
@@ -672,7 +652,6 @@ public static class DispatchServiceCollectionExtensions
 	/// </code>
 	/// </example>
 	[RequiresUnreferencedCode("Discovers handlers by scanning assemblies, which requires types that trimming may remove. Use the source-generated handler registration for an ahead-of-time compatible composition.")]
-	[RequiresDynamicCode("Discovers handlers by scanning assemblies and constructs typed invokers at runtime. Use the source-generated handler registration for an ahead-of-time compatible composition.")]
 	public static IDispatchBuilder AddDispatch(this IServiceCollection services, params Assembly[]? assembliesToScan)
 	{
 		ArgumentNullException.ThrowIfNull(services);
@@ -684,16 +663,12 @@ public static class DispatchServiceCollectionExtensions
 
 		// Zero-config: when the caller named no assembly, discover handlers from the entry assembly.
 		//
-		// This is the same fallback AddDispatch(Action<IDispatchBuilder>) already applies, and it is here
-		// because a bare AddDispatch() cannot reach that overload — its parameter has no default value, so
-		// overload resolution sends the no-argument call to this one. Without this, the two overloads
-		// disagreed: the documented zero-config entry point registered no handlers at all, and said nothing
-		// about it. The consumer learned of it on their first dispatch, at run time.
+		// A bare AddDispatch() reaches this overload. The configure-action overload performs no implicit
+		// assembly scan, so consumers can use it for explicit, trimming-compatible composition.
 		//
 		// Nothing is imposed on a caller who named their assemblies; this fires only when they named none.
 		// The scan itself is deferential — RegisterMessageHandlers uses TryAdd, so a handler the consumer
-		// registered explicitly wins over one merely found — and it registers transient, matching the
-		// lifetime the builder path pins for the same reason (see AddDispatch(Action) below).
+		// registered explicitly wins over one merely found — and it registers discovered handlers as transient.
 		if (assemblies.Length == 0)
 		{
 			var entryAssembly = Assembly.GetEntryAssembly();
@@ -762,16 +737,17 @@ public static class DispatchServiceCollectionExtensions
 	/// naming the calls that register some.
 	/// </para>
 	/// <para>
-	/// Ahead-of-time compilation is supported and trimming on its own is not, which is one distinction
-	/// rather than two. Publishing ahead-of-time makes dynamic code unavailable, and the pipeline selects
-	/// a source-generated invoker in that configuration; the reflective one is removed from the
-	/// application entirely, so nothing it would have reflected over needs preserving.
+	/// Framework invokers use compiled invocation registrations in both managed and Native AOT applications.
+	/// Supply them through source generation, the typed handler registration helpers, or explicit compiled
+	/// invoker registration. Ordinary DI descriptors alone do not create an invocation plan. When the
+	/// framework local bus is first resolved, its metadata validation reports missing plans before handler
+	/// activation. A custom invoker owns its own invocation contract.
 	/// </para>
 	/// <para>
-	/// Publishing trimmed <em>without</em> ahead-of-time compilation is the case to plan for. Dynamic code
-	/// remains available there, so the pipeline keeps the reflective invoker, and the handler types it
-	/// resolves at run time may already have been trimmed away. Root those handler types, or publish
-	/// ahead-of-time, if you trim.
+	/// Trimming and Native AOT also require preserved handler constructor and context-binding metadata.
+	/// Typed and generated registration supply their declared metadata requirements. Interface or registered
+	/// context setters avoid property discovery; the property fallback uses preserved metadata without
+	/// runtime code generation. Serialization and other configured components have their own requirements.
 	/// </para>
 	/// <para>
 	/// What is true of this call is not true of everything reached through it: what
@@ -803,10 +779,23 @@ public static class DispatchServiceCollectionExtensions
 		// to services.Configure<TOptions> both apply. Throwing here broke that contract for every
 		// consumer deriving MinimalWiringConformanceTestKit.
 		//
-		// The underlying defect is eager materialisation, not the repeat call: Build() below runs per
-		// call, so one call's middleware, validation and timeout settings can still be lost. The correct
-		// remedy is to accumulate every configure into one builder state and materialise once. That is a
-		// change to this registration path and is tracked separately, not smuggled in behind a throw.
+		// Both calls' configuration survives, and it is worth saying HOW, because Build() below does run
+		// per call and that looks like it should lose something. Accumulation and materialisation are
+		// separate: every builder over one service collection shares one DispatchBuilderState, so a
+		// second configure accumulates into the same middleware set, options instance and pipeline
+		// callbacks that the registered composition reads when the provider resolves it. Materialisation
+		// is what is guarded -- Build() short-circuits once the composition is registered -- so the
+		// second call adds no duplicate registrations. UseMiddleware is idempotent by concrete type, so
+		// replaying one registration action, which our own conformance idempotence gate does, seats each
+		// middleware once rather than twice.
+		//
+		// Superseded wording, quoted so anyone who absorbed it recognises it: "The underlying defect is
+		// eager materialisation ... one call's middleware, validation and timeout settings can still be
+		// lost ... tracked separately." The losses it described were each closed by a different change --
+		// shared builder state, UseMiddleware registering its own descriptor, the options Configure
+		// closure reading the shared instance lazily, and the authorization fail-closed check moving to a
+		// start-up validator that reads the finished composition. Pinned by the two-caller and
+		// replayed-action arms in DispatchCompositionIsContinuableShould.
 
 		// Mark that a builder-based configuration was applied, preventing subsequent
 		// parameterless AddDispatch() calls from overwriting the middleware invoker.
@@ -861,7 +850,6 @@ public static class DispatchServiceCollectionExtensions
 	/// </para>
 	/// </remarks>
 	[RequiresUnreferencedCode("Scans the supplied assembly for handlers, which requires types that trimming may remove. Use the source-generated handler registration for an ahead-of-time compatible composition.")]
-	[RequiresDynamicCode("Scans the supplied assembly for handlers and constructs typed invokers at runtime. Use the source-generated handler registration for an ahead-of-time compatible composition.")]
 	public static IServiceCollection AddDispatchWithDefaults(
 		this IServiceCollection services,
 		Assembly handlerAssembly)

@@ -15,6 +15,10 @@
   <ItemGroup>
     <ProjectReference Include="..\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <!-- The transport encode/decode seam names CloudEvents types directly, and used to reach them
+         transitively through the core messaging package. -->
+    <ProjectReference Include="..\Excalibur.Dispatch.CloudEvents\Excalibur.Dispatch.CloudEvents.csproj" />
+    <PackageReference Include="CloudNative.CloudEvents" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Options" />
 		<PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
@@ -47,6 +51,7 @@
     <InternalsVisibleTo Include="Excalibur.Dispatch.Testing.Tests" />
     <InternalsVisibleTo Include="Excalibur.Dispatch.Contract.Tests" />
     <InternalsVisibleTo Include="Excalibur.Dispatch.Benchmarks" />
+    <InternalsVisibleTo Include="EnvelopeAdmissionAotProbe" />
     <InternalsVisibleTo Include="Tests.Shared" />
     <InternalsVisibleTo Include="Excalibur.Dispatch.Testing" />
     <InternalsVisibleTo Include="Excalibur.Dispatch.Integration.Tests" />

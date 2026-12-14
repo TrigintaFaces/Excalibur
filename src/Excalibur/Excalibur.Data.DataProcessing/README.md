@@ -15,6 +15,52 @@ dotnet add package Excalibur.Data.DataProcessing
 - Data transformation
 - Bulk operations
 
+## Missing-only backfill alongside CDC
+
+Use the immutable `BackfillWindow` returned by the SQL Server CDC cutover coordinator when
+enqueueing historical work:
+
+```csharp
+services.AddDataProcessor<CustomerBackfillProcessor>();
+services.AddBackfillRecordHandler<CustomerBackfillHandler, CustomerRow>();
+
+await manager.AddDataTaskForRecordTypeAsync(processorName, cutover.Window, cancellationToken);
+```
+
+The processor derives from `DataProcessor<T>` and implements `IBackfillRecordFetcher<T>`.
+Its window-aware fetch method must select `FromUtc <= sourceDate < CutoffUtc` (omit the lower
+predicate when null). The consumer chooses the source date column. Traverse dates newest first
+with a unique key as a tie-breaker, and include both in the opaque cursor. A date alone can skip
+rows sharing a timestamp. The cutoff is not a database snapshot, and CDC must still deliver later
+changes to older records.
+
+Implement `IBackfillRecordHandler<T>.ExistsAsync` using your destination's logical identity.
+`true` skips the row and advances progress. `false` invokes `InsertIfMissingAsync`, which must
+atomically recheck coverage and return `Applied` or `AlreadyCovered`. An existence probe can race
+with CDC, so an unchecked insert or upsert does not satisfy this contract. Existing destination
+records are authoritative. A CDC delete must retain a durable coverage marker if backfill could
+otherwise recreate that identity. Include tenant identity in both checks and writes when applicable.
+
+For fewer destination round trips, implement `IBatchBackfillRecordHandler<T>.ExistsBatchAsync`.
+Return exactly one boolean per input position, retaining duplicates and input order. A malformed
+result fails the batch before writes or checkpoints. Batch probes use a separate DI scope; writes
+retain per-record scopes. Probe and write exceptions propagate and leave failed work retryable.
+Counts include inserted rows, covered rows, and replayed successful attempts. Page checkpoints
+advance only after every preceding record has succeeded or was covered.
+
+The queue persists the operation identity and both bounds. Retries use these stored values even
+if application configuration changes. Re-enqueueing the same operation and exact processor name
+returns the same task identity without resetting an existing task. Changed bounds for that pending
+identity are refused. Completed rows are deleted, so enqueueing again can replay safely; this is
+not a permanent completion ledger. A processor lacking backfill capabilities fails before fetching.
+Ordinary tasks with no window continue to use the existing fetch and record-handler contracts.
+
+Before upgrading an existing queue, run the shipped `scripts/002_AddBackfillWindow.sql`; new
+installations use `scripts/001_CreateDataProcessingSchema.sql`. Both scripts use the default schema
+and table names; adjust them when your options differ. The upgrade keeps existing progress and sets
+the new nullable columns to null for ordinary tasks. Deploy the schema before window-aware queue
+readers. The orchestrator does not perform runtime DDL.
+
 ## Fixed SQL execution
 
 The built-in task requests execute statically bound ADO.NET commands and use explicit row mapping.

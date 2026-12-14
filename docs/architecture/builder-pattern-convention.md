@@ -47,6 +47,13 @@ public interface IEventSourcingBuilder
 }
 ```
 
+> **The member list above is an illustration of the pattern, not the shipped surface.**
+> `IEventSourcingBuilder` is a real type, and `UseEventStore<TEventStore>()` is a real member of it —
+> but `UseSnapshotStore` does not exist. A snapshot store is registered with
+> `services.AddTenantAwareStore<ISnapshotStore, TStore>()`, which is not a wrapper over `AddSingleton`:
+> it inspects the store's shape at registration and throws there if no tenant mechanism is declared.
+> Read the interface before citing a member from this page.
+
 **Returns:** `IServiceCollection`. Builder is passed via callback.
 
 ### Pattern 3: Complex Infrastructure (returns builder)

@@ -101,6 +101,88 @@ public sealed class DispatchCompositionIsContinuableShould
 	}
 
 	[Fact]
+	public void ApplyBothConfiguresWhenTwoIndependentCallersEachConfigureDispatch()
+	{
+		// SAFETY, and the one a consumer cannot see going wrong. Two independently-authored libraries may
+		// each call AddDispatch(configure) on one collection -- neither knows about the other -- and both
+		// must take effect. Microsoft's equivalent accumulates: two calls to Configure<TOptions> both
+		// apply. A dropped configure is frequently a security control, and it would be dropped with no
+		// error and no log.
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+
+		_ = services.AddDispatch(static d => d.UseMiddleware<ProbeMiddleware>());
+		_ = services.AddDispatch(static d => d.UseMiddleware<SecondProbeMiddleware>());
+
+		using var provider = services.BuildServiceProvider();
+
+		ConfiguredMiddlewareCount(provider.GetRequiredService<IDispatcher>()).ShouldBe(
+			2,
+			"both AddDispatch(configure) calls must reach the materialised pipeline; a 1 here means the "
+			+ "second caller's middleware was silently discarded");
+
+		// The descriptors must exist too, or the pipeline names a middleware the container cannot build.
+		_ = provider.GetRequiredService<ProbeMiddleware>();
+		_ = provider.GetRequiredService<SecondProbeMiddleware>();
+	}
+
+	[Fact]
+	public void SeatOneMiddlewareWhenTheSameConfigureActionRunsTwice()
+	{
+		// LIVENESS for the arm above, and the shape our own shipped conformance kit drives:
+		// MinimalWiringConformanceTestKit<T>.ExecuteIdempotenceGate invokes a consumer's WHOLE
+		// registration action twice to prove calling it twice is safe. An accumulate that is not
+		// deduplicating satisfies the safety arm and doubles the pipeline here -- and a doubled
+		// short-circuiting middleware is a defect, not a preference: a second inbox pass sees the message
+		// its own first pass admitted, calls it a duplicate, and suppresses the handler.
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+
+		static void Register(IServiceCollection s) =>
+			_ = s.AddDispatch(static d => d.UseMiddleware<ProbeMiddleware>());
+
+		Register(services);
+		Register(services);
+
+		using var provider = services.BuildServiceProvider();
+
+		ConfiguredMiddlewareCount(provider.GetRequiredService<IDispatcher>()).ShouldBe(
+			1,
+			"replaying one registration action must seat the middleware once, not twice");
+	}
+
+	[Fact]
+	public void PromoteStatelessHandlersWhenTheSecondConfigureIsTheOneThatOptsIn()
+	{
+		// The promotion reads the handler set and the options as they stand when it runs, so it is the
+		// one Build() step that must run on a REPEAT call rather than be skipped with the rest. A
+		// consumer whose second AddDispatch(configure) carries the opt-in -- or registers the handlers it
+		// applies to -- otherwise gets no promotion and nothing says why.
+		if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+		{
+			// The analyzer declines to prove statelessness without complete reflection metadata, so under
+			// AOT there is no promotion to observe and this arm would assert nothing. Say so rather than
+			// passing: a not-exercised arm is not a pass.
+			Assert.Skip("handler promotion is not attempted where reflection metadata is incomplete");
+		}
+
+		var services = new ServiceCollection();
+		_ = services.AddLogging();
+
+		_ = services.AddDispatch(static d =>
+			d.Services.AddTransient<IActionHandler<ProbeAction>, ProbeActionHandler>());
+		_ = services.AddDispatch(static d =>
+			d.WithOptions(static o => o.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton = true));
+
+		var descriptor = services.LastOrDefault(static d => d.ServiceType == typeof(IActionHandler<ProbeAction>));
+		_ = descriptor.ShouldNotBeNull("the handler registered by the first configure must still be present");
+
+		descriptor.Lifetime.ShouldBe(
+			ServiceLifetime.Singleton,
+			"the opt-in arrived on the second AddDispatch(configure); promotion must still be applied");
+	}
+
+	[Fact]
 	public void ResolveTheSameTransportBindingRegistryTheBuilderConfigures()
 	{
 		// The same root cause seen from the transport side, and it has to be measured on the REAL path.
@@ -129,6 +211,33 @@ public sealed class DispatchCompositionIsContinuableShould
 	}
 
 	private sealed class ProbeMiddleware : IDispatchMiddleware
+	{
+		public DispatchMiddlewareStage? Stage => null;
+
+		public ValueTask<IMessageResult> InvokeAsync(
+			IDispatchMessage message,
+			IMessageContext context,
+			DispatchRequestDelegate next,
+			CancellationToken cancellationToken) => next(message, context, cancellationToken);
+	}
+
+	private sealed record ProbeAction : IDispatchAction;
+
+	/// <summary>
+	///     Stateless by construction -- no fields -- which is what makes it eligible for promotion.
+	/// </summary>
+	private sealed class ProbeActionHandler : IActionHandler<ProbeAction>
+	{
+		public ValueTask HandleAsync(ProbeAction action, IMessageContext context, CancellationToken cancellationToken) =>
+			ValueTask.CompletedTask;
+	}
+
+	/// <summary>
+	///     A distinct type, so that two configures contributing different middleware is distinguishable
+	///     from one configure contributing the same middleware twice. One probe type cannot tell those
+	///     apart, because the global set deduplicates by concrete type.
+	/// </summary>
+	private sealed class SecondProbeMiddleware : IDispatchMiddleware
 	{
 		public DispatchMiddlewareStage? Stage => null;
 

@@ -1,4 +1,4 @@
-﻿---
+---
 sidebar_position: 2
 title: Domain Modeling
 description: Build domain models with aggregates, entities, and value objects
@@ -54,7 +54,7 @@ Excalibur provides building blocks for domain-driven design (DDD): **aggregates*
 Each aggregate is a transactional boundary. All changes within an aggregate must be consistent:
 
 ```csharp
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public void AddLine(string productId, int quantity, decimal price)
@@ -75,14 +75,14 @@ Never embed one aggregate inside another:
 
 ```csharp
 // Correct: Reference by ID
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; }  // Just the ID
 }
 
 // Wrong: Don't embed aggregates
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public Customer Customer { get; }  // Never do this
@@ -119,7 +119,7 @@ private bool Apply(OrderSubmitted e)
 using Excalibur.Domain.Model;
 using Excalibur.Dispatch;
 
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -215,16 +215,16 @@ Only include what's necessary for consistency:
 
 ```csharp
 // String keys (most common, simple)
-[MessageName("Customer")]
+[StreamName("Customer")]
 public class Customer : AggregateRoot { }
 
 // Guid keys (distributed systems)
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid> { }
 
 // Strongly-typed IDs (type safety)
 public readonly record struct OrderId(Guid Value);
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<OrderId> { }
 ```
 

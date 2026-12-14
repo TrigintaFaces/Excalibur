@@ -50,14 +50,17 @@ public sealed class PoolHealthShould
 		values.Length.ShouldBe(3);
 	}
 
+	// PoolHealth is internal (no producer a consumer can reach hands one out), so a PUBLIC xUnit theory
+	// method cannot take it as a parameter -- CS0051, inconsistent accessibility. The underlying value
+	// crosses the signature instead and the cast happens inside, which asserts the same property.
 	[Theory]
-	[InlineData(PoolHealth.Healthy)]
-	[InlineData(PoolHealth.Warning)]
-	[InlineData(PoolHealth.Critical)]
-	public void AllValues_AreDefined(PoolHealth health)
+	[InlineData(0)]
+	[InlineData(1)]
+	[InlineData(2)]
+	public void AllValues_AreDefined(int healthValue)
 	{
 		// Assert
-		Enum.IsDefined(health).ShouldBeTrue();
+		Enum.IsDefined((PoolHealth)healthValue).ShouldBeTrue();
 	}
 
 	#endregion
@@ -90,11 +93,14 @@ public sealed class PoolHealthShould
 	#region Parsing Tests
 
 	[Theory]
-	[InlineData("Healthy", PoolHealth.Healthy)]
-	[InlineData("Warning", PoolHealth.Warning)]
-	[InlineData("Critical", PoolHealth.Critical)]
-	public void Parse_ReturnsExpectedValue(string input, PoolHealth expected)
+	[InlineData("Healthy", 0)]
+	[InlineData("Warning", 1)]
+	[InlineData("Critical", 2)]
+	public void Parse_ReturnsExpectedValue(string input, int expectedValue)
 	{
+		// Arrange
+		var expected = (PoolHealth)expectedValue;
+
 		// Act
 		var result = Enum.Parse<PoolHealth>(input);
 

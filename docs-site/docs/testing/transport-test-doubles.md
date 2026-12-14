@@ -123,7 +123,7 @@ var receiver = new InMemoryTransportReceiver("orders-queue");
 
 receiver.Enqueue(new TransportReceivedMessage
 {
-    Id = "msg-1",
+    DeliveryId = "msg-1",
     Body = System.Text.Encoding.UTF8.GetBytes("order-data"),
     ContentType = "application/json",
 });
@@ -133,8 +133,8 @@ Enqueue multiple messages at once:
 
 ```csharp
 receiver.Enqueue(
-    new TransportReceivedMessage { Id = "msg-1", Body = body1 },
-    new TransportReceivedMessage { Id = "msg-2", Body = body2 }
+    new TransportReceivedMessage { DeliveryId = "msg-1", Body = body1 },
+    new TransportReceivedMessage { DeliveryId = "msg-2", Body = body2 }
 );
 ```
 
@@ -143,9 +143,9 @@ receiver.Enqueue(
 `ReceiveAsync` returns immediately with whatever messages are currently in the queue, up to `maxMessages`. It does not block or wait for messages:
 
 ```csharp
-receiver.Enqueue(new TransportReceivedMessage { Id = "msg-1" });
-receiver.Enqueue(new TransportReceivedMessage { Id = "msg-2" });
-receiver.Enqueue(new TransportReceivedMessage { Id = "msg-3" });
+receiver.Enqueue(new TransportReceivedMessage { DeliveryId = "msg-1" });
+receiver.Enqueue(new TransportReceivedMessage { DeliveryId = "msg-2" });
+receiver.Enqueue(new TransportReceivedMessage { DeliveryId = "msg-3" });
 
 var batch = await receiver.ReceiveAsync(2, CancellationToken.None);
 batch.Count.ShouldBe(2);
@@ -162,7 +162,7 @@ empty.Count.ShouldBe(0);
 After receiving messages, call `AcknowledgeAsync` or `RejectAsync` to settle them. The receiver tracks all settlements:
 
 ```csharp
-receiver.Enqueue(new TransportReceivedMessage { Id = "msg-1" });
+receiver.Enqueue(new TransportReceivedMessage { DeliveryId = "msg-1" });
 var messages = await receiver.ReceiveAsync(10, CancellationToken.None);
 
 // Acknowledge the message
@@ -170,7 +170,7 @@ await receiver.AcknowledgeAsync(messages[0], CancellationToken.None);
 receiver.AcknowledgedMessages.Count.ShouldBe(1);
 
 // Or reject with a reason
-receiver.Enqueue(new TransportReceivedMessage { Id = "msg-2" });
+receiver.Enqueue(new TransportReceivedMessage { DeliveryId = "msg-2" });
 var batch2 = await receiver.ReceiveAsync(10, CancellationToken.None);
 await receiver.RejectAsync(batch2[0], "Invalid format", requeue: false, CancellationToken.None);
 
@@ -222,7 +222,7 @@ var subscribeTask = subscriber.SubscribeAsync(
 
 // Push a test message
 var action = await subscriber.PushAsync(
-    new TransportReceivedMessage { Id = "msg-1" },
+    new TransportReceivedMessage { DeliveryId = "msg-1" },
     CancellationToken.None);
 
 action.ShouldBe(MessageAction.Acknowledge);
@@ -267,7 +267,7 @@ subscriber.ProcessedMessages.Count.ShouldBe(3);
 // Defined in: Excalibur.Dispatch.Testing/Transport/InMemoryTransportSubscriber.cs
 // public sealed record ProcessedMessage(TransportReceivedMessage Message, MessageAction Action);
 var first = subscriber.ProcessedMessages[0];
-first.Message.Id.ShouldBe("msg-1");
+first.Message.DeliveryId.ShouldBe("msg-1");
 first.Action.ShouldBe(MessageAction.Acknowledge);
 ```
 

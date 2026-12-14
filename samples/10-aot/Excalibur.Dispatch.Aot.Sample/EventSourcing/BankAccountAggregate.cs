@@ -30,7 +30,7 @@ namespace Excalibur.Dispatch.Aot.Sample.EventSourcing;
 /// </list>
 /// </para>
 /// </remarks>
-[MessageName("BankAccountAggregate")]
+[StreamName("BankAccountAggregate")]
 public sealed class BankAccountAggregate : AggregateRoot
 {
 	/// <summary>

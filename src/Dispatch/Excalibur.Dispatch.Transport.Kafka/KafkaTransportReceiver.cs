@@ -35,16 +35,15 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	private const int DefaultMaxBatchSize = 100;
 	private static readonly TimeSpan DefaultMaxBatchWait = TimeSpan.FromMilliseconds(1000);
 
-	private readonly IConsumer<string, byte[]> _consumer;
+	private readonly KafkaConsumerSession _session;
+	private readonly KafkaReceiveLifetime _lifetime;
+	private readonly bool _ownsSession;
 	private readonly ILogger _logger;
 	private readonly int? _maxPayloadBytes;
 	private readonly bool _decodeConfluentFraming;
 	private readonly KafkaPartitionProgress _progress;
-	private readonly KafkaOffsetSettler _settler;
 	private readonly KafkaPoisonRecordRouter _poison;
 	private readonly TimeProvider _timeProvider;
-	private readonly IReadOnlyList<string> _topics;
-	private volatile bool _subscribed;
 	private readonly ConcurrentDictionary<string, Receipt> _receipts = new(StringComparer.Ordinal);
 
 	/// <summary>
@@ -66,7 +65,6 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		public string Handle { get; } = $"{partition.Topic}:{partition.Partition.Value}:{offset}:{generation}";
 	}
 
-	private volatile bool _disposed;
 	private readonly int _maxBatchSize;
 
 	/// <summary>
@@ -123,19 +121,57 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		TimeProvider? timeProvider = null,
 		IReadOnlyList<string>? topics = null)
 	{
+		ArgumentNullException.ThrowIfNull(consumer);
+		ArgumentNullException.ThrowIfNull(source);
+		ArgumentNullException.ThrowIfNull(logger);
 		ArgumentOutOfRangeException.ThrowIfLessThan(maxBatchSize, 1);
-		_topics = topics ?? [];
 		_timeProvider = timeProvider ?? TimeProvider.System;
-		_consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
-		Source = source ?? throw new ArgumentNullException(nameof(source));
-		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		Source = source;
+		_logger = logger;
+		_session = KafkaConsumerSession.Borrow(consumer, source, logger, progress, topics);
+		_lifetime = new KafkaReceiveLifetime(logger, source);
+		_ownsSession = true;
 		_maxPayloadBytes = maxPayloadBytes;
 		_decodeConfluentFraming = decodeConfluentFraming;
 		_maxBatchSize = maxBatchSize;
-		_progress = progress ?? new KafkaPartitionProgress();
-		_settler = new KafkaOffsetSettler(_consumer, _progress, Source, _logger);
+		_progress = _session.Progress;
 		_poison = poison ?? new KafkaPoisonRecordRouter(deadLetter: null, meter: null, Source, _logger);
 	}
+
+	private KafkaTransportReceiver(
+		KafkaConsumerSession session,
+		string source,
+		ILogger<KafkaTransportReceiver> logger,
+		int? maxPayloadBytes = PayloadSizeGuard.DefaultMaxPayloadBytes,
+		bool decodeConfluentFraming = false,
+		KafkaPoisonRecordRouter? poison = null,
+		int maxBatchSize = DefaultMaxBatchSize,
+		TimeProvider? timeProvider = null,
+		bool ownsSession = false)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThan(maxBatchSize, 1);
+		_timeProvider = timeProvider ?? TimeProvider.System;
+		_session = session ?? throw new ArgumentNullException(nameof(session));
+		Source = source ?? throw new ArgumentNullException(nameof(source));
+		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_lifetime = new KafkaReceiveLifetime(logger, source);
+		_ownsSession = ownsSession;
+		_maxPayloadBytes = maxPayloadBytes;
+		_decodeConfluentFraming = decodeConfluentFraming;
+		_maxBatchSize = maxBatchSize;
+		_progress = session.Progress;
+		_poison = poison ?? new KafkaPoisonRecordRouter(deadLetter: null, meter: null, Source, _logger);
+	}
+
+	internal static KafkaTransportReceiver CreateShared(
+		KafkaConsumerSession session,
+		string source,
+		ILogger<KafkaTransportReceiver> logger,
+		int? maxPayloadBytes,
+		bool decodeConfluentFraming,
+		KafkaPoisonRecordRouter poison,
+		int maxBatchSize) =>
+		new(session, source, logger, maxPayloadBytes, decodeConfluentFraming, poison, maxBatchSize);
 
 	/// <summary>
 	/// Materializes the transport body, stripping Confluent Schema Registry framing when this transport is
@@ -167,7 +203,12 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 			return [];
 		}
 
-		EnsureSubscribed();
+		using var localOperation = _lifetime.Enter();
+		using var sharedOperation = _session.EnterOperation();
+		using var stopping = CancellationTokenSource.CreateLinkedTokenSource(
+			cancellationToken, _lifetime.StoppingToken, _session.StoppingToken);
+		cancellationToken = stopping.Token;
+		_session.EnsureSubscribed();
 
 		var messages = new List<TransportReceivedMessage>();
 
@@ -190,7 +231,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 				Receipt delivery;
 				lock (_progress.OperationGate)
 				{
-					consumeResult = _consumer.Consume(pollTimeout);
+					consumeResult = _session.Consume(pollTimeout);
 					if (consumeResult?.Message == null)
 					{
 						break;
@@ -211,7 +252,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 						LogOwedOffsetReseek(Source, consumeResult.Partition.Value, seekTo);
 						try
 						{
-							_consumer.Seek(new TopicPartitionOffset(consumeResult.TopicPartition, new Offset(seekTo)));
+							_session.Seek(new TopicPartitionOffset(consumeResult.TopicPartition, new Offset(seekTo)));
 
 							// Reported only once the seek returned: the binding waits for it and throws on any failure.
 							_progress.NoteSeekIssued(consumeResult.TopicPartition, seekTo);
@@ -281,7 +322,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 				}
 
 				messages.Add(received);
-				LogMessageReceived(received.Id, Source);
+				LogMessageReceived(received.DeliveryId, Source);
 			}
 
 			return messages;
@@ -298,6 +339,8 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	public Task AcknowledgeAsync(TransportReceivedMessage message, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(message);
+		using var localOperation = _lifetime.Enter();
+		using var sharedOperation = _session.EnterOperation();
 		lock (_progress.OperationGate)
 		{
 			try
@@ -305,7 +348,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 				var receiptHandle = GetReceiptHandle(message);
 				var receipt = GetSettlementReceipt(message, receiptHandle);
 				SettlePublicTerminal(receiptHandle, receipt);
-				LogMessageAcknowledged(message.Id, Source);
+				LogMessageAcknowledged(message.DeliveryId, Source);
 				return Task.CompletedTask;
 			}
 			catch (TransportSettlementException)
@@ -314,7 +357,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 			}
 			catch (Exception ex)
 			{
-				LogAcknowledgeError(message.Id, Source, ex);
+				LogAcknowledgeError(message.DeliveryId, Source, ex);
 				throw NativeSettlementFailure("acknowledge", ex);
 			}
 		}
@@ -324,6 +367,11 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	public async Task RejectAsync(TransportReceivedMessage message, string? reason, bool requeue, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(message);
+		using var localOperation = _lifetime.Enter();
+		using var sharedOperation = _session.EnterOperation();
+		using var stopping = CancellationTokenSource.CreateLinkedTokenSource(
+			cancellationToken, _lifetime.StoppingToken, _session.StoppingToken);
+		cancellationToken = stopping.Token;
 		if (!requeue)
 		{
 			await DeadLetterAsync(message, reason, cancellationToken).ConfigureAwait(false);
@@ -382,12 +430,56 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		{
 			await _poison.DeadLetterRejectedAsync(ToDeadLetterMessage(message, receipt), reason, cancellationToken).ConfigureAwait(false);
 		}
+		catch (OperationCanceledException) when (_lifetime.StoppingToken.IsCancellationRequested || _session.StoppingToken.IsCancellationRequested)
+		{
+			ReturnInterruptedReject(receipt);
+			throw;
+		}
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
 			throw NativeSettlementFailure("dead-letter", ex);
 		}
 
 		RequeueOrSettle(message, reason, requeue: false);
+	}
+
+	private void ReturnInterruptedReject(Receipt receipt)
+	{
+		lock (_progress.OperationGate)
+		{
+			if (!_receipts.TryGetValue(receipt.Handle, out var current) || !ReferenceEquals(current, receipt))
+			{
+				return;
+			}
+
+			try
+			{
+				// Only the awaited, interrupted copy belongs to this operation. An acknowledged copy and
+				// unrelated receipts held by callers never enter this shutdown recovery path.
+				var outcome = _progress.TryRequeue(receipt.Partition, receipt.Offset, receipt.Generation, out var seekOffset);
+				if (outcome == KafkaRequeueOutcome.Requeued)
+				{
+					_session.Seek(new TopicPartitionOffset(receipt.Partition, new Offset(seekOffset)));
+					_ = _receipts.TryRemove(new KeyValuePair<string, Receipt>(receipt.Handle, receipt));
+				}
+				else if (outcome == KafkaRequeueOutcome.StaleGeneration)
+				{
+					_ = _receipts.TryRemove(new KeyValuePair<string, Receipt>(receipt.Handle, receipt));
+				}
+			}
+			catch (Exception exception)
+			{
+				// Retain the original cancellation; a failed seek leaves the offset awaiting redelivery.
+				try
+				{
+					LogUndeliveredBatchSeekFailed(Source, receipt.Partition.Partition.Value, receipt.Offset, exception);
+				}
+				catch (Exception)
+				{
+					// A diagnostic failure must not replace the interrupted copy's cancellation.
+				}
+			}
+		}
 	}
 
 	private static TransportMessage ToDeadLetterMessage(TransportReceivedMessage message, Receipt receipt)
@@ -436,15 +528,15 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 					}
 
 					// Native failure keeps both the receipt and the owed offset available for retry.
-					_consumer.Seek(new TopicPartitionOffset(receipt.Partition, new Offset(seekOffset)));
+					_session.Seek(new TopicPartitionOffset(receipt.Partition, new Offset(seekOffset)));
 					_ = _receipts.TryRemove(new KeyValuePair<string, Receipt>(receiptHandle, receipt));
 					LogMessageRequeueSeek(Source, receipt.Partition.Partition.Value, seekOffset);
-					LogMessageRejectedRequeue(message.Id, Source, reason ?? "no reason");
+					LogMessageRejectedRequeue(message.DeliveryId, Source, reason ?? "no reason");
 				}
 				else
 				{
 					SettlePublicTerminal(receiptHandle, receipt);
-					LogMessageRejected(message.Id, Source, reason ?? "no reason");
+					LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason");
 				}
 
 				return;
@@ -456,27 +548,6 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 			catch (Exception ex)
 			{
 				throw NativeSettlementFailure("reject", ex);
-			}
-		}
-	}
-
-	/// <summary>
-	/// Subscribes the consumer to the configured topics once, before the first poll. A consumer that is never
-	/// subscribed polls nothing, so a receiver registered without this returned no records at all.
-	/// </summary>
-	private void EnsureSubscribed()
-	{
-		if (_subscribed || _topics.Count == 0)
-		{
-			return;
-		}
-
-		lock (_progress.OperationGate)
-		{
-			if (!_subscribed)
-			{
-				_consumer.Subscribe(_topics);
-				_subscribed = true;
 			}
 		}
 	}
@@ -526,7 +597,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 		ArgumentNullException.ThrowIfNull(serviceType);
 		if (serviceType == typeof(IConsumer<string, byte[]>))
 		{
-			return _consumer;
+			return _session.GetService(serviceType);
 		}
 
 		if (serviceType == typeof(TransportReceiverCapabilities))
@@ -544,17 +615,23 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	}
 
 	/// <inheritdoc />
-	public ValueTask DisposeAsync()
+	public async ValueTask DisposeAsync()
 	{
-		if (_disposed)
+		await _lifetime.DisposeAsync().ConfigureAwait(false);
+		if (_ownsSession)
 		{
-			return ValueTask.CompletedTask;
+			await _session.DisposeAsync().ConfigureAwait(false);
 		}
 
-		_disposed = true;
-		LogDisposed(Source);
+		try
+		{
+			LogDisposed(Source);
+		}
+		catch (Exception)
+		{
+			// Container disposal must continue to the shared session and native consumer.
+		}
 		GC.SuppressFinalize(this);
-		return ValueTask.CompletedTask;
 	}
 
 	/// <summary>
@@ -586,7 +663,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 					_ = _receipts.TryRemove(new KeyValuePair<string, Receipt>(receipt.Handle, receipt));
 					if (_progress.TryRequeue(partition, offset, generation, out var seekOffset) == KafkaRequeueOutcome.Requeued)
 					{
-						_consumer.Seek(new TopicPartitionOffset(partition, new Offset(seekOffset)));
+						_session.Seek(new TopicPartitionOffset(partition, new Offset(seekOffset)));
 					}
 				}
 				catch (KafkaException ex)
@@ -615,7 +692,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 	/// a rebalance, and so belongs to a tenure that no longer owns the partition.
 	/// </returns>
 	private bool SettleTerminal(TopicPartition partition, long offset, long generation) =>
-		_settler.SettleTerminal(partition, offset, generation);
+		_session.SettleTerminal(partition, offset, generation);
 
 	private TransportReceivedMessage ConvertToReceivedMessage(
 		global::Confluent.Kafka.ConsumeResult<string, byte[]> consumeResult,
@@ -663,7 +740,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 			// these two, which preferred a non-injective value over an injective one -- and this property is
 			// documented as the unique identifier of the message, so anything landing here is taken at its
 			// word by whoever reads it next.
-			Id = messageId ?? receiptHandle,
+			DeliveryId = messageId ?? receiptHandle,
 			// Kafka counts no deliveries, so DeliveryCount stays unknown (null). The identity is the producer's, else
 			// the record's position, which names the same record on every redelivery.
 			MessageId = messageId
@@ -673,7 +750,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 			ContentType = contentType,
 			MessageType = messageType,
 			CorrelationId = correlationId,
-			Source = Source,
+			Source = consumeResult.Topic,
 			PartitionKey = consumeResult.Message.Key,
 			EnqueuedAt = consumeResult.Message.Timestamp.UtcDateTime != DateTime.MinValue
 				? new DateTimeOffset(consumeResult.Message.Timestamp.UtcDateTime, TimeSpan.Zero)
@@ -682,7 +759,7 @@ internal sealed partial class KafkaTransportReceiver : ITransportReceiver
 			ProviderData = new Dictionary<string, object>
 			{
 				["kafka.topic"] = consumeResult.Topic,
-				["kafka.partition"] = consumeResult.Partition.Value,
+				[TransportOrderingMetadata.KafkaPartitionKey] = consumeResult.Partition.Value,
 				[TransportOrderingMetadata.KafkaOffsetKey] = consumeResult.Offset.Value,
 				["kafka.receipt_handle"] = receiptHandle,
 				["kafka.receipt_entry"] = receipt,

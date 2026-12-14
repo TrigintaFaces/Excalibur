@@ -92,6 +92,12 @@ builder.Services.AddExcalibur(excalibur => excalibur
         .EnableBackgroundProcessing();
     }));
 
+// This template asks you to apply the packaged schema by hand, so nothing otherwise checks that the
+// outbox table still carries the columns the store's statements bind after a package upgrade. This takes
+// one catalog query at startup and refuses the start when a column is missing, naming it and the script.
+// A table that is not there yet is reported and the host starts, so first run is unaffected.
+builder.Services.AddOutboxSchemaValidation();
+
 // The processor requires an explicit recovery queue independently of its outbox store.
 // Apply the package's outbox/dead-letter schema before starting this host.
 builder.Services.AddSqlServerDeadLetterQueue(options =>

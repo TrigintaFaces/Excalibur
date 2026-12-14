@@ -272,6 +272,12 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		// collection must still run the rest of Build().
 		if (_state.IsBuilt)
 		{
+			// The composition is already materialised, so the registrations below must not run again --
+			// but the promotion must, because it reads the handler set and the options as they stand NOW.
+			// A consumer whose second AddDispatch(configure) is the one that opts in, or that registers
+			// the handlers, would otherwise get no promotion and no indication of why. Replaying it is
+			// safe: it rewrites Transient descriptors in place and skips everything already Singleton.
+			PromoteEligibleHandlersIfOptedIn();
 			return new DeferredDispatcher(RegisterDeferredComposition());
 		}
 
@@ -304,13 +310,30 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		_state.IsBuilt = true;
 		var dispatcherHolder = RegisterDeferredComposition();
 
-		// PERF: Auto-promote eligible transient handlers to singleton when opted in.
-		if (_options.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton)
-		{
-			HandlerLifetimeAnalyzer.PromoteEligibleHandlers(Services);
-		}
+		PromoteEligibleHandlersIfOptedIn();
 
 		return new DeferredDispatcher(dispatcherHolder);
+	}
+
+	/// <summary>
+	///     Auto-promotes eligible transient handlers to singleton, when the composition opted in.
+	///     Idempotent: it rewrites Transient descriptors in place and skips anything already Singleton,
+	///     which is what lets a repeat <see cref="Build" /> run it again rather than skip it.
+	/// </summary>
+	[UnconditionalSuppressMessage(
+		"Trimming",
+		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
+		Justification =
+			"The analyzer refuses to attempt the proof where reflection metadata is incomplete: it returns "
+			+ "immediately when RuntimeFeature.IsDynamicCodeSupported is false, so under trimming and Native "
+			+ "AOT it promotes nothing and inspects nothing. The reflective path it is annotated for is "
+			+ "unreachable in exactly the configurations the annotation protects.")]
+	private void PromoteEligibleHandlersIfOptedIn()
+	{
+		if (_options.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton)
+		{
+			_ = HandlerLifetimeAnalyzer.PromoteEligibleHandlers(Services);
+		}
 	}
 
 	/// <summary>

@@ -747,6 +747,11 @@ Standalone bus policies retain their configured retries. Fanout remembers succes
 that logical retry sequence and retries only transient failures; permanent failures remain in the final
 aggregate outcome. A new dispatch starts a new sequence, even when the same context is reused.
 
+At retry exhaustion, `RetryMiddleware` preserves the final attempt's outcome. A returned failed result
+is returned unchanged, even if an earlier attempt threw; a final thrown exception propagates as the same
+exception instance, even if an earlier attempt returned a failed result. An earlier exception does not
+replace the final returned result.
+
 This does not establish whether a remote write committed before a timeout. Use an idempotency key or a
 dependency-specific outcome check before replaying operations with ambiguous effects. Independently
 cloning a failed result can lose its classification provenance, although completed or permanent fanout

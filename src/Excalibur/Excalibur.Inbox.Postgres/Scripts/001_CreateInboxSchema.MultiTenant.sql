@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS public.inbox_messages (
     last_error       TEXT         NULL,
     last_attempt_at  TIMESTAMPTZ  NULL,
     lease_expires_at TIMESTAMPTZ  NULL,
+    lease_token     VARCHAR(32) NULL,
+    recovery_disposition INTEGER NOT NULL DEFAULT 0,
     correlation_id   TEXT         NULL,
     tenant_id        VARCHAR(64)         NOT NULL,
     source           TEXT         NULL,

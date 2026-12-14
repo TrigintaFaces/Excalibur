@@ -718,7 +718,7 @@ public sealed partial class PostgresProjectionStore<TProjection> : ITransactiona
         }
 
 		if (serviceType == typeof(Projections.IProjectionSchemaProbe)) { return new PostgresProjectionSchemaProbe(_dataSource, _qualifiedTable, _destinationKind); }
-		if (serviceType == typeof(IProjectionTenantBoundary)) { return ProjectionTenantBoundary.Partition(_tenantContext.TenantId!); }
+		if (serviceType == typeof(IProjectionTenantBoundary)) { return TenantBoundaryOrNull(); }
 		if (serviceType == typeof(IProjectionDestinationIdentity))
 		{
 			// The schema and table exactly as every statement in this store emits them, composed once in
@@ -748,6 +748,32 @@ public sealed partial class PostgresProjectionStore<TProjection> : ITransactiona
 
 	/// <summary>Which apply path owns this destination. Decided at construction, never probed.</summary>
 	private readonly ProjectionDestinationKind _destinationKind;
+
+	/// <summary>
+	/// The tenant partition this store enforces, or <see langword="null"/> when no tenant is set and it
+	/// therefore cannot name one.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>A CAPABILITY PROBE ANSWERS YES OR NO; IT DOES NOT RAISE.</b> Building the boundary eagerly made
+	/// this store throw out of a capability lookup whose contract permits one exception and names a null
+	/// return as the way to decline — so no caller could ask whether the capability was available without
+	/// handling a failure the contract does not declare.
+	/// </para>
+	/// <para>
+	/// Returning null is how the absence is REPORTED, not how it is tolerated. The caller refuses on it,
+	/// with a diagnostic naming the contract to implement — which it could never reach while the
+	/// exception escaped first.
+	/// </para>
+	/// </remarks>
+	private ProjectionTenantBoundary? TenantBoundaryOrNull()
+	{
+		var tenantId = _tenantContext.TenantId;
+
+		// The explicit untenanted sentinel is a real answer and is passed through: Partition recognises it
+		// and declares an untenanted partition. Only a genuinely absent tenant leaves nothing to name.
+		return string.IsNullOrWhiteSpace(tenantId) ? null : ProjectionTenantBoundary.Partition(tenantId);
+	}
 
 	private sealed class ConfiguredDestinationIdentity(string identity) : IProjectionDestinationIdentity
 	{

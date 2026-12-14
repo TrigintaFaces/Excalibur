@@ -86,6 +86,53 @@ public interface IErasureStore
 	/// <exception cref="ObjectDisposedException">
 	/// The store has been disposed. The request was <b>not</b> stored.
 	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// <b>THE TWO TENANCY FACTS AN IMPLEMENTATION MUST ASSIGN, AND THEY ARE NOT THE SAME VALUE.</b> This
+	/// contract previously said nothing about either, so an implementor had to discover the obligation
+	/// from a property they were merely filling in. Stated here because this is the member they read.
+	/// </para>
+	/// <para>
+	/// <see cref="ErasureStatus.TenantId"/> is the tenant IDENTITY the request was filed as. It decides
+	/// which key decrypts the subject's data, and it is resolved by the host rather than taken from
+	/// <paramref name="request"/>.
+	/// </para>
+	/// <para>
+	/// <see cref="ErasureStatus.TenantPartition"/> is the tenant PARTITION, which decides whose legal
+	/// obligations apply, and it carries three obligations an implementation owes:
+	/// </para>
+	/// <list type="number">
+	/// <item>
+	/// <description>
+	/// Its value is a function of <b>whether multi-tenancy is configured</b> — the ambient tenant's
+	/// partition when it is, <see cref="KeyedTenantPartition.Untenanted"/> when it is not. It is NOT
+	/// derived from the shape of any tenant string, and it is NOT a constant. A store that assigns one
+	/// fixed partition to every request satisfies neither this clause nor the gate that reads it.
+	/// </description>
+	/// </item>
+	/// <item>
+	/// <description>
+	/// It is <b>persisted with the request and read back from the stored row</b>, never recomputed on
+	/// read. The reason is not hygiene: a certificate must stay reproducible if the deployment is
+	/// reconfigured between filing and execution, so a partition recomputed later can disagree with the
+	/// one the erasure was judged against.
+	/// </description>
+	/// </item>
+	/// <item>
+	/// <description>
+	/// It is assigned <b>once, at filing</b>, and no later operation may change it. This is a constraint
+	/// on the request's whole history, not on any single read.
+	/// </description>
+	/// </item>
+	/// </list>
+	/// <para>
+	/// <b>Why these are stated rather than left to the implementor.</b> The retention-staleness decision
+	/// on the erasure path joins declarations against this partition. A wrong one finds a slice nothing
+	/// was ever written to, which is indistinguishable from a deployment that declared no retentions — so
+	/// the failure is silent, and its consequence is that a key protecting a legally retained record is
+	/// destroyed while the signed certificate reports the record as kept.
+	/// </para>
+	/// </remarks>
 	Task SaveRequestAsync(
 		ErasureRequest request,
 		DateTimeOffset scheduledExecutionTime,
@@ -254,12 +301,21 @@ public interface IErasureStore
 	/// the claim is a caller error worth reporting; and <see cref="ErasureWriteOutcome.NotFound"/> when no
 	/// such request exists in this tenant.
 	/// </returns>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="status"/> is <see cref="ErasureRequestStatus.InProgress"/>. That status records
+	/// CUSTODY and is writable only by <see cref="ClaimForExecutionAsync"/>, which is the one member that
+	/// mints the identity a fenced write presents; admitting it here would advance a request into the
+	/// claimed status for a caller holding no identity, and every fenced write it then made would compare
+	/// against nothing. This is a caller-contract violation rather than a runtime condition, so it is not
+	/// reported through <see cref="ErasureWriteOutcome"/>: no value of that enum is returned and no retry
+	/// helps. <see cref="ErasureWriteOutcome.StatusRefused"/> is a different thing — the request's own
+	/// state declining a transition this member does accept — and a caller must not treat the two as
+	/// interchangeable.
+	/// </exception>
 	/// <exception cref="ErasureStoreNotProvisionedException">
-	/// The store's backing schema is absent or stale, so the update cannot be attempted at all. Together
-	/// with the custody refusal above, these are the only conditions under which this member does not
-	/// return: a request that is not there is reported as
-	/// <see cref="ErasureWriteOutcome.NotFound"/> and never as an exception, so a caller can always tell
-	/// "no such request" from "this store cannot answer".
+	/// The store's backing schema is absent or stale, so the update cannot be attempted at all. A request
+	/// that is not there is reported as <see cref="ErasureWriteOutcome.NotFound"/> and never as an
+	/// exception, so a caller can always tell "no such request" from "this store cannot answer".
 	/// </exception>
 	/// <exception cref="TenantRequiredException">
 	/// Multi-tenancy is active but no ambient tenant is established, so the update cannot be confined to a

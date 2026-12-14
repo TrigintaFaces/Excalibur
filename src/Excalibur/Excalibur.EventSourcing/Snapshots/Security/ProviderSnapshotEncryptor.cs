@@ -60,10 +60,7 @@ internal sealed class ProviderSnapshotEncryptor : ISnapshotEncryptor
 		var encrypted = await _registry.GetPrimary().EncryptAsync(data, CurrentContext(), cancellationToken)
 			.ConfigureAwait(false);
 		var json = JsonSerializer.SerializeToUtf8Bytes(encrypted, EventSourcingEncryptionJsonContext.Default.EncryptedData);
-		var framed = new byte[EncryptedData.MagicBytes.Length + json.Length];
-		EncryptedData.MagicBytes.CopyTo(framed.AsSpan());
-		json.CopyTo(framed, EncryptedData.MagicBytes.Length);
-		return framed;
+		return EncryptedData.WrapEnvelope(json);
 	}
 
 	/// <inheritdoc />

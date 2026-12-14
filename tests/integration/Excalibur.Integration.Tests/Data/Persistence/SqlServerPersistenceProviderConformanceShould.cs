@@ -155,9 +155,7 @@ public sealed class SqlServerPersistenceProviderConformanceShould : PersistenceP
 	protected override async Task<(IReadOnlyList<IDataRequest<IDbConnection, object>> Requests, Func<Task<bool>> FirstEffectVisibleAsync, Func<Task<bool>> FirstEffectPersistsWhenBatchSucceedsAsync)?>
 		CreateBatchAtomicityProbeAsync(ISqlPersistenceProvider provider)
 	{
-		await provider.InitializeAsync(
-			new SqlServerPersistenceOptions { Name = provider.Name, ConnectionString = _fixture.ConnectionString },
-			CancellationToken.None).ConfigureAwait(false);
+		await provider.InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 
 		var table = "batch_atomicity_" + Guid.NewGuid().ToString("N");
 		await ExecuteAsync($"CREATE TABLE [{table}] (id int primary key)").ConfigureAwait(false);
@@ -189,9 +187,7 @@ public sealed class SqlServerPersistenceProviderConformanceShould : PersistenceP
 	protected override async Task<(IReadOnlyList<IDataRequest<IDbConnection, object>> Requests, Func<Task<bool>> EffectVisibleAsync)?>
 		CreateScopedBatchProbeAsync(ISqlPersistenceProvider provider)
 	{
-		await provider.InitializeAsync(
-			new SqlServerPersistenceOptions { Name = provider.Name, ConnectionString = _fixture.ConnectionString },
-			CancellationToken.None).ConfigureAwait(false);
+		await provider.InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 
 		var table = "scoped_batch_" + Guid.NewGuid().ToString("N");
 		await ExecuteAsync($"CREATE TABLE [{table}] (id int primary key)").ConfigureAwait(false);

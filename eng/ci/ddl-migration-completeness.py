@@ -517,9 +517,22 @@ def csharp_facts(source: str, companions: tuple[tuple[str, str], ...] = ()):
                                      stdout=subprocess.PIPE, text=True, encoding="utf-8")
         atexit.register(_compiler.terminate)
     request = {"source": source, "companions": dict(companions)} if companions else source
-    _compiler.stdin.write(json.dumps(request) + "\n")
-    _compiler.stdin.flush()
-    response = _compiler.stdout.readline()
+    # A dead or dying extractor must REFUSE, not crash. The missing-DLL case above is guarded, but once
+    # the process exists its pipe can still break -- it exits between requests, the runtime fails to
+    # start, or the OS tears the pipe down -- and then write/flush raises rather than returning. On
+    # Windows that surfaces as OSError [Errno 22] Invalid argument from stdin.flush(), which reads as a
+    # gate crash: a traceback, no verdict, and nothing saying whether the tree is clean. It is the same
+    # state the next line already handles correctly when the pipe closes cleanly, so it gets the same
+    # answer. REFUSE means NOTHING WAS MEASURED and is not a pass; see this script's own three-state
+    # contract.
+    try:
+        _compiler.stdin.write(json.dumps(request) + "\n")
+        _compiler.stdin.flush()
+        response = _compiler.stdout.readline()
+    except (OSError, ValueError) as error:
+        raise Refuse("C# DDL compiler pipe broke mid-request ("
+                     + type(error).__name__ + ": " + str(error)
+                     + "); rebuild RepositoryChecks and re-run") from error
     if not response:
         raise Refuse("C# DDL compiler stopped without a response")
     facts = json.loads(response)
@@ -971,6 +984,81 @@ def deltas(old: Table, new: Table) -> list[tuple[str, str]]:
     return out
 
 
+def constraint_name_of(text: str) -> str | None:
+    """The NAME in `CONSTRAINT <name> ...`, upper-cased, or None when it cannot be read.
+
+    Matching must key on the NAME and never on the constraint TEXT. A finding's key carries the
+    constraint upper-cased and TRUNCATED -- "CONSTRAINT PK_DATAINVENTORYREGISTRATIONS PRIMARY KEY
+    CLUSTER", cut mid-word -- so a signature computed from the full source text can never equal one
+    computed from the key. An earlier attempt at this filter compared signatures and therefore
+    matched almost nothing, dropping live PRIMARY KEY and UNIQUE findings; it was caught only
+    because the baseline enforces staleness in BOTH directions and reported 18 entries no longer
+    produced. The name survives truncation because it precedes it.
+    """
+    match = re.match(r"\s*CONSTRAINT\s+\[?([A-Za-z0-9_]+)\]?", text, re.IGNORECASE)
+    return match.group(1).upper() if match else None
+
+
+def still_present_in_tree(root: str, path: str, items: list[Finding]) -> list[Finding]:
+    """Drop findings whose subject is no longer in the artifact AS IT STANDS TODAY.
+
+    deltas() answers "would an existing database pick this change up by re-running the CREATE",
+    which is only a live question while the change is still IN the CREATE. It emits column-added,
+    column-altered and constraint-added and has NO removal case, so a change that was added and then
+    REVERTED produced no cancelling delta and was reported forever. Measured: four
+    CK_EventStoreEvents_*Unpadded constraints added in 1766b706f and reverted in 767cf9188e were
+    still failing this gate, and the remedy it printed -- ship an ALTER TABLE -- would have
+    re-introduced a change that reddened 14 integration arms and contradicted the event-store
+    guarantee doc, which pins the *Length columns as the isolation mechanism.
+
+    FAIL-CLOSED BY CONSTRUCTION, and this is the load-bearing half. A filter that drops a finding
+    whenever it cannot FIND the subject hides a genuinely-owed change the moment its file is
+    renamed, reorganised, unparseable, or its key truncated past recognition -- turning this gate
+    from over-reporting into silently under-reporting, which is far worse: it is the only thing
+    standing between a schema change and a consumer's database. So a finding is dropped ONLY when
+    the current artifact reads, parses, still declares the table, and the subject is positively
+    ABSENT by a comparison that could have succeeded. Every other outcome KEEPS it.
+
+    The non-vacuity proof is the baseline itself, which fails on an entry that is no longer
+    produced: a filter that over-drops shows new=0 AND a non-zero stale-baseline, so the two
+    numbers together distinguish a working filter from one that merely stopped looking.
+    """
+    current = read_at(root, WORKING_TREE, path)
+    if current is None:
+        return items  # cannot read it today: keep every finding
+    try:
+        tables = parse_tables(current, f"{path} as it stands in the tree")
+    except Refuse:
+        return items  # cannot parse it today: keep every finding
+
+    kept: list[Finding] = []
+    for item in items:
+        parts = item.key.split(":", 3)
+        if len(parts) != 4:
+            kept.append(item)  # key shape we do not recognise: keep
+            continue
+        _package, table_name, kind, subject = parts
+        table = tables.get(table_name.upper()) or tables.get(table_name)
+        if table is None:
+            kept.append(item)  # table gone or renamed: keep, this may be real
+            continue
+        if kind == "constraint":
+            wanted = constraint_name_of(subject)
+            if wanted is None:
+                kept.append(item)  # name unreadable from the key: keep
+                continue
+            present = {constraint_name_of(text) for text in table.constraints}
+            if wanted in present:
+                kept.append(item)
+            continue
+        if kind == "column":
+            if subject.upper() in {str(c).upper() for c in table.columns}:
+                kept.append(item)
+            continue
+        kept.append(item)  # kind we do not recognise: keep
+    return kept
+
+
 def constraint_columns(text: str) -> list[str]:
     """Column names inside a table-level constraint, so an ALTER can be matched against them."""
     body = re.search("\\(([^()]*)\\)", text)
@@ -1316,7 +1404,11 @@ def scan_step(root: str, before_rev: str, after_rev: str,
                 continue
             before = read_at(root, before_rev, path)
             evaluated += 1
-            findings.extend(evaluate_delta(root, path, before, after, label, before_rev, after_rev))
+            # Filtered against the artifact as it stands today, so a change that was added and later
+            # REVERTED stops being reported. Fail-closed: see still_present_in_tree.
+            findings.extend(
+                still_present_in_tree(
+                    root, path, evaluate_delta(root, path, before, after, label, before_rev, after_rev)))
         except Refuse as exc:
             refusals.append(f"refuse:{path}:{exc.reason}")
     return findings, evaluated, refusals

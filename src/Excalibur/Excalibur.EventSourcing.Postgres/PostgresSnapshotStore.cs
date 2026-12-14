@@ -49,6 +49,7 @@ public sealed class PostgresSnapshotStore : ISnapshotStore
 
 	private readonly string _schema;
 	private readonly string _table;
+	private readonly PostgresStoreSchemaProbe _schemaProbe;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="PostgresSnapshotStore"/> class.
@@ -111,6 +112,26 @@ public sealed class PostgresSnapshotStore : ISnapshotStore
 		_table = table;
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		_tenantContext = tenantContext;
+
+		// Built here, from the same data source and the same qualified name this store's statements use, so
+		// the capability cannot be advertised for a store wired against another table.
+		_schemaProbe = new PostgresStoreSchemaProbe(
+			dataSource,
+			new StoreSchemaRequirement(
+				"snapshot store",
+				Requests.PgTableName.Format(schema, table),
+				PostgresSnapshotStoreSchema.SnapshotColumns,
+				PostgresSnapshotStoreSchema.Script));
+	}
+
+	/// <inheritdoc/>
+	object? IServiceProvider.GetService(Type serviceType)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+
+		return serviceType == typeof(IStoreSchemaProbe)
+			? _schemaProbe
+			: serviceType.IsInstanceOfType(this) ? this : null;
 	}
 
 	/// <inheritdoc/>

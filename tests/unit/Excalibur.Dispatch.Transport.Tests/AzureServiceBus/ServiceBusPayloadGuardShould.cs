@@ -80,7 +80,7 @@ public sealed class ServiceBusPayloadGuardShould
         var messages = await CreateReceiver(seam).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m2");
+        messages[0].DeliveryId.ShouldBe("m2");
         // Oversized dead-lettered (never returned, never materialized past the guard).
         A.CallTo(() => seam.DeadLetterMessageAsync(
             A<ServiceBusReceivedMessage>.That.Matches(m => m.MessageId == "m1"),
@@ -97,7 +97,7 @@ public sealed class ServiceBusPayloadGuardShould
         var messages = await CreateReceiver(seam).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m3");
+        messages[0].DeliveryId.ShouldBe("m3");
         A.CallTo(() => seam.DeadLetterMessageAsync(
             A<ServiceBusReceivedMessage>._, A<string?>._, A<string?>._, A<CancellationToken>._))
             .MustNotHaveHappened();
@@ -113,7 +113,7 @@ public sealed class ServiceBusPayloadGuardShould
         var messages = await CreateReceiver(seam, max: null).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m4");
+        messages[0].DeliveryId.ShouldBe("m4");
         A.CallTo(() => seam.DeadLetterMessageAsync(
             A<ServiceBusReceivedMessage>._, A<string?>._, A<string?>._, A<CancellationToken>._))
             .MustNotHaveHappened();
@@ -131,7 +131,7 @@ public sealed class ServiceBusPayloadGuardShould
         using var cts = new CancellationTokenSource();
         var handled = new List<string>();
         var subscribeTask = CreateSubscriber(processor).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         await WaitForHandlerRegistered(processor);
@@ -162,7 +162,7 @@ public sealed class ServiceBusPayloadGuardShould
         using var cts = new CancellationTokenSource();
         var handled = new List<string>();
         var subscribeTask = CreateSubscriber(processor, max: null).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         await WaitForHandlerRegistered(processor);

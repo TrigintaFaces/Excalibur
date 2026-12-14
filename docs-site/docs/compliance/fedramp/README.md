@@ -59,7 +59,9 @@ points at.
 - `IEncryptionProvider` abstraction for pluggable encryption
 - AES-256-GCM for data at rest
 - TLS 1.2+ for data in transit
-- Field-level encryption via `[PersonalData]` attribute
+- Field-level encryption of `[PersonalData]` properties by the stores that honour the annotation, on a
+  record that also carries `[DataSubjectId]`, once crypto-shredding is registered — the annotation is a
+  classification and encrypts nothing on a write your own code performs
 
 **Audit Logging (AU-2, AU-3, AU-9):**
 - `IAuditLogger` interface with `IAuditStore` persistence

@@ -83,7 +83,7 @@ public sealed class KafkaPayloadGuardShould
         var messages = await CreateReceiver(consumer).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m2");
+        messages[0].DeliveryId.ShouldBe("m2");
         // Oversized poison-skipped: committed PAST it (offset 5 + 1 = 6) so it can never redeliver.
         A.CallTo(() => consumer.Commit(A<IEnumerable<TopicPartitionOffset>>.That.Matches(o => CommitsPast(o, 6))))
             .MustHaveHappened();
@@ -102,7 +102,7 @@ public sealed class KafkaPayloadGuardShould
         var messages = await CreateReceiver(consumer).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m3");
+        messages[0].DeliveryId.ShouldBe("m3");
         // Within the limit: not skipped, so no commit-past during receive.
         A.CallTo(() => consumer.Commit(A<IEnumerable<TopicPartitionOffset>>._)).MustNotHaveHappened();
     }
@@ -120,7 +120,7 @@ public sealed class KafkaPayloadGuardShould
         var messages = await CreateReceiver(consumer, max: null).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m4"); // opt-out: oversized flows through, no ingress rejection
+        messages[0].DeliveryId.ShouldBe("m4"); // opt-out: oversized flows through, no ingress rejection
         A.CallTo(() => consumer.Commit(A<IEnumerable<TopicPartitionOffset>>._)).MustNotHaveHappened();
     }
 
@@ -148,7 +148,7 @@ public sealed class KafkaPayloadGuardShould
 
         var handled = new List<string>();
         await CreateSubscriber(consumer).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         // Oversized never deserialized/handled; only the valid message reached the handler.
@@ -174,7 +174,7 @@ public sealed class KafkaPayloadGuardShould
 
         var handled = new List<string>();
         await CreateSubscriber(consumer, max: null).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         handled.ShouldBe(["s3"]); // opt-out: oversized still handled, no ingress rejection

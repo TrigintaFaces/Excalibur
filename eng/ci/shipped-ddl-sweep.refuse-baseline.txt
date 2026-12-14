@@ -103,3 +103,30 @@ dbo.EventStoreEventsPosition
 # Delete this line if the table ever acquires a framework write path -- at which point it should be mapped
 # rather than baselined.
 SampleEffectLog
+
+# CDC BACKFILL SAMPLE AND THE DATA-PROCESSING PATTERN -- two CONSUMER-DOMAIN tables, same case as
+# SampleEffectLog above and scoped out for the same reason rather than deferred.
+#
+# dbo.CustomerBackfill is declared in samples/09-advanced/cdc/SqlServerBackfill/setup.sql and
+# dbo.CustomerImportTarget in docs-site/docs/patterns/data-processing.md. Neither is framework schema:
+# they are the CONSUMER's business tables in a worked example, and the code that writes them is the
+# sample's own handler following our pattern, not anything in src/. The sweep's question is "does our
+# published schema declare what OUR code writes and reads", so for a table whose writer is a consumer's
+# handler there is no framework write path to map and the REFUSE is the gate answering honestly.
+#
+# MEASURED rather than assumed, because "no framework writer" is the whole justification:
+#   git grep -l -i -E "CustomerBackfill|CustomerImportTarget" -- src   ->  1 hit
+#   and that hit is src/Excalibur/Excalibur.Data.DataProcessing/README.md -- documentation inside a
+#   shipped package, not a write path.
+#   CONTROL, same query shape on a table that IS framework-written: "EventStoreEvents" -> 42 hits.
+#   So the near-zero is real and not a broken query. (The first attempt at this check used an invalid
+#   flag combination and returned 0 for BOTH the subject and the control, which is the only reason the
+#   control was worth running.)
+#
+# Tracked on the bead that already names both tables verbatim, so this is not an un-owned REFUSE.
+#
+# WHAT WOULD MAKE THIS WRONG: if framework code ever writes either table, or if the README's example
+# drifts from the sample's handler, nothing automated is watching the pair -- this entry is what says so.
+# Delete the line and MAP the table at that point rather than widening the reason.
+dbo.CustomerBackfill
+dbo.CustomerImportTarget

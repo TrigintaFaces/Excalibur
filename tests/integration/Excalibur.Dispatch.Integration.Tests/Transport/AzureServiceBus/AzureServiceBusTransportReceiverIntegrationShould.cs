@@ -298,7 +298,7 @@ public sealed class AzureServiceBusTransportReceiverIntegrationShould : IAsyncLi
 		var received = (await receiver.ReceiveAsync(1, bounded.Token).ConfigureAwait(false)).Single();
 		try
 		{
-			received.Id.ShouldBe(targetId);
+			received.DeliveryId.ShouldBe(targetId);
 			received.MessageId.ShouldBe(targetId, "the native MessageId is the inbox key");
 			Encoding.UTF8.GetString(received.Body.Span).ShouldBe(body);
 			var sequence = (long)received.ProviderData[TransportOrderingMetadata.AzureServiceBusSequenceKey];

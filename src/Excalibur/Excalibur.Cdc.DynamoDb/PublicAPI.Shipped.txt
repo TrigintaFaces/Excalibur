@@ -65,7 +65,6 @@ Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore.DisposeAsync() -> System.Threading.
 Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore.DynamoDbCdcStateStore(Amazon.DynamoDBv2.IAmazonDynamoDB! dynamoClient, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStoreOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore!>! logger) -> void
 Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore.DynamoDbCdcStateStore(Amazon.DynamoDBv2.IAmazonDynamoDB! dynamoClient, string! tableName, Microsoft.Extensions.Logging.ILogger<Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore!>! logger) -> void
 Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition?>!
-Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStoreOptions
 Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStoreOptions.DynamoDbCdcStateStoreOptions() -> void
 Excalibur.Cdc.DynamoDb.DynamoDbCdcStateStoreOptions.TableName.get -> string!
@@ -110,7 +109,6 @@ Excalibur.Cdc.DynamoDb.IDynamoDbCdcProcessor
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.DeletePositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition?>!
-Excalibur.Cdc.DynamoDb.IDynamoDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.DynamoDb.DynamoDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Microsoft.Extensions.DependencyInjection.CdcBuilderDynamoDbExtensions
 Microsoft.Extensions.DependencyInjection.DynamoDbCdcServiceCollectionExtensions
 const Excalibur.Cdc.DynamoDb.DynamoDbStalePositionReasonCodes.IteratorExpired = "DYNAMODB_ITERATOR_EXPIRED" -> string!

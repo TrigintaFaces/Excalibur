@@ -408,7 +408,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 
  // Discover data inventory if service is available
  DataInventorySummary? inventorySummary = null;
- if (_dataInventoryService is not null && _options.Value.EnableAutoDiscovery)
+ if (_dataInventoryService is not null && _options.Value.EnableDataInventoryLookup)
  {
  var inventory = await _dataInventoryService.DiscoverAsync(
  request.DataSubjectId,
@@ -707,7 +707,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  // It also runs before the hold re-check below, so in a fully stale deployment a held request stays
  // Scheduled rather than reaching the deferred status -- the better of the two, since Scheduled is
  // re-polled unconditionally.
- var preClaimRefusal = await _retentionStaleness.DescribeRefusalAsync(status.TenantId, cancellationToken)
+ var preClaimRefusal = await _retentionStaleness.DescribeRefusalAsync(status.TenantPartition, cancellationToken)
 .ConfigureAwait(false);
 
  if (!preClaimRefusal.MayProceed)
@@ -1064,7 +1064,7 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  // Per-key refusal would be UNSOUND rather than merely less simple: a key destroyed here while the
  // contributor spares the rows leaves retained records PRESENT AND PERMANENTLY UNREADABLE, which this
  // service elsewhere calls the worse of the two failures.
- var destructionRefusal = await _retentionStaleness.DescribeRefusalAsync(status.TenantId, cancellationToken)
+ var destructionRefusal = await _retentionStaleness.DescribeRefusalAsync(status.TenantPartition, cancellationToken)
 .ConfigureAwait(false);
 
  // THE RESIDUE IS NOW EXPRESSIBLE HERE AND IS NOT YET REPORTED, which is a stated gap rather than an
@@ -1622,6 +1622,26 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
  		.ConfigureAwait(false);
  }
 
+ // THE TWO REFUSALS SAY DIFFERENT THINGS TO AN OPERATOR, so they are not reported as one. Both stand
+ // down without certifying, and that much they share. They differ on whether anyone is going to finish
+ // the request: a superseded run hands off to the instance that took it, while a request taken OUT of
+ // the run by a hold or a cancellation is owned by nobody and waits for a person. Telling an operator
+ // that an instance holds a request nobody holds converts a visible stall into an invisible one.
+ if (completion == ErasureWriteOutcome.NoLongerInRun)
+ {
+	LogErasureOutcomeNotRecorded(
+		requestId,
+		"the request left the executable run before its completion could be recorded -- a legal hold or "
+		+ "a cancellation -- so this run stood down without certifying and no instance holds it");
+
+	return ErasureExecutionResult.Superseded(
+		deletedCount,
+		"This request was taken out of the run before its completion could be recorded, by a legal hold "
+		+ "or a cancellation. Keys and records already destroyed are on the ledger, and that destruction "
+		+ "stands. No instance holds this request and none will complete it: it resumes only when the "
+		+ "hold is released or a new request is raised.");
+ }
+
  if (completion != ErasureWriteOutcome.Applied)
  {
  	LogErasureOutcomeNotRecorded(
@@ -1949,13 +1969,22 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 	/// defects in this framework or signs the row was changed underneath it, and both used to be
 	/// indistinguishable from the handover because the outcome was assigned to a discard.
 	/// </para>
+	/// <para>
+	/// <see cref="ErasureWriteOutcome.NoLongerInRun"/> is also ordinary and is also stood down from
+	/// silently. The sequence that produces it is lawful — a legal hold or a cancellation recorded while
+	/// the contributors were working — so reporting it would raise an alarm about the framework honouring
+	/// an Article 17(3) hold. It is listed separately from the handover because only the handover has a
+	/// successor, and that distinction belongs in the status surface rather than in this log line.
+	/// </para>
 	/// </remarks>
 	/// <param name="requestId">The request whose outcome write was refused.</param>
 	/// <param name="outcome">What the store answered.</param>
 	/// <param name="what">What this run was trying to record, for the operator reading the log.</param>
 	private void ReportRefusedOutcomeWrite(Guid requestId, ErasureWriteOutcome outcome, string what)
 	{
-		if (outcome is ErasureWriteOutcome.Applied or ErasureWriteOutcome.ClaimLost)
+		if (outcome is ErasureWriteOutcome.Applied
+			or ErasureWriteOutcome.ClaimLost
+			or ErasureWriteOutcome.NoLongerInRun)
 		{
 			return;
 		}
@@ -2008,10 +2037,14 @@ public sealed partial class ErasureService: IErasureService, IErasureExecutor
 					outcomeWrite.Token)
 				.ConfigureAwait(false);
 
-			if (recorded == ErasureWriteOutcome.ClaimLost)
+			if (recorded is ErasureWriteOutcome.ClaimLost or ErasureWriteOutcome.NoLongerInRun)
 			{
-				// NOT a defect, and deliberately not logged as one: another instance owns the request and is
-				// handling it. A terminal failure written here would mark as failed an erasure still running.
+				// NOT a defect, and deliberately not logged as one. ClaimLost: another instance owns the
+				// request and is handling it, and a terminal failure written here would mark as failed an
+				// erasure still running. NoLongerInRun: a legal hold or a cancellation took the request out
+				// of the run, and a terminal failure written here would record this framework as having
+				// FAILED an erasure it lawfully deferred -- the status an auditor reads for a request the
+				// controller deliberately paused.
 				return;
 			}
 

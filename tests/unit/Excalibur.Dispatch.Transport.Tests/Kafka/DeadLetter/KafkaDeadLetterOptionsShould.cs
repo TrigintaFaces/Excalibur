@@ -26,6 +26,9 @@ public sealed class KafkaDeadLetterOptionsShould
 		options.IncludeStackTrace.ShouldBeTrue();
 		options.ProduceTimeout.ShouldBe(TimeSpan.FromSeconds(30));
 		options.ConsumeTimeout.ShouldBe(TimeSpan.FromSeconds(5));
+		options.MaxTrackedRecords.ShouldBe(10_000);
+		options.MaxRetainedBytes.ShouldBe(64L * 1024 * 1024);
+		options.MaxRetainedRecordBytes.ShouldBe(4 * 1024 * 1024);
 		options.AutoCreateTopics.ShouldBeTrue();
 		options.TopicPartitions.ShouldBe(1);
 		options.TopicReplicationFactor.ShouldBe((short)-1);
@@ -73,6 +76,9 @@ public sealed class KafkaDeadLetterOptionsShould
 			IncludeStackTrace = false,
 			ProduceTimeout = TimeSpan.FromSeconds(10),
 			ConsumeTimeout = TimeSpan.FromSeconds(2),
+			MaxTrackedRecords = 50,
+			MaxRetainedBytes = 8192,
+			MaxRetainedRecordBytes = 2048,
 			AutoCreateTopics = false,
 			TopicPartitions = 3,
 			TopicReplicationFactor = 2,
@@ -86,6 +92,9 @@ public sealed class KafkaDeadLetterOptionsShould
 		options.IncludeStackTrace.ShouldBeFalse();
 		options.ProduceTimeout.ShouldBe(TimeSpan.FromSeconds(10));
 		options.ConsumeTimeout.ShouldBe(TimeSpan.FromSeconds(2));
+		options.MaxTrackedRecords.ShouldBe(50);
+		options.MaxRetainedBytes.ShouldBe(8192);
+		options.MaxRetainedRecordBytes.ShouldBe(2048);
 		options.AutoCreateTopics.ShouldBeFalse();
 		options.TopicPartitions.ShouldBe(3);
 		options.TopicReplicationFactor.ShouldBe((short)2);

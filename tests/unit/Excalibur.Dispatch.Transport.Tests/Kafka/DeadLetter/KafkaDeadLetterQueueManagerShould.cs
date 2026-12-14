@@ -53,6 +53,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var producer = new KafkaDeadLetterProducer(
@@ -91,6 +92,8 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 			NullLogger<KafkaDeadLetterQueueManager>.Instance);
 	}
 
+	// These constructed DTOs exercise publication/routing. They request retention explicitly;
+	// removal authority and partial-operation outcomes are exercised by KafkaDeadLetterReplayShould.
 	#region B1: ReprocessDeadLetterMessagesAsync routes to original topic
 
 	[Fact]
@@ -110,6 +113,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var dlqMessages = new[]
@@ -118,7 +122,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 			CreateDeadLetterMessage("msg-2", "orders"),
 		};
 
-		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero };
+		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero, RemoveFromDlq = false };
 
 		// Act
 		var result = await _sut.ReprocessDeadLetterMessagesAsync(dlqMessages, options, CancellationToken.None);
@@ -147,11 +151,13 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "retry-queue",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var dlqMessages = new[] { CreateDeadLetterMessage("msg-1", "orders") };
 		var options = new ReprocessOptions
 		{
+			RemoveFromDlq = false,
 			TargetQueue = "retry-queue",
 			RetryDelay = TimeSpan.Zero,
 		};
@@ -182,10 +188,11 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var dlqMessage = CreateDeadLetterMessage("msg-1", originalSource: null);
-		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero };
+		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero, RemoveFromDlq = false };
 
 		// Act
 		var result = await _sut.ReprocessDeadLetterMessagesAsync([dlqMessage], options, CancellationToken.None);
@@ -209,6 +216,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var dlqMessages = new[]
@@ -219,6 +227,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 
 		var options = new ReprocessOptions
 		{
+			RemoveFromDlq = false,
 			MessageFilter = msg => msg.Reason == "Timeout",
 			RetryDelay = TimeSpan.Zero,
 		};
@@ -248,6 +257,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var dlqMessages = new[] { CreateDeadLetterMessage("msg-1", "orders") };
@@ -255,6 +265,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 
 		var options = new ReprocessOptions
 		{
+			RemoveFromDlq = false,
 			MessageTransform = msg => new TransportMessage
 			{
 				Id = msg.Id,
@@ -288,6 +299,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var dlqMessages = new[]
@@ -299,6 +311,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 
 		var options = new ReprocessOptions
 		{
+			RemoveFromDlq = false,
 			MaxMessages = 2,
 			RetryDelay = TimeSpan.Zero,
 		};
@@ -369,6 +382,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders.dead-letter",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var message = new TransportMessage
@@ -437,7 +451,7 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 			.Throws(new InvalidOperationException("Kafka unavailable"));
 
 		var dlqMessages = new[] { CreateDeadLetterMessage("msg-fail", "orders") };
-		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero };
+		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero, RemoveFromDlq = false };
 
 		// Act
 		var result = await _sut.ReprocessDeadLetterMessagesAsync(dlqMessages, options, CancellationToken.None);
@@ -462,10 +476,11 @@ public sealed class KafkaDeadLetterQueueManagerShould : IDisposable
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
+				Status = PersistenceStatus.Persisted,
 			});
 
 		var dlqMessages = new[] { CreateDeadLetterMessage("msg-1", "orders") };
-		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero };
+		var options = new ReprocessOptions { RetryDelay = TimeSpan.Zero, RemoveFromDlq = false };
 
 		// Act
 		var result = await _sut.ReprocessDeadLetterMessagesAsync(dlqMessages, options, CancellationToken.None);

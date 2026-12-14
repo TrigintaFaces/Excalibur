@@ -10,10 +10,14 @@ namespace Excalibur.EventSourcing;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Providers implement this interface to offer a faster existence check than the
-/// default <see cref="IProjectionStore{TProjection}.GetByIdAsync"/> fallback.
-/// For example, SQL Server providers can use <c>SELECT TOP 1 1 WHERE Id = @id</c>
-/// without deserializing the full projection state.
+/// A store MAY implement this interface to offer a faster existence check than the
+/// <see cref="IProjectionStore{TProjection}.GetByIdAsync"/> fallback — a relational store can
+/// answer <c>SELECT TOP 1 1 WHERE Id = @id</c> without deserializing the projection at all. No
+/// in-box store implements it today, so unless you supply your own, expect the fallback.
+/// </para>
+/// <para>
+/// THE FALLBACK FETCHES AND DESERIALIZES THE WHOLE PROJECTION to answer a boolean. That is correct
+/// but pays the full read cost, which matters on a hot existence check or a large projection.
 /// </para>
 /// <para>
 /// Consumers use the extension method <see cref="ProjectionStoreExtensions.ExistsAsync{TProjection}"/>

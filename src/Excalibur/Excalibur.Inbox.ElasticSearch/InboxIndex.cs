@@ -33,6 +33,7 @@ internal static class InboxIndex
 	[
 		("status", "integer"),
 		("retryCount", "integer"),
+		("recoveryDisposition", "integer"),
 		("lastAttemptAt", "date"),
 		("processedAt", "date"),
 		("leaseExpiresAt", "long"),

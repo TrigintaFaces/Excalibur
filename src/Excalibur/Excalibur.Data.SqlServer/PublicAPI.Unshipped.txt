@@ -1,1 +1,3 @@
 #nullable enable
+*REMOVED*Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

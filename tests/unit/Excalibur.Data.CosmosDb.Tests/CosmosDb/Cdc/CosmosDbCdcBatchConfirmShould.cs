@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 using System.Net;
 using System.Text.Json;
+using Excalibur.Dispatch;
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -112,6 +113,74 @@ public sealed class CosmosDbCdcBatchConfirmShould
         fixture.Saved[0].ContinuationToken.ShouldBe("delivered");
     }
 
+    /// <summary>
+    /// SAFETY. A confirm the store DECLINED must not move the position this processor reports and resumes from.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The reported position is also the read cursor the next continuous iterator is built from, so moving it on
+    /// a write that did not land resumes past changes no checkpoint covers. Until the typed save answered with
+    /// an outcome this was inexpressible: a store that declined and a store that wrote were the same observation.
+    /// </para>
+    /// <para>
+    /// <b>The first confirm is load-bearing, not setup.</b> Against a processor that has confirmed nothing,
+    /// "declined to advance" and "advanced to the beginning" are indistinguishable and this arm would pass with
+    /// no gate in the code at all. RED input: drop the <c>Advanced</c> test, or write it as "not a refusal",
+    /// which lets <c>Unknown</c> through.
+    /// </para>
+    /// </remarks>
+    [Theory]
+    [InlineData(CdcPositionSaveOutcome.Unknown)]
+    [InlineData(CdcPositionSaveOutcome.Contended)]
+    [InlineData(CdcPositionSaveOutcome.RefusedAsStale)]
+    public async Task NotMoveTheReportedPositionWhenTheStoreDeclinedTheWrite(CdcPositionSaveOutcome declined)
+    {
+        using var fixture = new Fixture();
+        await using var processor = fixture.Create();
+        var taken = CosmosDbCdcPosition.FromContinuationToken("taken");
+        var declinedPosition = CosmosDbCdcPosition.FromContinuationToken("declined");
+
+        // Initialize FIRST. Initialization restores the position from the store, and it happens on the first
+        // read -- so reading after the confirms made the store's own contents the answer and the arm could not
+        // fail however the confirm gate behaved. Measured: it passed against an inverted gate.
+        _ = await processor.GetCurrentPositionAsync(CancellationToken.None);
+
+        await processor.ConfirmPositionAsync(taken, CancellationToken.None);
+        fixture.Outcome = declined;
+        await processor.ConfirmPositionAsync(declinedPosition, CancellationToken.None);
+
+        (await processor.GetCurrentPositionAsync(CancellationToken.None)).ContinuationToken.ShouldBe(
+            "taken",
+            $"the store answered {declined}, so it holds 'taken' and not 'declined'. Reporting 'declined' hands "
+            + "the caller a checkpoint that was never written and starts the next iterator past it.");
+        fixture.Saved.ShouldHaveSingleItem().ContinuationToken.ShouldBe("taken");
+    }
+
+    /// <summary>
+    /// LIVENESS. A confirm the store TOOK does move the reported position. Without this the gate could refuse
+    /// every outcome and the safety arm above would still pass, shipping a processor that never advances.
+    /// </summary>
+    /// <remarks>
+    /// The sibling batch arms cannot cover this: they read the position the BATCH advanced, which the confirm
+    /// gate does not write, so an always-refusing gate is invisible to them. Measured -- they stayed green
+    /// against an inverted gate.
+    /// </remarks>
+    [Fact]
+    public async Task MoveTheReportedPositionWhenTheStoreTookTheWrite()
+    {
+        using var fixture = new Fixture();
+        await using var processor = fixture.Create();
+        _ = await processor.GetCurrentPositionAsync(CancellationToken.None);
+
+        await processor.ConfirmPositionAsync(
+            CosmosDbCdcPosition.FromContinuationToken("taken"), CancellationToken.None);
+
+        (await processor.GetCurrentPositionAsync(CancellationToken.None)).ContinuationToken.ShouldBe(
+            "taken",
+            "the store answered Advanced, so it holds this position and the processor must report it. A gate "
+            + "that refuses every outcome satisfies the safety arm and never moves the read cursor again.");
+    }
+
     private sealed class Fixture : IDisposable
     {
         private readonly CosmosClient _client = A.Fake<CosmosClient>();
@@ -136,9 +205,22 @@ public sealed class CosmosDbCdcBatchConfirmShould
             // A real store: what was saved is what is read back.
             A.CallTo(() => _state.GetPositionAsync("poll", A<CancellationToken>._))
                 .ReturnsLazily(() => Task.FromResult(Saved.Count == 0 ? null : Saved[^1]));
+            // The store ANSWERS, and a declined answer writes nothing: Saved stays as it was, which is what
+            // keeps the GetPositionAsync read-back above honest for the declining arms.
             A.CallTo(() => _state.SavePositionAsync("poll", A<CosmosDbCdcPosition>._, A<CancellationToken>._))
-                .Invokes(call => Saved.Add((CosmosDbCdcPosition)call.Arguments[1]!));
+                .ReturnsLazily(call =>
+                {
+                    if (Outcome == CdcPositionSaveOutcome.Advanced)
+                    {
+                        Saved.Add((CosmosDbCdcPosition)call.Arguments[1]!);
+                    }
+
+                    return Task.FromResult(Outcome);
+                });
         }
+
+        /// <summary>The outcome the store answers with. Defaults to the one that advances.</summary>
+        internal CdcPositionSaveOutcome Outcome { get; set; } = CdcPositionSaveOutcome.Advanced;
 
         internal List<CosmosDbCdcPosition> Saved { get; } = [];
 

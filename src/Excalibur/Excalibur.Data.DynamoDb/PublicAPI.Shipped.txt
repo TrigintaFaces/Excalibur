@@ -133,7 +133,6 @@ Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.GetDocumentStoreStatisticsAs
 Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.GetSupportedOperationTypes() -> System.Collections.Generic.IEnumerable<string!>!
-Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.Name.get -> string!

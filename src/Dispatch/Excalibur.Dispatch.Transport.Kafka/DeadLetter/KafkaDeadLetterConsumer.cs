@@ -41,8 +41,14 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 		IOptions<KafkaOptions> kafkaOptions,
 		IOptions<KafkaDeadLetterOptions> dlqOptions,
 		ILogger<KafkaDeadLetterConsumer> logger)
-		: this(BuildConsumer(kafkaOptions, dlqOptions), dlqOptions, logger)
 	{
+		ArgumentNullException.ThrowIfNull(kafkaOptions);
+		_dlqOptions = GetValidatedOptions(dlqOptions);
+		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_limits = new ReplayLimits(_dlqOptions);
+		var config = BuildConfig(kafkaOptions.Value, _dlqOptions);
+		_consumer = BuildConsumer(config, static value => new ConsumerBuilder<string, byte[]>(value));
+		LogStartedOrRollback();
 	}
 
 	/// <summary>
@@ -69,43 +75,84 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 		IOptions<KafkaDeadLetterOptions> dlqOptions,
 		ILogger<KafkaDeadLetterConsumer> logger)
 	{
-		_consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
-		_dlqOptions = dlqOptions?.Value ?? throw new ArgumentNullException(nameof(dlqOptions));
+		ArgumentNullException.ThrowIfNull(consumer);
+		_dlqOptions = GetValidatedOptions(dlqOptions);
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
-
-		LogConsumerStarted(_logger, _dlqOptions.ConsumerGroupId);
+		_limits = new ReplayLimits(_dlqOptions);
+		_consumer = consumer;
+		try
+		{
+			OnPartitionsAssigned(_consumer.Assignment);
+			LogConsumerStarted(_logger, _dlqOptions.ConsumerGroupId);
+		}
+		catch
+		{
+			CleanupNative(unsubscribe: false);
+			throw;
+		}
 	}
 
-	/// <summary>Builds the live consumer used by the public constructor.</summary>
-	/// <param name="kafkaOptions"> The Kafka connection options. </param>
-	/// <param name="dlqOptions"> The dead letter queue configuration options. </param>
-	/// <returns> A connected Kafka consumer. </returns>
-	private static IConsumer<string, byte[]> BuildConsumer(
-		IOptions<KafkaOptions> kafkaOptions,
-		IOptions<KafkaDeadLetterOptions> dlqOptions)
+	internal KafkaDeadLetterConsumer(
+		ConsumerConfig config,
+		KafkaDeadLetterOptions options,
+		ILogger<KafkaDeadLetterConsumer> logger,
+		Func<ConsumerConfig, ConsumerBuilder<string, byte[]>> createBuilder)
 	{
-		ArgumentNullException.ThrowIfNull(kafkaOptions);
-		ArgumentNullException.ThrowIfNull(dlqOptions);
+		ArgumentNullException.ThrowIfNull(config);
+		ArgumentNullException.ThrowIfNull(options);
+		ArgumentNullException.ThrowIfNull(createBuilder);
+		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_dlqOptions = GetValidatedOptions(Microsoft.Extensions.Options.Options.Create(options));
+		_limits = new ReplayLimits(_dlqOptions);
+		_consumer = BuildConsumer(config, createBuilder);
+		LogStartedOrRollback();
+	}
 
-		// Built through the shared builder rather than by hand: the hand-built configuration carried
-		// none of the connection settings in AdditionalConfig, so a dead-letter drain against a
-		// TLS-only broker connected -- or tried to -- in plaintext regardless of how the transport
-		// itself was configured. The group and offset policy are dead-letter-specific and override it.
-		var config = KafkaConsumerConfigBuilder.Build(kafkaOptions.Value);
-		config.GroupId = dlqOptions.Value.ConsumerGroupId;
+	internal static ConsumerConfig BuildConfig(KafkaOptions connection, KafkaDeadLetterOptions options)
+	{
+		var config = KafkaConsumerConfigBuilder.Build(connection);
+		config.GroupId = options.ConsumerGroupId;
 		config.AutoOffsetReset = AutoOffsetReset.Earliest;
 		config.EnableAutoCommit = false;
+		config.EnableAutoOffsetStore = false;
+		return config;
+	}
 
-		return new ConsumerBuilder<string, byte[]>(config).Build();
+	private IConsumer<string, byte[]> BuildConsumer(
+		ConsumerConfig config,
+		Func<ConsumerConfig, ConsumerBuilder<string, byte[]>> createBuilder)
+	{
+		var builder = createBuilder(config)
+			?? throw new InvalidOperationException("The Kafka dead-letter consumer factory returned no builder.");
+		return builder
+			.SetPartitionsAssignedHandler((_, partitions) => OnPartitionsAssigned(partitions))
+			.SetPartitionsRevokedHandler((_, partitions) => OnPartitionsRevoked(
+				partitions.Select(static partition => partition.TopicPartition).ToArray(), lost: false))
+			.SetPartitionsLostHandler((_, partitions) => OnPartitionsRevoked(
+				partitions.Select(static partition => partition.TopicPartition).ToArray(), lost: true))
+			.Build() ?? throw new InvalidOperationException("The Kafka dead-letter consumer builder returned no client.");
+	}
+
+	private void LogStartedOrRollback()
+	{
+		try
+		{
+			LogConsumerStarted(_logger, _dlqOptions.ConsumerGroupId);
+		}
+		catch
+		{
+			CleanupNative(unsubscribe: false);
+			throw;
+		}
 	}
 
 	/// <summary>
-	/// Reads up to <paramref name="maxMessages"/> from the specified dead letter topic WITHOUT advancing
-	/// the committed position.
+	/// Reads up to <paramref name="maxMessages"/> from the specified dead letter topic without accepting
+	/// removal of any returned record.
 	/// </summary>
 	/// <remarks>
-	/// Reading does not consume: the group's committed position moves only when the caller reports what it
-	/// has taken ownership of, through <see cref="CommitProcessed"/>. A dead letter queue is the last copy
+	/// Reading may retry a previously earned commit, but never earns one: the group's committed position
+	/// moves only after the caller reports ownership through <see cref="CommitProcessed"/>. A dead letter queue is the last copy
 	/// of a message, so a caller that throws, crashes or discards the returned list must see those messages
 	/// again on the next read rather than lose them. Committing here would advance the group past every
 	/// message returned before the caller had done anything with any of them.
@@ -119,23 +166,7 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 		int maxMessages,
 		CancellationToken cancellationToken)
 	{
-		EnsureSubscribed(dlqTopic);
-		var messages = new List<DeadLetterMessage>();
-
-		while (messages.Count < maxMessages)
-		{
-			var result = _consumer.Consume(_dlqOptions.ConsumeTimeout);
-			if (result is null || result.IsPartitionEOF)
-			{
-				break;
-			}
-
-			cancellationToken.ThrowIfCancellationRequested();
-
-			var dlqMessage = ConvertToDeadLetterMessage(result);
-			messages.Add(dlqMessage);
-		}
-
+		var messages = ReadSnapshots(dlqTopic, maxMessages, cancellationToken);
 		LogMessagesRetrieved(_logger, messages.Count, dlqTopic);
 
 		return messages;
@@ -145,41 +176,23 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 	/// Advances the committed position past the messages the caller has taken ownership of.
 	/// </summary>
 	/// <remarks>
-	/// Commits one explicit position per partition: one past the highest offset among the processed
-	/// messages of that partition. Nothing else is committed, so a message the caller did not process is
-	/// read again. Messages carrying no Kafka position are ignored, since there is nothing to commit for
-	/// them.
+	/// Only current issued receipts can authorize removal. Each partition advances through its terminal
+	/// prefix, stopping before any observed record still owed. Arbitrary coordinate metadata is not authority.
 	/// </remarks>
 	/// <param name="processed"> The messages the caller has persisted or acted on. </param>
 	public void CommitProcessed(IEnumerable<DeadLetterMessage> processed)
 	{
 		ArgumentNullException.ThrowIfNull(processed);
 
-		var highestByPartition = new Dictionary<TopicPartition, long>();
-		foreach (var message in processed)
+		var receipts = processed.Select(CaptureReceipt).ToArray();
+		foreach (var receipt in receipts)
 		{
-			if (!TryGetPosition(message, out var topicPartition, out var offset))
-			{
-				continue;
-			}
-
-			if (!highestByPartition.TryGetValue(topicPartition, out var highest) || offset > highest)
-			{
-				highestByPartition[topicPartition] = offset;
-			}
+			MarkTerminal(receipt);
 		}
-
-		if (highestByPartition.Count == 0)
+		if (CommitPending() is { } error)
 		{
-			return;
+			System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
 		}
-
-		// One past the highest processed offset is the position to resume from.
-		var positions = highestByPartition
-			.Select(entry => new TopicPartitionOffset(entry.Key, new Offset(entry.Value + 1)))
-			.ToList();
-
-		_consumer.Commit(positions);
 	}
 
 	private static bool TryGetPosition(DeadLetterMessage message, out TopicPartition topicPartition, out long offset)
@@ -202,7 +215,7 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 	}
 
 	/// <summary>
-	/// Peeks at messages in the specified dead letter topic without committing offsets.
+	/// Peeks at messages in the specified dead letter topic without accepting their removal.
 	/// This is a non-destructive read intended for statistics and inspection.
 	/// </summary>
 	/// <param name="dlqTopic"> The dead letter topic to peek from. </param>
@@ -214,25 +227,7 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 		int maxMessages,
 		CancellationToken cancellationToken)
 	{
-		EnsureSubscribed(dlqTopic);
-		var messages = new List<DeadLetterMessage>();
-
-		while (messages.Count < maxMessages)
-		{
-			var result = _consumer.Consume(_dlqOptions.ConsumeTimeout);
-			if (result is null || result.IsPartitionEOF)
-			{
-				break;
-			}
-
-			cancellationToken.ThrowIfCancellationRequested();
-
-			var dlqMessage = ConvertToDeadLetterMessage(result);
-			messages.Add(dlqMessage);
-		}
-
-		// No commit — offsets remain unchanged so messages can be re-read
-
+		var messages = ReadSnapshots(dlqTopic, maxMessages, cancellationToken);
 		LogMessagesPeeked(_logger, messages.Count, dlqTopic);
 
 		return messages;
@@ -241,24 +236,104 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 	/// <inheritdoc/>
 	public void Dispose()
 	{
-		if (_disposed)
+		Exception? unsubscribeError = null;
+		Exception? closeError;
+		Exception? disposeError;
+		lock (_progress.OperationGate)
 		{
-			return;
-		}
-
-		_disposed = true;
-
-		if (_subscribedTopic is not null)
-		{
-			_consumer.Unsubscribe();
+			if (_disposed)
+			{
+				return;
+			}
+			_disposed = true;
+			_retiring = true;
+			InvalidateRecords(_order.Select(static record => record.Receipt.Partition).Distinct().ToArray(), retainSnapshots: false);
+			ReleaseNative(_consumer, _subscribedTopic is not null, out unsubscribeError, out closeError, out disposeError);
 			_subscribedTopic = null;
 		}
 
-		_consumer.Close();
-		_consumer.Dispose();
-
-		LogConsumerStopped(_logger, _dlqOptions.ConsumerGroupId);
+		// Arbitrary logger callbacks run after the native-operation gate has been released.
+		ReportCleanupErrors(unsubscribeError, closeError, disposeError);
+		if (unsubscribeError is null && closeError is null && disposeError is null)
+		{
+			try
+			{
+				LogConsumerStopped(_logger, _dlqOptions.ConsumerGroupId);
+			}
+			catch (Exception)
+			{
+				// Completed cleanup must not prevent DI from disposing remaining services.
+			}
+		}
 	}
+
+	private static void ReleaseNative(IConsumer<string, byte[]> consumer, bool unsubscribe,
+		out Exception? unsubscribeError, out Exception? closeError, out Exception? disposeError)
+	{
+		unsubscribeError = null;
+		closeError = null;
+		disposeError = null;
+		if (unsubscribe)
+		{
+			try
+			{
+				consumer.Unsubscribe();
+			}
+			catch (Exception exception)
+			{
+				unsubscribeError = exception;
+			}
+		}
+		try
+		{
+			consumer.Close();
+		}
+		catch (Exception exception)
+		{
+			closeError = exception;
+		}
+		try
+		{
+			consumer.Dispose();
+		}
+		catch (Exception exception)
+		{
+			disposeError = exception;
+		}
+	}
+
+	private void CleanupNative(bool unsubscribe)
+	{
+		ReleaseNative(_consumer, unsubscribe, out var unsubscribeError, out var closeError, out var disposeError);
+		ReportCleanupErrors(unsubscribeError, closeError, disposeError);
+	}
+
+	private void ReportCleanupErrors(Exception? unsubscribeError, Exception? closeError, Exception? disposeError)
+	{
+		ReportCleanupError(unsubscribeError, "unsubscribe");
+		ReportCleanupError(closeError, "close");
+		ReportCleanupError(disposeError, "dispose");
+	}
+
+	private void ReportCleanupError(Exception? exception, string operation)
+	{
+		if (exception is null)
+		{
+			return;
+		}
+		try
+		{
+			LogCleanupFailed(_logger, exception, _dlqOptions.ConsumerGroupId, operation);
+		}
+		catch (Exception)
+		{
+			// Both IsEnabled and Log are consumer callbacks; preserve construction failures and DI cleanup.
+		}
+	}
+
+	[LoggerMessage(KafkaEventId.DlqConsumerCleanupFailed, LogLevel.Error,
+		"Kafka DLQ consumer cleanup '{Operation}' failed for group '{ConsumerGroupId}'")]
+	internal static partial void LogCleanupFailed(ILogger logger, Exception exception, string consumerGroupId, string operation);
 
 	[LoggerMessage(KafkaEventId.DlqRetrieveFailed, LogLevel.Error,
 			"Failed to retrieve dead letter messages from topic '{DlqTopic}'")]
@@ -363,15 +438,27 @@ internal sealed partial class KafkaDeadLetterConsumer : IDisposable
 	/// Ensures the consumer is subscribed to the specified topic, subscribing only
 	/// when the topic changes or on first call to avoid unnecessary consumer group rebalancing.
 	/// </summary>
-	private void EnsureSubscribed(string dlqTopic)
+	private bool EnsureSubscribed(string dlqTopic)
 	{
 		if (string.Equals(_subscribedTopic, dlqTopic, StringComparison.Ordinal))
 		{
-			return;
+			return false;
 		}
 
 		_consumer.Subscribe(dlqTopic);
 		_subscribedTopic = dlqTopic;
-		LogTopicSubscribed(_logger, dlqTopic);
+		return true;
+	}
+
+	private void LogObservedSubscription(string topic, bool operationCompleted)
+	{
+		try
+		{
+			LogTopicSubscribed(_logger, topic);
+		}
+		catch (Exception) when (!operationCompleted)
+		{
+			// Diagnostics after gate release must preserve an existing read/purge/cancellation failure.
+		}
 	}
 }

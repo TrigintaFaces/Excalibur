@@ -94,6 +94,7 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		_tenantContext = tenantContext;
 		_ownsClient = true;
+		LogDeduplicationWindow();
 	}
 
 	/// <summary>
@@ -125,6 +126,37 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 		_tenantContext = tenantContext;
 		_database = client.GetDatabase(_options.DatabaseName);
 		_collection = _database.GetCollection<MongoDbInboxDocument>(_options.CollectionName);
+		LogDeduplicationWindow();
+	}
+
+	/// <summary>
+	/// States the deduplication window once, at construction.
+	/// </summary>
+	/// <remarks>
+	/// The processed mark is what makes a redelivery a duplicate, so a mark that has EXPIRED cannot
+	/// suppress anything: a redelivery arriving after this window is indistinguishable from a first
+	/// delivery and the handler runs again, reporting success. Nothing reports the moment a mark expires,
+	/// which is why the window is disclosed at start-up instead. The store is a singleton, so this runs
+	/// once per process and costs nothing per message.
+	/// </remarks>
+	private void LogDeduplicationWindow()
+	{
+		if (_options.DefaultTtlSeconds <= 0)
+		{
+			_logger.LogInformation(
+				"MongoDB inbox deduplication marks never expire (DefaultTtlSeconds = {Ttl}), so the duplicate "
+				+ "window is unbounded and marks accumulate until something removes them.",
+				_options.DefaultTtlSeconds);
+			return;
+		}
+
+		_logger.LogInformation(
+			"MongoDB inbox deduplication marks expire after {Window} (DefaultTtlSeconds = {Ttl}). A "
+			+ "redelivery arriving later than this re-runs the handler and reports success. Raise it above "
+			+ "the longest dead-letter replay, broker redrive or consumer-group offset reset you operate, or "
+			+ "set 0 to disable expiry.",
+			TimeSpan.FromSeconds(_options.DefaultTtlSeconds),
+			_options.DefaultTtlSeconds);
 	}
 
 	// Composes the tenant INTO the unique _id when multi-tenancy is active (byte-identical when None), so the
@@ -201,6 +233,7 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 
 		var update = Builders<MongoDbInboxDocument>.Update
 			.Set(d => d.Status, (int)InboxStatus.Processed)
+			.Set(d => d.RecoveryDisposition, 0)
 			.Set(d => d.ProcessedAt, DateTimeOffset.UtcNow)
 			.Set(d => d.LastError, null);
 
@@ -247,6 +280,7 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 
 		var update = Builders<MongoDbInboxDocument>.Update
 			.Set(d => d.Status, (int)InboxStatus.Processing)
+			.Set(d => d.RecoveryDisposition, 0)
 			.Set(d => d.LastAttemptAt, DateTimeOffset.UtcNow);
 
 		_ = await _collection!.UpdateOneAsync(filter, update, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -329,128 +363,106 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 		string messageId,
 		string handlerType,
 		TimeSpan leaseDuration,
+		CancellationToken cancellationToken) =>
+		(await AcquireLeaseAsync(messageId, handlerType, leaseDuration, null, default, false, cancellationToken).ConfigureAwait(false))?.Token;
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
+		return AcquireLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, false, cancellationToken);
+	}
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		bool recovery,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
 
+		var tenant = CurrentTenantScope.TenantId;
+		var id = MongoDbInboxDocument.CreateId(messageId, handlerType, tenant);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		var id = ScopedId(messageId, handlerType);
-		var leaseMs = (long)leaseDuration.TotalMilliseconds;
-
-		// Two-stage lease CAS. A single upsert cannot carry the reclaim predicate because MongoDB rejects
-		// '$expr' in the query predicate of an upsert (Code 224). So the claim is split:
-		//
-		//   Stage 1 (seed, insert-if-absent): an _id-only upsert with '$setOnInsert' (NO '$expr') ensures a
-		//   Received identity document exists. It only writes on insert, so a live-lease/Processed document
-		//   is never disturbed. Model date fields are written by the typed serializer (never a pipeline
-		//   BSON-date), keeping later typed reads coercion-safe. The concurrent upsert-insert race resolves
-		//   to a single winner; losers observe a duplicate-key error and simply proceed (the row now exists).
-		//
-		//   Stage 2 (conditional claim, non-upsert): a '$expr'-guarded pipeline UpdateOne (IsUpsert = false,
-		//   where '$expr' IS permitted) atomically claims the row IFF it is Received OR Failed (re-admit a handler-failed entry so a
-		//   redelivery retries) OR (Processing AND the
-		//   lease has expired), comparing the SERVER clock '$$NOW' against the server-written 'leaseExpiresAt'
-		//   BSON date — never an app-side clock. A live lease or terminal Processed row fails the filter.
-		//   MongoDB serializes writes per document, so exactly one concurrent caller wins the transition.
-		var seedFilter = Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Id, id);
-		var seed = Builders<MongoDbInboxDocument>.Update
-			.SetOnInsert(d => d.MessageId, messageId)
-			.SetOnInsert(d => d.HandlerType, handlerType)
-			.SetOnInsert(d => d.MessageType, "Unknown")
-			.SetOnInsert(d => d.TenantId, StampTenant())
-			.SetOnInsert(d => d.Status, (int)InboxStatus.Received)
-			.SetOnInsert(d => d.ReceivedAt, DateTimeOffset.UtcNow)
-
-			// RetryCount MUST be written on insert. The retry drain filters on 'retryCount < maxRetries',
-			// and in MongoDB a range comparison does NOT match a document where the field is ABSENT -- so a
-			// lease-created entry without it is invisible to that read forever. It is the clause that
-			// excluded the abandoned entry, not the expired-lease clause beside it: an entry whose
-			// processor died was permanently stranded, with no processor holding it and nothing able to
-			// select it again. The relational providers never showed this because their column carries a
-			// NOT NULL DEFAULT 0, so the field always exists; only a schemaless store can omit it.
-			.SetOnInsert(d => d.RetryCount, 0);
-
-		try
+		// Ordinary delivery may create an identity. Retry inventory is only a hint: a deleted entry must
+		// stay deleted. MongoDB does not allow $expr in upserts, so only ordinary delivery seeds first.
+		if (!maxAttempts.HasValue && !recovery)
 		{
-			_ = await _collection!.UpdateOneAsync(
-				seedFilter,
-				seed,
-				new UpdateOptions { IsUpsert = true },
-				cancellationToken).ConfigureAwait(false);
-		}
-		catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
-		{
-			// Lost the concurrent seed insert race; the identity document now exists — proceed to claim it.
-		}
-
-		var claimFilter = new BsonDocument
-		{
-			{ "_id", id },
+			var seed = Builders<MongoDbInboxDocument>.Update
+				.SetOnInsert(d => d.MessageId, messageId)
+				.SetOnInsert(d => d.HandlerType, handlerType)
+				.SetOnInsert(d => d.MessageType, "Unknown")
+				.SetOnInsert(d => d.TenantId, tenant)
+				.SetOnInsert(d => d.Status, (int)InboxStatus.Received)
+				.SetOnInsert(d => d.ReceivedAt, DateTimeOffset.UtcNow)
+				.SetOnInsert(d => d.RetryCount, 0);
+			try
 			{
-				"$or", new BsonArray
-				{
-					new BsonDocument("status", (int)InboxStatus.Received),
-					new BsonDocument("status", (int)InboxStatus.Failed),
-					new BsonDocument
-					{
-						{ "status", (int)InboxStatus.Processing },
+				_ = await _collection!.UpdateOneAsync(
+					Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Id, id), seed,
+					new UpdateOptions { IsUpsert = true }, cancellationToken).ConfigureAwait(false);
+			}
+			catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+			{
+				// Another creator inserted the identity; the conditional claim still decides admission.
+			}
+		}
 
-						// Only a real lease can expire. A claim taken through the two-argument overload is held
-						// until its own caller finalises or releases it — it carries no expiry, and its
-						// 'leaseExpiresAt' is null (the mapped field is nullable, so it is written explicitly)
-						// or absent on an entry stored before the field was mapped. Both must fail this branch:
-						// the aggregation comparison below orders null BELOW every date, so without this type
-						// test a live, lease-less claim reads as long expired and is handed to a second caller
-						// while the first is still running its handler. Requiring the date is what makes the
-						// double grant inexpressible rather than merely unlikely.
-						{ "leaseExpiresAt", new BsonDocument("$type", "date") },
-						{ "$expr", new BsonDocument("$lt", new BsonArray { "$leaseExpiresAt", "$$NOW" }) }
-					}
-				}
+		var states = new BsonArray
+		{
+			new BsonDocument("status", (int)InboxStatus.Failed),
+			new BsonDocument
+			{
+				{ "status", (int)InboxStatus.Processing },
+				// Legacy deadline-only leases remain exclusive until expiry; lease-less claims never expire.
+				{ "leaseExpiresAt", new BsonDocument("$type", "date") },
+				{ "$expr", new BsonDocument("$lt", new BsonArray { "$leaseExpiresAt", "$$NOW" }) }
 			}
 		};
+		if (!maxAttempts.HasValue && !recovery)
+		{
+			states.Add(new BsonDocument("status", (int)InboxStatus.Received));
+		}
 
-		var claimPipeline = new BsonDocument[]
+		FilterDefinition<MongoDbInboxDocument> filter = new BsonDocument { { "_id", id }, { "$or", states } };
+		if (maxAttempts.HasValue || recovery)
+		{
+			var builder = Builders<MongoDbInboxDocument>.Filter;
+			filter &= (recovery ? NoRecoveryDisposition() : builder.Lt(d => d.RetryCount, maxAttempts!.Value))
+				& (builder.Eq(d => d.LastAttemptAt, null) | StoredInstantBefore("lastAttemptAt", lastAttemptBefore));
+		}
+
+		var token = Guid.NewGuid().ToString("N");
+		PipelineDefinition<MongoDbInboxDocument, MongoDbInboxDocument> pipeline = new BsonDocument[]
 		{
 			new("$set", new BsonDocument
 			{
 				{ "status", (int)InboxStatus.Processing },
-				{ "leaseExpiresAt", new BsonDocument("$add", new BsonArray { "$$NOW", leaseMs }) }
+				{ "recoveryDisposition", 0 },
+				{ "leaseExpiresAt", new BsonDocument("$add", new BsonArray { "$$NOW", (long)leaseDuration.TotalMilliseconds }) },
+				{ "leaseToken", token }
 			})
 		};
 
-		PipelineDefinition<MongoDbInboxDocument, MongoDbInboxDocument> pipeline = claimPipeline;
-
-		// Read the POST-IMAGE, not the inputs. The term has to be the value the server resolved from its own
-		// $$NOW inside this one atomic step; anything recomputed here is a different number that the row does
-		// not carry. $$NOW is documented to hold the same value throughout a single pipeline, so the guard
-		// above (leaseExpiresAt STRICTLY less than $$NOW) and the write below ($$NOW plus the duration) read
-		// the same instant - which is what makes a newly written term strictly greater than the one it
-		// displaced, and therefore usable as an identity rather than a deadline.
-		//
-		// That scope is per-PIPELINE. The driver documentation is silent on whether $$NOW is re-evaluated
-		// across separate operations inside one multi-document transaction, so batching an acquisition and
-		// its finalisation into a shared transaction is NOT known to be safe here: if the clock were held
-		// for the transaction, two terms would compare equal and this fence would stop discriminating
-		// without failing. Keep each operation on its own transaction.
-		var claimedDoc = await _collection!.FindOneAndUpdateAsync(
-			claimFilter,
-			Builders<MongoDbInboxDocument>.Update.Pipeline(pipeline),
+		// Both ownership and the retry count come from this atomic transition's post-image. A later read
+		// could observe a successor. The random identity is independent of the server-written deadline.
+		var claimed = await _collection!.FindOneAndUpdateAsync(
+			filter, Builders<MongoDbInboxDocument>.Update.Pipeline(pipeline),
 			new FindOneAndUpdateOptions<MongoDbInboxDocument> { IsUpsert = false, ReturnDocument = ReturnDocument.After },
 			cancellationToken).ConfigureAwait(false);
-
-		if (claimedDoc?.LeaseExpiresAt is not { } grantedExpiry)
-		{
-			_logger.LogDebug("Lease-claim denied (live lease or processed) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-			return null;
-		}
-
-		_logger.LogDebug("Lease-claimed inbox entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-
-		return ToLeaseToken(grantedExpiry);
+		return claimed is null ? null : new InboxRetryLease(new LeaseToken(claimed.LeaseToken!), claimed.RetryCount);
 	}
 
 	/// <inheritdoc/>
@@ -595,6 +607,7 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 		var guardedSet = new BsonDocument("$set", new BsonDocument
 		{
 			{ "status", Conditional("status", processed, new BsonInt32((int)InboxStatus.Failed)) },
+			{ "recoveryDisposition", Conditional("recoveryDisposition", processed, new BsonInt32(0)) },
 			{ "lastError", Conditional("lastError", processed, new BsonString(errorMessage)) },
 			{ "retryCount", Conditional("retryCount", processed, retryCount) },
 			{ "lastAttemptAt", Conditional("lastAttemptAt", processed, new BsonDateTime(DateTime.UtcNow)) },
@@ -865,6 +878,7 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 			.SetOnInsert(d => d.MessageType, "Unknown")
 			.SetOnInsert(d => d.ReceivedAt, now)
 			.Set(d => d.Status, (int)InboxStatus.Processed)
+			.Set(d => d.RecoveryDisposition, 0)
 			.Set(d => d.ProcessedAt, now)
 			.Set(d => d.LastError, null);
 
@@ -1056,9 +1070,11 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 
 		var update = Builders<MongoDbInboxDocument>.Update
 			.Set(d => d.Status, (int)InboxStatus.Processed)
+			.Set(d => d.RecoveryDisposition, 0)
 			.Set(d => d.ProcessedAt, DateTimeOffset.UtcNow)
 			.Set(d => d.LastError, null)
-			.Set(d => d.LeaseExpiresAt, null);
+			.Set(d => d.LeaseExpiresAt, null)
+			.Unset(d => d.LeaseToken);
 
 		var result = await _collection!.UpdateOneAsync(filter, update, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -1078,31 +1094,70 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 	}
 
 	/// <inheritdoc/>
-	public async ValueTask<bool> FailAsync(
+	public ValueTask<bool> FailAsync(
 		string messageId,
 		string handlerType,
 		LeaseToken lease,
 		string errorMessage,
+		CancellationToken cancellationToken) =>
+		FailLeaseAsync(messageId, handlerType, lease, errorMessage, null, cancellationToken);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+	{
+		if (nextAttemptAt.HasValue)
+		{
+			throw new NotSupportedException("This inbox store does not persist per-entry retry schedules.");
+		}
+
+		return FailLeaseAsync(messageId, handlerType, lease.Token, errorMessage, lease.RetryCount, cancellationToken);
+	}
+
+	private async ValueTask<bool> FailLeaseAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		string errorMessage,
+		int? expectedRetryCount,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentNullException.ThrowIfNull(errorMessage);
+		if (string.IsNullOrEmpty(lease.Value))
+		{
+			return false;
+		}
+
 
 		using var activity = InboxActivitySource.StartMarkFailedActivity(messageId, handlerType);
 
+		var id = ScopedId(messageId, handlerType);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
 		var filter = Builders<MongoDbInboxDocument>.Filter.And(
-			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Id, ScopedId(messageId, handlerType)),
-			Builders<MongoDbInboxDocument>.Filter.Ne(d => d.Status, (int)InboxStatus.Processed),
-			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.LeaseExpiresAt, FromLeaseToken(lease)));
+			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Id, id),
+			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.Status, (int)InboxStatus.Processing),
+			Builders<MongoDbInboxDocument>.Filter.Eq(d => d.LeaseToken, lease.Value));
+
+		if (expectedRetryCount.HasValue)
+		{
+			filter &= Builders<MongoDbInboxDocument>.Filter.Eq(d => d.RetryCount, expectedRetryCount.Value);
+		}
 
 		var update = Builders<MongoDbInboxDocument>.Update
 			.Set(d => d.Status, (int)InboxStatus.Failed)
+			.Set(d => d.RecoveryDisposition, 0)
 			.Set(d => d.LastError, errorMessage)
 			.Set(d => d.LastAttemptAt, DateTimeOffset.UtcNow)
 			.Set(d => d.LeaseExpiresAt, null)
+			.Unset(d => d.LeaseToken)
 			.Inc(d => d.RetryCount, 1);
 
 		var result = await _collection!.UpdateOneAsync(filter, update, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -1118,22 +1173,4 @@ public sealed partial class MongoDbInboxStore : IInboxStore, IProcessingTracking
 		return true;
 	}
 
-	/// <summary>
-	/// Renders a server-written lease expiry as the opaque ownership term handed back to the caller.
-	/// </summary>
-	/// <remarks>
-	/// Encoded as Unix milliseconds because a BSON date IS millisecond-precision: the encoding is therefore
-	/// exact in both directions, with no format or sub-millisecond rounding to lose.
-	/// </remarks>
-	private static LeaseToken ToLeaseToken(DateTime leaseExpiresAtUtc) =>
-		new(new DateTimeOffset(DateTime.SpecifyKind(leaseExpiresAtUtc, DateTimeKind.Utc))
-			.ToUnixTimeMilliseconds()
-			.ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-	/// <summary>
-	/// Recovers the BSON date a term was rendered from, for comparison inside a write predicate.
-	/// </summary>
-	private static DateTime FromLeaseToken(LeaseToken lease) =>
-		DateTimeOffset.FromUnixTimeMilliseconds(
-			long.Parse(lease.Value, System.Globalization.CultureInfo.InvariantCulture)).UtcDateTime;
 }

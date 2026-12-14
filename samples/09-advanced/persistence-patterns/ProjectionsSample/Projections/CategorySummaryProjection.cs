@@ -11,6 +11,17 @@ namespace ProjectionsSample.Projections;
 // This projection aggregates data across multiple product streams to provide
 // category-level summaries. It demonstrates how projections can combine data
 // from multiple aggregates into a single read model.
+//
+// IF YOU HANDLE PERSONAL DATA, READ THIS BEFORE COPYING THE PATTERN.
+// A projection keyed by something other than the aggregate id -- a category here -- folds many
+// aggregates into one row, so a per-aggregate erasure cannot address that row: replaying a single
+// aggregate could not produce a correct value for a key that summarises many. The framework does not
+// silently ignore this. An erasure names such a projection on its certificate and reports PARTIAL
+// rather than Completed, so the residue is disclosed rather than hidden -- but it is YOUR
+// responsibility to act on that report, by rebuilding the affected keys or by not deriving personal
+// data into a multi-stream row in the first place.
+//
+// A projection whose id IS the aggregate id has no such residue: the erasure clears its row directly.
 
 /// <summary>
 /// Read model for category-level statistics.

@@ -54,9 +54,11 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	/// only when its inner store is itself claim-capable (directly via <see cref="IClaimableInboxStore"/> or
 	/// transitively via a nested <see cref="IInboxStoreCapabilities"/>), so the startup presence-guard rejects a
 	/// telemetry-over-non-claimable-inner instead of throwing at first claim.
+	/// An explicit capability report takes precedence over the declared interface, including a false
+	/// report from an inner decorator whose wrapped store cannot provide the operation.
 	/// </remarks>
 	public bool SupportsClaim =>
-		_inner is IClaimableInboxStore || (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsClaim);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsClaim : _inner is IClaimableInboxStore;
 
 	/// <inheritdoc/>
 	/// <remarks>
@@ -65,7 +67,7 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	/// store may offer the caller-governed claim and no lease, and forwarding a lease into it would fail.
 	/// </remarks>
 	public bool SupportsLeasedClaim =>
-		_inner is ILeasedInboxStore || (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsLeasedClaim);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsLeasedClaim : _inner is ILeasedInboxStore;
 
 	/// <inheritdoc/>
 	/// <remarks>
@@ -73,7 +75,7 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	/// <see cref="SupportsClaim"/>).
 	/// </remarks>
 	public bool SupportsProcessingTracking =>
-		_inner is IProcessingTrackingInboxStore || (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsProcessingTracking);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsProcessingTracking : _inner is IProcessingTrackingInboxStore;
 
 	/// <inheritdoc/>
 	/// <remarks>
@@ -127,8 +129,7 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	/// keeps the caller's own fallback decision observable rather than absorbed.
 	/// </remarks>
 	public bool SupportsBackoffScheduling =>
-		_inner is IBackoffSchedulableInboxStore
-		|| (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsBackoffScheduling);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsBackoffScheduling : _inner is IBackoffSchedulableInboxStore;
 
 	/// <summary>
 	/// Resolves the inner store's administrative surface, refusing with a stated reason when it has none.
@@ -329,7 +330,7 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	{
 		// Forward the lease acquisition to the inner store. Fail LOUD (never a silent no-op) if the inner store
 		// has no lease path — a silent fallback would re-create the check-then-act race.
-		if (_inner is not ILeasedInboxStore leased)
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
 		{
 			throw new NotSupportedException(
 				$"The decorated inbox store '{_inner.GetType().FullName}' does not implement ILeasedInboxStore; " +
@@ -349,11 +350,97 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	}
 
 	/// <inheritdoc/>
+	public async ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId, string handlerType, TimeSpan leaseDuration, int maxAttempts,
+		DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		var start = Stopwatch.GetTimestamp();
+		try
+		{
+			return await leased.TryAcquireRetryLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken).ConfigureAwait(false);
+		}
+		finally
+		{
+			RecordOperation("try_claim_retry_lease", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+		}
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<InboxRetryLease?> TryAcquireRecoveryLeaseAsync(
+		string messageId, string handlerType, TimeSpan leaseDuration,
+		DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		var start = Stopwatch.GetTimestamp();
+		try
+		{
+			return await leased.TryAcquireRecoveryLeaseAsync(messageId, handlerType, leaseDuration, lastAttemptBefore, cancellationToken)
+				.ConfigureAwait(false);
+		}
+		finally
+		{
+			RecordOperation("try_claim_recovery_lease", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+		}
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> RecordRecoveryDispositionAsync(
+		string messageId, string handlerType, InboxRetryLease lease, InboxRecoveryDisposition disposition,
+		bool recordFailure, string errorMessage, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		var start = Stopwatch.GetTimestamp();
+		try
+		{
+			return await leased.RecordRecoveryDispositionAsync(messageId, handlerType, lease, disposition, recordFailure, errorMessage, cancellationToken)
+				.ConfigureAwait(false);
+		}
+		finally
+		{
+			RecordOperation("record_recovery_disposition_lease", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+		}
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> FailRetryAsync(
+		string messageId, string handlerType, InboxRetryLease lease, string errorMessage,
+		DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		var start = Stopwatch.GetTimestamp();
+		try
+		{
+			return await leased.FailRetryAsync(messageId, handlerType, lease, errorMessage, nextAttemptAt, cancellationToken).ConfigureAwait(false);
+		}
+		finally
+		{
+			RecordOperation("fail_retry_lease", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+		}
+	}
+
+	/// <inheritdoc/>
 	public async ValueTask<bool> CompleteAsync(string messageId, string handlerType, LeaseToken lease, CancellationToken cancellationToken)
 	{
 		// Fail LOUD, as the acquire path does: a decorator that silently swallowed the fenced finalise would
 		// report success for a write that never happened.
-		if (_inner is not ILeasedInboxStore leased)
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
 		{
 			throw new NotSupportedException(
 				$"The decorated inbox store '{_inner.GetType().FullName}' does not implement ILeasedInboxStore; " +
@@ -375,7 +462,7 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 	/// <inheritdoc/>
 	public async ValueTask<bool> FailAsync(string messageId, string handlerType, LeaseToken lease, string errorMessage, CancellationToken cancellationToken)
 	{
-		if (_inner is not ILeasedInboxStore leased)
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
 		{
 			throw new NotSupportedException(
 				$"The decorated inbox store '{_inner.GetType().FullName}' does not implement ILeasedInboxStore; " +
@@ -581,6 +668,38 @@ internal sealed class TelemetryInboxStoreDecorator : IInboxStore, IProcessingTra
 		finally
 		{
 			RecordOperation("mark_failed_admin", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+		}
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<IEnumerable<InboxEntry>> GetAllTenantsRecoveryEntriesAsync(
+		DateTimeOffset? olderThan, int batchSize, CancellationToken cancellationToken)
+	{
+		var start = Stopwatch.GetTimestamp();
+		try
+		{
+			return await Admin.GetAllTenantsRecoveryEntriesAsync(olderThan, batchSize, cancellationToken).ConfigureAwait(false);
+		}
+		finally
+		{
+			RecordOperation("get_recovery_entries", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+		}
+	}
+
+	/// <inheritdoc/>
+	public async ValueTask<bool> RecordRecoveryDispositionAsync(
+		KeyedTenantPartition tenant, string messageId, string handlerType, int expectedRetryCount,
+		InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken)
+	{
+		var start = Stopwatch.GetTimestamp();
+		try
+		{
+			return await Admin.RecordRecoveryDispositionAsync(tenant, messageId, handlerType, expectedRetryCount,
+				disposition, recordFailure, errorMessage, cancellationToken).ConfigureAwait(false);
+		}
+		finally
+		{
+			RecordOperation("record_recovery_disposition_admin", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
 		}
 	}
 

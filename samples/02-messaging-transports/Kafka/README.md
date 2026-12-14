@@ -4,7 +4,7 @@ This sample demonstrates how to use `Excalibur.Dispatch.Transport.Kafka` for pub
 
 ## Prerequisites
 
-- [.NET 9.0 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), using the version pinned in the repository's `global.json`
 - [Docker](https://www.docker.com/products/docker-desktop) (for running Kafka)
 
 ## Quick Start
@@ -15,7 +15,7 @@ This sample demonstrates how to use `Excalibur.Dispatch.Transport.Kafka` for pub
 docker-compose up -d
 ```
 
-This starts Kafka 7.5 in KRaft mode (no Zookeeper required).
+The compose file configures `confluentinc/cp-kafka:7.5.0` in KRaft mode (no ZooKeeper required).
 
 ### 2. Verify Kafka is Running
 
@@ -59,6 +59,8 @@ await dispatcher.DispatchAsync(reading, context, cancellationToken: default);
 builder.Services.AddKafkaTransport("kafka", kafka =>
 {
     kafka.BootstrapServers(bootstrapServers)
+        // The local compose broker has no TLS listener. Keep TLS required for a production cluster.
+        .RequireTls(false)
         .ConfigureProducer(producer =>
         {
             producer.ClientId("dispatch-sensor-producer")
@@ -72,6 +74,27 @@ builder.Services.AddKafkaTransport("kafka", kafka =>
         .MapTopic<SensorReadingEvent>("sensor-readings");
 });
 ```
+
+### Dead-letter publication
+
+The transport, pump, and DLQ manager share the exact name `"kafka"`. The sample also sets
+`Configure<KafkaOptions>("kafka", options => options.Topic = "sensor-readings")`, so administrative
+reads target `sensor-readings.dead-letter`, and uses the DLQ group `dispatch-sensor-dlq`.
+`MapTopic<SensorReadingEvent>` alone does not select this administrative topic. Resolve the manager
+with `GetRequiredKeyedService<IDeadLetterQueueManager>("kafka")`. For independent DLQ administration,
+register each DLQ and configure its options under its exact name; use different DLQ group IDs for
+independent progress on the same broker and topic. Multiple Kafka receive names in one service
+provider are not yet isolated; use a separate service provider for each receive endpoint.
+
+The configured Kafka dead-letter queue uses a private, nontransactional producer for rejection copies
+and reprocessing. It inherits the matching named Kafka connection/security settings, forces `acks=all`,
+and requires a persisted delivery report before settling the source. Business transaction aborts do
+not undo those copies. An unconfirmed write leaves the source owed, but a retry may duplicate a copy
+whose acknowledgement was lost.
+
+If adapting this sample, a global `IProducer<string, byte[]>` override no longer redirects the default
+DLQ writer. Configure broker credentials through Kafka options; business publishing overrides retain
+their existing behavior. This does not change the Kafka 2.x NativeAOT dependency limitation.
 
 ### Routing Rules
 
@@ -113,8 +136,11 @@ Kafka/
 | Setting | Description | Default |
 |---------|-------------|---------|
 | `Kafka:BootstrapServers` | Kafka broker addresses | `localhost:9092` |
-| `Kafka:Topic` | Default topic name | `sensor-readings` |
-| `Kafka:ConsumerGroup` | Consumer group ID | `dispatch-sensor-consumer` |
+
+The sample maps `SensorReadingEvent` to `sensor-readings` and sets the consumer group to
+`dispatch-sensor-consumer` in `Program.cs`. Change those registrations to choose another topic or group;
+the topic and group entries in `appsettings.json` are not bound by this sample. A group identifies
+consumers sharing work; the receive subscription uses the explicitly mapped topic.
 
 ## Key Concepts
 

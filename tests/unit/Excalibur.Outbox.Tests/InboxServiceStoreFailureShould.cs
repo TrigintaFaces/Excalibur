@@ -44,7 +44,7 @@ public sealed class InboxServiceStoreFailureShould
 		});
 		A.CallTo(harness.Store).Invokes(call =>
 		{
-			if (call.Method.Name != nameof(IInboxStoreAdmin.GetAllTenantsFailedEntriesAsync) && call.Arguments.Contains("recovered"))
+			if (call.Method.Name != nameof(IInboxStoreAdmin.GetAllTenantsRecoveryEntriesAsync) && call.Arguments.Contains("recovered"))
 			{
 				_ = handled.TrySetResult(call.Method.Name);
 			}
@@ -156,7 +156,8 @@ public sealed class InboxServiceStoreFailureShould
 
 		// Configured after any catch-all rule a test adds, so that this rule is the one that answers the read.
 		public void ConfigureRead() =>
-			A.CallTo(() => ((IInboxStoreAdmin)Store).GetAllTenantsFailedEntriesAsync(A<int>._, A<DateTimeOffset?>._, A<int>._, A<CancellationToken>._))
+			A.CallTo(() => ((IInboxStoreAdmin)Store).GetAllTenantsRecoveryEntriesAsync(
+				A<DateTimeOffset?>._, A<int>._, A<CancellationToken>._))
 				.ReturnsLazily(() => new ValueTask<IEnumerable<InboxEntry>>(read(Interlocked.Increment(ref _reads))));
 
 		public IHost Build()

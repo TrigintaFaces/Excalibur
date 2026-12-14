@@ -305,7 +305,7 @@ public static class ElasticSearchServiceCollectionExtensions
 				sp.GetRequiredService<System.Diagnostics.Metrics.IMeterFactory>(),
 				settings.Tracing.ActivitySourceName,
 				version: null,
-				settings.Metrics.DurationHistogramBuckets);
+				settings.Metrics);
 		});
 
 		services.TryAddSingleton(static sp =>
@@ -478,34 +478,20 @@ public static class ElasticSearchServiceCollectionExtensions
 	}
 
 	/// <summary>
-	/// Registers comprehensive index management services including templates, lifecycle, and operations.
+	/// Registers the index management services: templates, lifecycle, operations and aliases.
 	/// </summary>
+	/// <remarks>
+	/// Takes no configuration, and that is deliberate: each of the four managers is configured per call,
+	/// through the parameter it already accepts — <c>IndexTemplateConfiguration</c>,
+	/// <c>IndexLifecyclePolicy</c>, <c>RolloverConditions</c> and <c>IndexOptimizationOptions</c>. There is
+	/// no configuration section to bind, so this registration advertises nothing it cannot do.
+	/// </remarks>
 	/// <param name="services"> The <see cref="IServiceCollection" /> to which services will be added. </param>
-	/// <param name="configuration">
-	/// The application's <see cref="IConfiguration" /> containing the index management configuration settings.
-	/// </param>
 	/// <returns> The updated <see cref="IServiceCollection" /> with index management services registered. </returns>
-	/// <exception cref="ArgumentNullException"> Thrown if <paramref name="configuration" /> is <c> null </c>. </exception>
-	[RequiresUnreferencedCode("Configuration binding may require unreferenced types for reflection-based operations")]
-	[RequiresDynamicCode("Configuration binding uses reflection to dynamically access and populate configuration types")]
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Configuration binding uses reflection by design. AOT consumers should use source-generated alternatives.")]
-	public static IServiceCollection AddElasticsearchIndexManagement(
-		this IServiceCollection services,
-		IConfiguration configuration)
+	public static IServiceCollection AddElasticsearchIndexManagement(this IServiceCollection services)
 	{
-		ArgumentNullException.ThrowIfNull(configuration);
+		ArgumentNullException.ThrowIfNull(services);
 
-		// Configure index management settings
-		_ = services.AddOptions<IndexManagementOptions>()
-			.Bind(configuration.GetSection("ElasticSearch:IndexManagement"))
-			.ValidateOnStart();
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<IndexManagementOptions>, IndexManagementOptionsValidator>());
-
-		// Register index management services
 		services.TryAddSingleton<IIndexTemplateManager, IndexTemplateManager>();
 		services.TryAddSingleton<IIndexLifecycleManager, IndexLifecycleManager>();
 		services.TryAddSingleton<IIndexOperationsManager, IndexOperationsManager>();

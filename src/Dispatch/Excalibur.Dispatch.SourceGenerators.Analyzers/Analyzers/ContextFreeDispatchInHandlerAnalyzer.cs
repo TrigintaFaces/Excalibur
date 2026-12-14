@@ -38,7 +38,7 @@ public sealed class ContextFreeDispatchInHandlerAnalyzer : DiagnosticAnalyzer
 
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DiagnosticDescriptors.ContextFreeDispatchInHandler);
+		[DiagnosticDescriptors.ContextFreeDispatchInHandler];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

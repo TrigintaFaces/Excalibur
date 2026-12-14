@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Delivery.Pipeline;
 using Excalibur.Dispatch.Middleware.ErrorHandling;
 using Excalibur.Dispatch.Middleware.Logging;
@@ -95,6 +96,18 @@ public sealed class PipelineBuilderDefaultsShould
 
 		// Act
 		_ = services.AddDispatch();
+
+		// Keep the bare scanner overload under test, with an empty handler subject set.
+		// Other fixture classes deliberately contain invalid or resettable handler registrations.
+		foreach (var descriptor in services.Where(static descriptor => descriptor.ServiceType.IsGenericType &&
+			(descriptor.ServiceType.GetGenericTypeDefinition() == typeof(IActionHandler<>) ||
+			 descriptor.ServiceType.GetGenericTypeDefinition() == typeof(IActionHandler<,>) ||
+			 descriptor.ServiceType.GetGenericTypeDefinition() == typeof(IEventHandler<>) ||
+			 descriptor.ServiceType.GetGenericTypeDefinition() == typeof(IDocumentHandler<>))).ToArray())
+		{
+			_ = services.Remove(descriptor);
+		}
+
 
 		using var provider = services.BuildServiceProvider();
 

@@ -9,145 +9,103 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 
-/// <summary>
-/// The local bus builds a handler's dispatch plan from the source-generated typed invoker whenever one is
-/// registered for that exact (message, handler) pair. That lookup precedes the runtime-code-generation
-/// decision, so it is the same code path under JIT and under Native AOT, where the alternative is the
-/// untyped invoker. Each arm registers a SENTINEL invoker for its pair: the sentinel runs only if the bus
-/// consumed the generated table instead of building its own plan.
-/// </summary>
+/// <summary>Complete canonical records drive generated and manually replaced dispatch plans on every path.</summary>
+[Collection("HandlerInvokerRegistry")]
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Core)]
+[Trait("Pattern", "Invocation")]
 public sealed class GeneratedTypedInvokerPlanShould
 {
 	[Fact]
-	public async Task UseTheGeneratedInvokerForAnActionWithAResponse()
+	public async Task UseTheCompleteManualReplacementForATypedAction()
 	{
-		PrecompiledDirectDispatchRegistry.RegisterTypedInvoker(
-			typeof(SentinelQuery),
-			typeof(SentinelQueryHandler),
-			new SentinelTemplate(7));
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<SentinelQuery, SentinelQueryHandler, int>();
+		HandlerInvokerRegistry.RegisterInvoker<SentinelQueryHandler, SentinelQuery, int>(static (_, _, _, _) => new ValueTask<int>(7));
 		using var provider = Build(services => services.AddTransient<IActionHandler<SentinelQuery, int>, SentinelQueryHandler>());
-		var dispatcher = provider.GetRequiredService<IDispatcher>();
-
-		var result = await dispatcher.DispatchAsync<SentinelQuery, int>(
-			new SentinelQuery(), new MessageContext(), CancellationToken.None);
-
-		result.Succeeded.ShouldBeTrue();
-		result.ReturnValue.ShouldBe(7, "the bus built its own plan instead of using the generated invoker");
+		var result = await provider.GetRequiredService<IDispatcher>().DispatchAsync<SentinelQuery, int>(new(), new MessageContext(), CancellationToken.None);
+		result.ReturnValue.ShouldBe(7);
 	}
 
 	[Fact]
-	public async Task UseTheGeneratedInvokerForAScopedActionWithAResponse()
+	public async Task UseTheCompleteManualReplacementInsideAScope()
 	{
-		// A handler resolved from a DI scope takes a different path through the bus; it must use the generated
-		// typed invoker too, not fall back to the untyped invoker.
-		PrecompiledDirectDispatchRegistry.RegisterTypedInvoker(
-			typeof(ScopedSentinelQuery),
-			typeof(ScopedSentinelQueryHandler),
-			new SentinelTemplate(9));
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ScopedSentinelQuery, ScopedSentinelQueryHandler, int>();
+		HandlerInvokerRegistry.RegisterInvoker<ScopedSentinelQueryHandler, ScopedSentinelQuery, int>(static (_, _, _, _) => new ValueTask<int>(9));
 		using var provider = Build(services =>
 		{
-			_ = services.AddScoped<ScopedDependency>();
-			_ = services.AddScoped<IActionHandler<ScopedSentinelQuery, int>, ScopedSentinelQueryHandler>();
+			services.AddScoped<ScopedDependency>();
+			services.AddScoped<IActionHandler<ScopedSentinelQuery, int>, ScopedSentinelQueryHandler>();
 		});
-		var dispatcher = provider.GetRequiredService<IDispatcher>();
-
-		var result = await dispatcher.DispatchAsync<ScopedSentinelQuery, int>(
-			new ScopedSentinelQuery(), new MessageContext(), CancellationToken.None);
-
-		result.Succeeded.ShouldBeTrue();
-		result.ReturnValue.ShouldBe(9, "the scoped path did not use the generated invoker");
+		var result = await provider.GetRequiredService<IDispatcher>().DispatchAsync<ScopedSentinelQuery, int>(new(), new MessageContext(), CancellationToken.None);
+		result.ReturnValue.ShouldBe(9);
 	}
 
 	[Fact]
-	public async Task UseTheGeneratedInvokerForAnActionWithoutAResponse()
+	public async Task UseTheCompleteManualCommandRecord()
 	{
-		var ran = 0;
-		PrecompiledDirectDispatchRegistry.RegisterTypedInvoker(
-			typeof(SentinelCommand),
-			typeof(SentinelCommandHandler),
-			new LocalMessageBus.DirectActionNoResponseAsyncInvoker((_, _, _, _, _) =>
-			{
-				_ = Interlocked.Increment(ref ran);
-				return ValueTask.CompletedTask;
-			}));
+		var calls = 0;
+		HandlerInvokerRegistry.RegisterInvoker<SentinelCommandHandler, SentinelCommand>((_, _, _, _) =>
+		{
+			Interlocked.Increment(ref calls);
+			return ValueTask.CompletedTask;
+		});
 		using var provider = Build(services => services.AddTransient<IActionHandler<SentinelCommand>, SentinelCommandHandler>());
-		var dispatcher = provider.GetRequiredService<IDispatcher>();
-
-		var result = await dispatcher.DispatchAsync(new SentinelCommand(), new MessageContext(), CancellationToken.None);
-
-		result.Succeeded.ShouldBeTrue();
-		ran.ShouldBe(1, "the bus built its own plan instead of using the generated invoker");
+		(await provider.GetRequiredService<IDispatcher>().DispatchAsync(new SentinelCommand(), new MessageContext(), CancellationToken.None)).Succeeded.ShouldBeTrue();
+		calls.ShouldBe(1);
 		SentinelCommandHandler.Calls.ShouldBe(0);
 	}
 
 	[Fact]
-	public async Task UseTheGeneratedInvokerForAnEventHandler()
+	public async Task UseTheCompleteManualEventRecord()
 	{
-		var ran = 0;
-		PrecompiledDirectDispatchRegistry.RegisterTypedInvoker(
-			typeof(SentinelEvent),
-			typeof(SentinelEventHandler),
-			new LocalMessageBus.EventHandlerAsyncInvoker((_, _, _, _, _) =>
-			{
-				_ = Interlocked.Increment(ref ran);
-				return ValueTask.CompletedTask;
-			}));
+		var calls = 0;
+		HandlerInvokerRegistry.RegisterInvoker<SentinelEventHandler, SentinelEvent>((_, _, _, _) =>
+		{
+			Interlocked.Increment(ref calls);
+			return ValueTask.CompletedTask;
+		});
 		using var provider = Build(services => services.AddTransient<IEventHandler<SentinelEvent>, SentinelEventHandler>());
-		var dispatcher = provider.GetRequiredService<IDispatcher>();
-
-		var result = await dispatcher.DispatchAsync(new SentinelEvent(), new MessageContext(), CancellationToken.None);
-
-		result.Succeeded.ShouldBeTrue();
-		ran.ShouldBe(1, "the bus built its own plan instead of using the generated invoker");
+		(await provider.GetRequiredService<IDispatcher>().DispatchAsync(new SentinelEvent(), new MessageContext(), CancellationToken.None)).Succeeded.ShouldBeTrue();
+		calls.ShouldBe(1);
 		SentinelEventHandler.Calls.ShouldBe(0);
 	}
 
 	[Fact]
-	public async Task IgnoreAGeneratedInvokerRegisteredForADifferentHandlerOfTheSameMessage()
+	public async Task SelectTheExplicitHandlerCompositionKey()
 	{
-		// Liveness partner: the table is keyed on the PAIR. A consumer who replaces the handler the generator
-		// saw keeps their own handler; the generated entry for the original handler must not hijack dispatch.
-		PrecompiledDirectDispatchRegistry.RegisterTypedInvoker(
-			typeof(ReplacedQuery),
-			typeof(GeneratedSeenHandler),
-			new SentinelTemplate(-1));
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ReplacedQuery, GeneratedSeenHandler, int>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ReplacedQuery, ReplacementHandler, int>();
 		using var provider = Build(services => services.AddTransient<IActionHandler<ReplacedQuery, int>, ReplacementHandler>());
-		var dispatcher = provider.GetRequiredService<IDispatcher>();
-
-		var result = await dispatcher.DispatchAsync<ReplacedQuery, int>(
-			new ReplacedQuery(), new MessageContext(), CancellationToken.None);
-
-		result.ReturnValue.ShouldBe(42);
+		(await provider.GetRequiredService<IDispatcher>().DispatchAsync<ReplacedQuery, int>(new(), new MessageContext(), CancellationToken.None)).ReturnValue.ShouldBe(42);
 	}
 
 	[Fact]
-	public async Task DispatchThroughTheInvokerThePublicGeneratedRegistrationBuilds()
+	public async Task DispatchThroughTheCompletePublicGeneratedRegistration()
 	{
-		// What the generator emits is the public generic call; it must build an invoker that reaches the handler.
 		PrecompiledDirectDispatchRegistry.RegisterActionHandler<RegisteredQuery, RegisteredQueryHandler, int>();
-		PrecompiledDirectDispatchRegistry.TryGetTypedInvoker<TypedActionTemplate>(
-			typeof(RegisteredQuery), typeof(RegisteredQueryHandler), out _).ShouldBeTrue();
+		var record = HandlerInvokerRegistry.GetRequiredCell(new InvocationKey(typeof(RegisteredQueryHandler), typeof(RegisteredQuery))).Read();
+		record.TypedPlan.ShouldBeOfType<TypedActionInvoker<int>>();
+		record.Results.ResponseType.ShouldBe(typeof(int));
 		using var provider = Build(services => services.AddTransient<IActionHandler<RegisteredQuery, int>, RegisteredQueryHandler>());
-		var dispatcher = provider.GetRequiredService<IDispatcher>();
-
-		var result = await dispatcher.DispatchAsync<RegisteredQuery, int>(
-			new RegisteredQuery(), new MessageContext(), CancellationToken.None);
-
-		result.ReturnValue.ShouldBe(42);
+		(await provider.GetRequiredService<IDispatcher>().DispatchAsync<RegisteredQuery, int>(new(), new MessageContext(), CancellationToken.None)).ReturnValue.ShouldBe(42);
 	}
 
-	// A registered typed invoker whose untyped and typed halves both answer a fixed value without running a handler.
-	private sealed class SentinelTemplate(int value) : TypedActionTemplate
+	[Fact]
+	public async Task RefreshARetainedDispatcherSlotAfterRegistryReset()
 	{
-		internal override LocalMessageBus.DirectActionWithResponseAsyncInvoker UntypedInvoker =>
-			(_, _, _, _, _) => new ValueTask<object?>(value);
+		HandlerInvokerRegistry.RegisterInvoker<ResetHandler, ResetQuery, int>(static (_, _, _, _) => new ValueTask<int>(1));
+		using var provider = Build(services => services.AddTransient<IActionHandler<ResetQuery, int>, ResetHandler>());
+		var dispatcher = provider.GetRequiredService<IDispatcher>();
+		(await dispatcher.DispatchAsync<ResetQuery, int>(new(), new MessageContext(), CancellationToken.None)).ReturnValue.ShouldBe(1);
+		HandlerInvokerRegistry.ClearCache();
+		HandlerInvokerRegistry.RegisterInvoker<ResetHandler, ResetQuery, int>(static (_, _, _, _) => new ValueTask<int>(2));
+		(await dispatcher.DispatchAsync<ResetQuery, int>(new(), new MessageContext(), CancellationToken.None)).ReturnValue.ShouldBe(2);
+	}
 
-		internal override HandlerSlot CreateSlot(
-			IReadOnlyList<DispatchBehaviorRegistration> behaviors,
-			LocalMessageBus bus,
-			IServiceProvider services) => new HandlerSlot<int>((_, _, _, _, _) => new ValueTask<int>(value));
+	internal sealed class ResetQuery : IDispatchAction<int>;
+	internal sealed class ResetHandler : IActionHandler<ResetQuery, int>
+	{
+		public ValueTask<int> HandleAsync(ResetQuery message, IMessageContext context, CancellationToken token) => new(-1);
 	}
 
 	private static ServiceProvider Build(Action<IServiceCollection> register)
@@ -155,7 +113,7 @@ public sealed class GeneratedTypedInvokerPlanShould
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		register(services);
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		return services.BuildServiceProvider();
 	}
 

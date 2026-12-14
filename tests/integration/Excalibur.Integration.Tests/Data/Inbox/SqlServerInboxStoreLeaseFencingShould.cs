@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Globalization;
-
 using Excalibur.Dispatch;
 using Excalibur.Inbox.SqlServer;
 
@@ -21,37 +19,15 @@ namespace Excalibur.Integration.Tests.Data.Inbox;
 /// must not be able to finalize the record of the caller that replaced it.
 /// </summary>
 /// <remarks>
-/// <para>
-/// The sibling suite (<see cref="SqlServerInboxStoreLeaseReclaimShould"/>) binds <i>admission</i> — who gets
-/// the lease. This one binds <i>finalization</i> — who is still allowed to write once they have it. Passing
-/// admission arms are not evidence for this: admission proves at most one caller is <i>told</i> it holds the
-/// message; the fence is about whether the one who was told <i>keeps</i> it.
-/// </para>
-/// <para>
-/// <b>Why real infrastructure.</b> The term is the expiry the SERVER resolved from <c>SYSUTCDATETIME()</c>,
-/// read back through the MERGE's <c>OUTPUT</c> clause and compared inside the write's own predicate as a
-/// real timestamp parameter. A mocked connection returns whatever it was told and can certify neither half
-/// — nor the round trip, where the column is <c>DATETIME2(3)</c> (millisecond scale) while the term is
-/// encoded with round-trip <c>"O"</c> (7 fractional digits). If that pairing lost or gained a single tick
-/// anywhere, every finalization by the legitimate holder would silently fail closed and look exactly like an
-/// early expiry — which is what <see cref="CompleteUnderALiveTerm"/> exists to catch.
-/// </para>
-/// <para>
-/// <b>Determinism:</b> a short lease and real elapsed time, polled past expiry with a bounded wait. Every
-/// assertion is an eventual truth or a lower bound, so load can only lengthen the poll — never flip an
-/// outcome. No wall-clock upper bounds.
-/// </para>
-/// <para>
-/// <b>Non-vacuity:</b> the SAFETY arms go RED against a finalization that carries no term. The LIVENESS arms
-/// fail a store that simply refuses everything, which would otherwise satisfy every safety arm by doing
-/// nothing. The MONOTONICITY arm goes RED against the one-token mutant that relaxes the reclaim comparison
-/// from <c>&lt;</c> to <c>&lt;=</c>, which is the only way to make two terms compare equal.
-/// </para>
+/// Exercises real provider predicates and returned GUID identities. Expiry controls admission;
+/// ownership identity controls failure. Direct deadline and legacy-token mutations make the
+/// regression schedules deterministic, while the existing reclaim arms also exercise server time.
 /// </remarks>
 [Collection(SqlServerInboxStoreTestCollection.CollectionName)]
 [Trait("Category", "Integration")]
 [Trait("Database", "SqlServer")]
 [Trait("Component", "Inbox")]
+[Trait("Pattern", "Inbox")]
 public sealed class SqlServerInboxStoreLeaseFencingShould : IClassFixture<SqlServerInboxStoreContainerFixture>
 {
 	private const string SchemaName = "dbo";
@@ -147,9 +123,7 @@ public sealed class SqlServerInboxStoreLeaseFencingShould : IClassFixture<SqlSer
 		var term = (await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false))
 			.ShouldNotBeNull();
 
-		(await store.CompleteAsync(messageId, handlerType, term, ct).ConfigureAwait(false)).ShouldBeTrue(
-			"the holder of a live term must be able to finalize — if this is RED the term does not survive "
-			+ "the round-trip through the lease column and every finalization fails closed");
+		(await store.CompleteAsync(messageId, handlerType, term, ct).ConfigureAwait(false)).ShouldBeTrue("a live holder must be able to record successful completion");
 
 		(await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldBeTrue();
 	}
@@ -187,24 +161,78 @@ public sealed class SqlServerInboxStoreLeaseFencingShould : IClassFixture<SqlSer
 		(await store.IsProcessedAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldBeTrue();
 	}
 
-	// MONOTONICITY, measured on the server clock rather than inspected.
-	//
-	// Reclaim admits only when the recorded expiry is STRICTLY earlier than SYSUTCDATETIME(), and the
-	// replacement is that same clock plus a non-negative duration. Relaxing that one comparison to <= would
-	// let a reclaim reissue the same term and the fence would stop discriminating without failing.
 	[Fact]
-	public async Task IssueAStrictlyGreaterTermToTheReclaimingCaller()
+	public async Task IssueADistinctTermToTheReclaimingCaller()
 	{
 		var (_, _, _, termA, termB) = await LapsedReclaimAsync().ConfigureAwait(false);
+		termB.ShouldNotBe(termA, "each acquisition must have an independent ownership identity");
+	}
 
-		termB.ShouldNotBe(termA, "a reclaim that reissued the same term would fence nothing");
+	[Fact]
+	public async Task RefuseStaleFailureWhenTheSuccessorHasTheSameDeadline()
+	{
+		var store = await CreateStoreAsync().ConfigureAwait(false);
+		var messageId = $"same-deadline-{Guid.NewGuid():N}";
+		const string handlerType = "handler";
+		var ct = CancellationToken.None;
+		var first = (await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		await using var connection = _fixture.CreateConnection();
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using var read = connection.CreateCommand();
+		read.CommandText = $"SELECT LeaseExpiresAtUtc FROM [{SchemaName}].[{TableName}] WHERE MessageId = @MessageId";
+		var readId = read.CreateParameter();
+		readId.ParameterName = "MessageId";
+		readId.Value = messageId;
+		_ = read.Parameters.Add(readId);
+		var originalExpiry = await read.ExecuteScalarAsync().ConfigureAwait(false);
 
-		var a = DateTimeOffset.ParseExact(termA.Value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None);
-		var b = DateTimeOffset.ParseExact(termB.Value, "O", CultureInfo.InvariantCulture, DateTimeStyles.None);
+		(await store.FailAsync(messageId, handlerType, first, "first attempt", ct).ConfigureAwait(false)).ShouldBeTrue();
+		var successor = (await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		await using var rewrite = connection.CreateCommand();
+		rewrite.CommandText = $"UPDATE [{SchemaName}].[{TableName}] SET LeaseExpiresAtUtc = @Expiry WHERE MessageId = @MessageId";
+		var expiryParameter = rewrite.CreateParameter();
+		expiryParameter.ParameterName = "Expiry";
+		expiryParameter.Value = originalExpiry;
+		_ = rewrite.Parameters.Add(expiryParameter);
+		var rewriteId = rewrite.CreateParameter();
+		rewriteId.ParameterName = "MessageId";
+		rewriteId.Value = messageId;
+		_ = rewrite.Parameters.Add(rewriteId);
+		(await rewrite.ExecuteNonQueryAsync().ConfigureAwait(false)).ShouldBe(1);
 
-		b.ShouldBeGreaterThan(a,
-			"the reclaimed term must be STRICTLY greater than the one it displaced — that is what makes the "
-			+ "value an identity rather than merely a deadline");
+		(await store.FailAsync(messageId, handlerType, first, "stale attempt", ct).ConfigureAwait(false)).ShouldBeFalse();
+		(await store.FailAsync(messageId, handlerType, successor, "current attempt", ct).ConfigureAwait(false)).ShouldBeTrue();
+		(await store.GetEntryAsync(messageId, handlerType, ct).ConfigureAwait(false)).ShouldNotBeNull().RetryCount.ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task PreserveALiveLegacyLeaseUntilExpiry()
+	{
+		var store = await CreateStoreAsync().ConfigureAwait(false);
+		var messageId = $"legacy-lease-{Guid.NewGuid():N}";
+		const string handlerType = "handler";
+		var ct = CancellationToken.None;
+		var original = (await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldNotBeNull();
+		await using var connection = _fixture.CreateConnection();
+		await connection.OpenAsync().ConfigureAwait(false);
+		await using var command = connection.CreateCommand();
+		command.CommandText = $"UPDATE [{SchemaName}].[{TableName}] SET LeaseToken = NULL WHERE MessageId = @MessageId";
+		var id = command.CreateParameter();
+		id.ParameterName = "MessageId";
+		id.Value = messageId;
+		_ = command.Parameters.Add(id);
+		(await command.ExecuteNonQueryAsync().ConfigureAwait(false)).ShouldBe(1);
+
+		(await store.TryAcquireLeaseAsync(messageId, handlerType, LongLease, ct).ConfigureAwait(false)).ShouldBeNull();
+		(await store.TryAcquireRetryLeaseAsync(messageId, handlerType, LongLease, 3, DateTimeOffset.UtcNow.AddDays(1), ct).ConfigureAwait(false)).ShouldBeNull();
+		(await store.FailRetryAsync(messageId, handlerType, new InboxRetryLease(original, 0), "not the legacy owner", null, ct).ConfigureAwait(false)).ShouldBeFalse();
+
+		command.CommandText = $"UPDATE [{SchemaName}].[{TableName}] SET LeaseExpiresAtUtc = DATEADD(MINUTE, -1, SYSUTCDATETIME()) WHERE MessageId = @MessageId";
+		(await command.ExecuteNonQueryAsync().ConfigureAwait(false)).ShouldBe(1);
+		var recovered = (await store.TryAcquireRetryLeaseAsync(messageId, handlerType, LongLease, 3, DateTimeOffset.UtcNow.AddDays(1), ct).ConfigureAwait(false)).ShouldNotBeNull();
+		recovered.RetryCount.ShouldBe(0);
+		recovered.Token.ShouldNotBe(original);
+		(await store.FailRetryAsync(messageId, handlerType, recovered, "recovered owner", null, ct).ConfigureAwait(false)).ShouldBeTrue();
 	}
 
 	private async Task<SqlServerInboxStore> CreateStoreAsync()
@@ -233,8 +261,7 @@ public sealed class SqlServerInboxStoreLeaseFencingShould : IClassFixture<SqlSer
 		await using var connection = _fixture.CreateConnection();
 		await connection.OpenAsync().ConfigureAwait(false);
 
-		// Mirrors the shipped SQL Server inbox schema. LeaseExpiresAtUtc is the term column — no schema
-		// change was needed for fencing, because the store already wrote a server-side expiry here.
+		// Mirrors the shipped schema: ownership identity is separate from lease expiry.
 		// Create-if-absent, never DROP: every arm keys on a fresh GUID so rows cannot collide, and a
 		// surviving table cannot make an arm pass that would otherwise fail.
 		var sql = $"""
@@ -251,6 +278,8 @@ public sealed class SqlServerInboxStoreLeaseFencingShould : IClassFixture<SqlSer
 				[LastError]         NVARCHAR(MAX)  NULL,
 				[RetryCount]        INT            NOT NULL DEFAULT 0,
 				[LastAttemptAt]     DATETIMEOFFSET NULL,
+				RecoveryDisposition INT NOT NULL DEFAULT 0,
+				[LeaseToken] VARCHAR(32) COLLATE Latin1_General_BIN2 NULL,
 				[NextAttemptAt]     DATETIMEOFFSET NULL,
 				[CorrelationId]     NVARCHAR(255)  NULL,
 				[Source]            NVARCHAR(255)  NULL,

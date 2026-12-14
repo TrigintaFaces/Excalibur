@@ -43,9 +43,12 @@ internal sealed class DeferredOutboxWriter : IOutboxWriter, IScheduledOutboxWrit
 			?? throw new InvalidOperationException(
 				"This handler wrote to the outbox, but the dispatch pipeline it ran on has no outbox " +
 					"staging stage, so the write has nowhere to be held until downstream processing completes. Two " +
-				"things are needed and they are separate: register an IOutboxStore for your provider -- " +
-				"AddSqlServerOutbox(), AddPostgresOutbox(), or your own IOutboxStore implementation -- " +
-				"and add the staging " +
+				"things are needed and they are separate. First, register a store for YOUR provider: a " +
+				"polling provider such as SQL Server or Postgres registers IOutboxStore, and a change-feed " +
+				"provider such as Cosmos DB, DynamoDB or Firestore registers its own contract and declares " +
+				"the staging capability. Either satisfies this, so if you are on a change-feed provider do " +
+				"NOT add a SQL registration -- the store you need is the one your provider already has. " +
+				"Second, add the staging " +
 				"middleware to the pipeline this message dispatches on, with " +
 				"pipeline.Use<OutboxStagingMiddleware>(). Both are yours to add on purpose: this " +
 				"framework seats no middleware you did not ask for, so that a host which does not use " +

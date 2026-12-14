@@ -33,7 +33,11 @@ internal sealed class InMemoryMongoDbCdcStateStore : IMongoDbCdcStateStore
 	}
 
 	/// <inheritdoc/>
-	public Task SavePositionAsync(
+	/// <remarks>
+	/// The write is unconditional -- no watermark guard -- so it always reports
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/>.
+	/// </remarks>
+	public Task<CdcPositionSaveOutcome> SavePositionAsync(
 		string processorId,
 		MongoDbCdcPosition position,
 		CancellationToken cancellationToken)
@@ -42,7 +46,7 @@ internal sealed class InMemoryMongoDbCdcStateStore : IMongoDbCdcStateStore
 		ArgumentException.ThrowIfNullOrWhiteSpace(processorId);
 
 		_positions[processorId] = position;
-		return Task.CompletedTask;
+		return Task.FromResult(CdcPositionSaveOutcome.Advanced);
 	}
 
 	/// <inheritdoc/>
@@ -134,10 +138,7 @@ internal sealed class InMemoryMongoDbCdcStateStore : IMongoDbCdcStateStore
 	{
 		ArgumentNullException.ThrowIfNull(position);
 		var mongoPosition = MongoDbCdcPosition.FromChangePosition(position);
-		await SavePositionAsync(consumerId, mongoPosition, cancellationToken).ConfigureAwait(false);
-
-		// No watermark guard on this store: the write is unconditional, so it always advanced.
-		return CdcPositionSaveOutcome.Advanced;
+		return await SavePositionAsync(consumerId, mongoPosition, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>

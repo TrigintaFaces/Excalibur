@@ -85,6 +85,7 @@ public sealed class ErasureHealthCheckShould
 		var status = new ErasureStatus
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = Guid.NewGuid(),
 			DataSubjectIdHash = "abc123hash",
 			IdType = DataSubjectIdType.UserId,

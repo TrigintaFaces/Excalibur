@@ -677,7 +677,7 @@ public partial class SqlServerPersistenceProvider : ISqlPersistenceProvider, IPe
 	}
 
 	/// <inheritdoc />
-	public async Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	public async Task InitializeAsync(CancellationToken cancellationToken)
 	{
 		if (_isInitialized)
 		{
@@ -685,16 +685,13 @@ public partial class SqlServerPersistenceProvider : ISqlPersistenceProvider, IPe
 			return;
 		}
 
-		if (options is SqlServerPersistenceOptions sqlOptions)
-		{
-			// Update options if provided
-			_options.ConnectionString = sqlOptions.ConnectionString;
-			_options.CommandTimeout = sqlOptions.CommandTimeout;
-			_options.Connection.ConnectionTimeout = sqlOptions.Connection.ConnectionTimeout;
-			_options.Resiliency.MaxRetryAttempts = sqlOptions.Resiliency.MaxRetryAttempts;
-			_options.Resiliency.RetryDelayMilliseconds = sqlOptions.Resiliency.RetryDelayMilliseconds;
-		}
-
+		// Configuration is whatever the constructor was given. This method used to accept an
+		// IPersistenceOptions and, when it happened to be a SqlServerPersistenceOptions, copy five of its
+		// fields over _options. That branch had no else and the method returns void, so a consumer passing
+		// the declared base type, or any other derived type, reconfigured NOTHING and got a normal return
+		// — silent, and indistinguishable from the reconfigure having worked. Nothing in the repository
+		// ever passed anything to it, so the branch only ever ran for a consumer, and only ever for the one
+		// type it happened to test for.
 		_options.Validate();
 
 		// Test the connection

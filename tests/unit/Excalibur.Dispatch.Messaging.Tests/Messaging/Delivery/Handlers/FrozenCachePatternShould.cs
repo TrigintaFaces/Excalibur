@@ -47,6 +47,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 	public async Task GetOrAdd_DuringWarmup_AddsToCache()
 	{
 		// Arrange
+		RegisterTestHandler();
 		var handler = new TestHandler();
 		var message = new TestMessage();
 
@@ -61,6 +62,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 	public async Task GetOrAdd_DuringWarmup_ReturnsCachedValue()
 	{
 		// Arrange
+		RegisterTestHandler();
 		var handler = new TestHandler();
 		var message = new TestMessage();
 
@@ -77,6 +79,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 	public async Task GetOrAdd_DuringWarmup_ThreadSafe()
 	{
 		// Arrange - multiple handlers and messages
+		RegisterTestHandler();
 		var handlers = Enumerable.Range(0, 10).Select(_ => new TestHandler()).ToArray();
 		var messages = Enumerable.Range(0, 10).Select(_ => new TestMessage()).ToArray();
 		var exceptions = new List<Exception>();
@@ -140,6 +143,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 	public async Task Freeze_WhileReading_NoRaceConditions()
 	{
 		// Arrange - populate cache first
+		RegisterTestHandler();
 		var handler = new TestHandler();
 		var message = new TestMessage();
 		_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
@@ -206,6 +210,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 	public async Task GetOrAdd_AfterFreeze_ReturnsCachedValue()
 	{
 		// Arrange - populate and freeze
+		RegisterTestHandler();
 		var handler = new TestHandler();
 		var message = new TestMessage();
 		_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
@@ -220,17 +225,18 @@ public sealed class FrozenCachePatternShould : IDisposable
 	}
 
 	[Fact]
-	public async Task GetOrAdd_AfterFreeze_MissReturnsFactoryResult()
+	public async Task Invoke_AfterFreeze_UsesLateCompiledRegistration()
 	{
 		// Arrange - freeze with empty cache
 		HandlerInvoker.FreezeCache();
+		RegisterTestHandler();
 		var handler = new TestHandler();
 		var message = new TestMessage();
 
 		// Act - invoke with cache miss after freeze (late registration scenario)
 		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
-		// Assert - graceful degradation: builds invoker on-the-fly
+		// Assert - explicit compiled registration is available after the frozen snapshot.
 		_ = result.ShouldNotBeNull();
 	}
 
@@ -238,6 +244,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 	public async Task GetOrAdd_AfterFreeze_NoLockingOnHit()
 	{
 		// Arrange - populate and freeze
+		RegisterTestHandler();
 		var handler = new TestHandler();
 		var message = new TestMessage();
 		_ = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
@@ -256,19 +263,21 @@ public sealed class FrozenCachePatternShould : IDisposable
 	}
 
 	[Fact]
-	public async Task LateAddition_AfterFreeze_GracefulDegradation()
+	public async Task LateRegistration_AfterFreeze_RemainsAvailable()
 	{
 		// Arrange - freeze with one handler
+		RegisterTestHandler();
 		var handler1 = new TestHandler();
 		var message1 = new TestMessage();
 		_ = await _invoker.InvokeAsync(handler1, message1, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		HandlerInvoker.FreezeCache();
 
 		// Act - invoke with a different handler type (late addition)
+		HandlerInvokerRegistry.RegisterInvoker<AnotherTestHandler, AnotherTestMessage, string>(static (handler, message, _, token) => handler.HandleAsync(message, token));
 		var handler2 = new AnotherTestHandler();
 		var message2 = new AnotherTestMessage();
 
-		// Assert - should handle gracefully (builds on-the-fly, doesn't crash)
+		// Assert - a compiled registration added after freezing is still available.
 		var result = await _invoker.InvokeAsync(handler2, message2, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		_ = result.ShouldNotBeNull();
 	}
@@ -292,6 +301,7 @@ public sealed class FrozenCachePatternShould : IDisposable
 	public async Task NullMessage_ThrowsArgumentNullException()
 	{
 		// Arrange
+		RegisterTestHandler();
 		var handler = new TestHandler();
 
 		// Act & Assert
@@ -302,6 +312,9 @@ public sealed class FrozenCachePatternShould : IDisposable
 	#endregion
 
 	#region Test Support Types
+
+	private static void RegisterTestHandler() =>
+		HandlerInvokerRegistry.RegisterInvoker<TestHandler, TestMessage, string>(static (handler, message, _, token) => handler.HandleAsync(message, token));
 
 	private sealed class TestMessage : IDispatchMessage
 	{

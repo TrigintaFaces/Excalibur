@@ -157,7 +157,7 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 				}
 
 				messages.Add(received);
-				LogMessageReceived(received.Id, Source);
+				LogMessageReceived(received.DeliveryId, Source);
 			}
 
 			return messages;
@@ -182,7 +182,7 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 			using var ackCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 			await _client.AcknowledgeAsync(Source, [ackId], ackCts.Token)
 				.ConfigureAwait(false);
-			LogMessageAcknowledged(message.Id, Source);
+			LogMessageAcknowledged(message.DeliveryId, Source);
 		}
 		catch (TransportSettlementException)
 		{
@@ -190,7 +190,7 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogAcknowledgeError(message.Id, Source, ex);
+			LogAcknowledgeError(message.DeliveryId, Source, ex);
 			throw CreateSettlementException("acknowledge", message, ex);
 		}
 	}
@@ -211,7 +211,7 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 				// Set ack deadline to 0 so message becomes available for redelivery immediately
 				await _client.ModifyAckDeadlineAsync(Source, [ackId], 0, rejectCts.Token)
 					.ConfigureAwait(false);
-				LogMessageRejectedRequeue(message.Id, Source, reason ?? "no reason");
+				LogMessageRejectedRequeue(message.DeliveryId, Source, reason ?? "no reason");
 			}
 			else if (PoisonPayloadSettlement.ShouldDeadLetter(_hasDeadLetterPolicy))
 			{
@@ -219,14 +219,14 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 				// acknowledged one, so the dead-letter outcome is a nack.
 				await _client.ModifyAckDeadlineAsync(Source, [ackId], 0, rejectCts.Token)
 					.ConfigureAwait(false);
-				LogMessageRejected(message.Id, Source, reason ?? "no reason", "nacked for the dead-letter policy");
+				LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason", "nacked for the dead-letter policy");
 			}
 			else
 			{
 				// No dead-letter policy: a nack would redeliver it forever, so it is discarded.
 				await _client.AcknowledgeAsync(Source, [ackId], rejectCts.Token)
 					.ConfigureAwait(false);
-				LogMessageRejected(message.Id, Source, reason ?? "no reason", "discarded: no dead-letter policy is configured");
+				LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason", "discarded: no dead-letter policy is configured");
 			}
 		}
 		catch (TransportSettlementException)
@@ -235,13 +235,13 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogRejectError(message.Id, Source, ex);
+			LogRejectError(message.DeliveryId, Source, ex);
 			throw CreateSettlementException("reject", message, ex);
 		}
 	}
 
 	private static TransportSettlementException CreateSettlementException(string operation, TransportReceivedMessage message, Exception cause) =>
-		new($"Failed to {operation} Pub/Sub message '{message.Id}'.", cause)
+		new($"Failed to {operation} Pub/Sub message '{message.DeliveryId}'.", cause)
 		{
 			TransportName = "GooglePubSub",
 			RedeliveryExpectation = TransportRedeliveryExpectation.Unspecified,
@@ -331,7 +331,7 @@ internal sealed partial class PubSubTransportReceiver : ITransportReceiver
 
 		return new TransportReceivedMessage
 		{
-			Id = messageId,
+			DeliveryId = messageId,
 			MessageId = stableId,
 			Body = body,
 			ContentType = contentType,

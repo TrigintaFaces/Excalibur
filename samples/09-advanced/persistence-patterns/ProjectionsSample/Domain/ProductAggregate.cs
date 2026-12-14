@@ -17,7 +17,7 @@ namespace ProjectionsSample.Domain;
 /// - Stock management (add/remove)
 /// - Discontinuation
 /// </remarks>
-[MessageName("ProductAggregate")]
+[StreamName("ProductAggregate")]
 public class ProductAggregate : AggregateRoot<Guid>
 {
 	/// <summary>

@@ -161,6 +161,80 @@ public sealed class StreamIdentityRefusesPaddedIdentifiersShould
 		result.EventsAppended.ShouldBe(1);
 	}
 
+	[Theory]
+	// A NEW category is held to the full addressability rule, not only to the padding rule. Every one of
+	// these is refused by the stream-name attribute and by the repository's own category check, and every
+	// one was accepted here -- which made a migration the single public surface able to write a category
+	// nothing else in the framework would accept.
+	[InlineData("orders/2024")]
+	[InlineData("-leading")]
+	[InlineData("trailing-")]
+	[InlineData("two words")]
+	[InlineData("brace{name}")]
+	public async Task RefuseAMigrationTargetCategoryThatCannotAddressAStream(string badCategory)
+	{
+		var store = new InMemoryEventStore(UntenantedContext.Instance);
+		var migrator = new EventBatchMigrator(store, NullLogger<EventBatchMigrator>.Instance);
+
+		_ = await Should.ThrowAsync<ArgumentException>(
+			() => migrator.MigrateAsync(
+				new MigrationPlan("Order", "source", "target", badCategory),
+				new MigrationOptions { BatchSize = 10 },
+				CancellationToken.None));
+	}
+
+	// LIVENESS, AND IT IS THE ARM THAT MATTERS MOST HERE. This operation is what a consumer would use to
+	// REPAIR events already sitting under a category the framework now refuses -- so validating the target
+	// must not refuse the migration that performs the repair. The target category is only checked when the
+	// plan actually SUPPLIES one: it otherwise falls back to the source, and a category already in the
+	// consumer's store is not ours to invalidate. Guarding the fallback would have blocked the repair
+	// rather than enabled it, which is the defect this arm exists to catch.
+	[Fact]
+	public async Task MigrateEventsOutOfACategoryTheFrameworkWouldNowRefuse()
+	{
+		var store = new InMemoryEventStore(UntenantedContext.Instance);
+		var appended = await store.AppendAsync(
+			"o-1", "orders/2024", new IDomainEvent[] { new PaddedSourceEvent { EventId = Guid.NewGuid().ToString() } },
+			-1, CancellationToken.None);
+		appended.Success.ShouldBeTrue();
+
+		var migrator = new EventBatchMigrator(store, NullLogger<EventBatchMigrator>.Instance);
+
+		// No target category supplied, so the events keep their category and only the key moves. The
+		// source category is never validated, which is what makes the repair possible at all.
+		var result = await migrator.MigrateAsync(
+			new MigrationPlan("orders/2024", "o-1", "o-2"),
+			new MigrationOptions { BatchSize = 10 },
+			CancellationToken.None);
+
+		result.Outcome.ShouldBe(MigrationPlanOutcome.Completed);
+		result.EventsAppended.ShouldBe(1);
+	}
+
+	[Fact]
+	public async Task MigrateIntoAValidCategoryFromOneTheFrameworkWouldNowRefuse()
+	{
+		// The full repair: events under a refused category move to a category the framework accepts. Both
+		// halves of the asymmetry are exercised in one operation -- the source is admitted because it is
+		// only read, and the target is validated because it becomes a permanent address.
+		var store = new InMemoryEventStore(UntenantedContext.Instance);
+		var appended = await store.AppendAsync(
+			"o-1", "orders/2024", new IDomainEvent[] { new PaddedSourceEvent { EventId = Guid.NewGuid().ToString() } },
+			-1, CancellationToken.None);
+		appended.Success.ShouldBeTrue();
+
+		var migrator = new EventBatchMigrator(store, NullLogger<EventBatchMigrator>.Instance);
+
+		var result = await migrator.MigrateAsync(
+			new MigrationPlan("orders/2024", "o-1", "o-1", "orders.2024"),
+			new MigrationOptions { BatchSize = 10 },
+			CancellationToken.None);
+
+		result.Outcome.ShouldBe(MigrationPlanOutcome.Completed);
+		result.EventsAppended.ShouldBe(1);
+		(await store.LoadAsync("o-1", "orders.2024", CancellationToken.None)).Count.ShouldBe(1);
+	}
+
 	[MessageName("Test.StreamIdentity.PaddedSourceEvent")]
 	private sealed record PaddedSourceEvent : DomainEvent
 	{

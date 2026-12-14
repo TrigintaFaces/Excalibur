@@ -87,6 +87,53 @@ public sealed class FirestoreCdcConfirmedPositionShould
 	}
 
 	/// <summary>
+	/// SAFETY: a save that RETURNED without writing must not advance what the accessor publishes.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The sibling arm above covers the save that THREW. This one covers the save that returned normally and
+	/// did not write, which is the case the typed overload could not express at all while it returned plain
+	/// <see cref="Task"/>: a store that declined and a store that wrote were the same observation, so the
+	/// processor published a checkpoint the store does not hold. On the next process start the resume point is
+	/// older than the position the previous process reported as confirmed, and nothing downstream ever learns.
+	/// </para>
+	/// <para>
+	/// <b>The first confirmation is load-bearing, not setup.</b> Against a processor that has confirmed nothing,
+	/// "refused to advance" and "advanced to the start position" are indistinguishable, so the assertion would
+	/// pass with no gate in the code. Confirming <c>earlier</c> first makes the published value a position that
+	/// only the gate can keep.
+	/// </para>
+	/// <para>
+	/// The mutation that reddens it: gate on anything other than
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/> by name -- drop the condition, or invert it to exclude the
+	/// refusals (<c>is not Contended</c>), which lets <see cref="CdcPositionSaveOutcome.Unknown"/> through.
+	/// </para>
+	/// </remarks>
+	[Theory]
+	[InlineData(CdcPositionSaveOutcome.Unknown)]
+	[InlineData(CdcPositionSaveOutcome.Contended)]
+	[InlineData(CdcPositionSaveOutcome.RefusedAsStale)]
+	public async Task Not_advance_the_published_position_when_the_store_declines_without_throwing(
+		CdcPositionSaveOutcome declined)
+	{
+		var store = new RecordingStateStore();
+		var processor = CreateProcessor(store);
+		var earlier = FirestoreCdcPosition.FromUpdateTime("orders", DateTimeOffset.UnixEpoch.AddSeconds(100), "doc-a");
+		var attempted = FirestoreCdcPosition.FromUpdateTime("orders", DateTimeOffset.UnixEpoch.AddSeconds(900), "doc-z");
+
+		await processor.ConfirmPositionAsync(earlier, CancellationToken.None);
+		store.Outcome = declined;
+		await processor.ConfirmPositionAsync(attempted, CancellationToken.None);
+		var published = await processor.GetCurrentPositionAsync(CancellationToken.None);
+
+		published.ShouldBe(
+			earlier,
+			$"the store answered {declined}, so it does not hold {nameof(attempted)} and the published position "
+			+ "must still be the one it does hold. Publishing the attempted position asserts a durable "
+			+ "checkpoint that was never written, and the changes it covers are then skipped forever.");
+	}
+
+	/// <summary>
 	/// LIVENESS: a later confirmation is reported, so the published value is not latched to the first.
 	/// </summary>
 	/// <remarks>
@@ -135,22 +182,31 @@ public sealed class FirestoreCdcConfirmedPositionShould
 		}.Build();
 
 	/// <summary>
-	/// Accepts every save unless told to throw. These arms are about which FIELD the accessor publishes, so
-	/// the store only has to let the confirm path reach its assignment without touching Firestore.
+	/// Accepts every save unless told to throw or to answer with a non-advancing outcome. These arms are about
+	/// which FIELD the accessor publishes, so the store only has to let the confirm path reach its decision
+	/// without touching Firestore.
 	/// </summary>
 	private sealed class RecordingStateStore : IFirestoreCdcStateStore
 	{
 		public bool ThrowOnSave { get; init; }
 
+		/// <summary>
+		/// The outcome the typed save answers with. Defaults to the one that advances, and is settable so an
+		/// arm can confirm a REAL position first and only then start declining -- against a store that has
+		/// confirmed nothing, "declined to advance" and "advanced to the start position" are the same
+		/// observation and the assertion passes without the gate existing at all.
+		/// </summary>
+		public CdcPositionSaveOutcome Outcome { get; set; } = CdcPositionSaveOutcome.Advanced;
+
 		public Task<FirestoreCdcPosition?> GetPositionAsync(
 			string processorName, CancellationToken cancellationToken) =>
 			Task.FromResult<FirestoreCdcPosition?>(null);
 
-		public Task SavePositionAsync(
+		public Task<CdcPositionSaveOutcome> SavePositionAsync(
 			string processorName, FirestoreCdcPosition position, CancellationToken cancellationToken) =>
 			ThrowOnSave
 				? throw new InvalidOperationException("durable save refused")
-				: Task.CompletedTask;
+				: Task.FromResult(Outcome);
 
 		// IFirestoreCdcStateStore SHADOWS the base GetPositionAsync with `new` and an incompatible return
 		// type, so the base member needs an explicit implementation. Noted rather than worked around:

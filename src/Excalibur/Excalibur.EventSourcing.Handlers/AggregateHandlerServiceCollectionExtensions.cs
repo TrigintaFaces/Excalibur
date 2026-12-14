@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.Handlers;
@@ -45,6 +46,13 @@ public static class AggregateHandlerServiceCollectionExtensions
         RejectIncompatibleHandler<TMessage>(services, returnsResult: true);
         services.TryAddSingleton(new AggregateHandlerDefinition<TAggregate, TKey, TMessage>(resolveId, decide));
         services.TryAddScoped<IActionHandler<TMessage, SaveResult>, AggregateResultHandler<TAggregate, TKey, TMessage>>();
+
+        // The handler registered above returns SaveResult on every instantiation -- the TMessage
+        // constraint on this method guarantees it -- so the result contract this framework owns is
+        // registered here rather than being required of the caller. The call is statically typed
+        // (no reflection, trimming- and AOT-safe), idempotent across repeated registrations, and
+        // runs once during startup, so it adds nothing to per-message cost.
+        ResultFactoryRegistry.RegisterFactory<SaveResult>();
         return services;
     }
 

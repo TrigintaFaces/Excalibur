@@ -21,6 +21,11 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 /// </remarks>
 public sealed class ThrowingHandlerOutcomeIsPathIndependentShould
 {
+	public ThrowingHandlerOutcomeIsPathIndependentShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, ThrowingHandler>();
+	}
+
 	private sealed record ProbeAction : IDispatchAction;
 
 	private sealed class ThrowingHandler : IActionHandler<ProbeAction>

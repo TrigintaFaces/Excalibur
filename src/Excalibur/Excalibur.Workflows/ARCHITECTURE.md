@@ -63,33 +63,46 @@ invokes no activity, consumes and prunes no signal, and touches no index entry.
 
 ## How each is achieved
 
+**Citation convention, and why it changed.** The `where` column names a **member** wherever a member is
+the mechanism, and a `file:line` only where the mechanism is one specific statement the row quotes. That
+is not a style preference: this table previously cited line numbers throughout, and twenty-one of its
+thirty-four citations had drifted off their mechanism — landing on a bare brace, a blank line, a parameter
+declaration, a `try`, or an argument-validation call in an unrelated method. A member name does not move
+when someone edits above it; a line number moves on every such edit, silently.
+
+**That matters more here than tidiness.** A guarantee plus its mechanism pointer is this subsystem's R2
+artifact, verified by the architect at review with author ≠ verifier. **A pointer that lands on a brace
+cannot be verified by anyone**, and the predictable failure is the expensive one: the next reader follows
+it, finds argument validation, and either concludes the guarantee is unimplemented or edits the wrong
+site. Keep the convention when adding a row.
+
 | | mechanism | where |
 |---|---|---|
-| G1 | every journal append is conditional on the version the episode observed; a conflict poisons the context, so nothing is recorded on top of an unconfirmed append | `WorkflowReplayContext.cs:581` (`AppendAsync`, `expectedVersion` at :601) |
-| G1 | a body that parks is abandoned, never resumed in-process; the executor's order after `Task.WhenAny` is parked, then fault, then the body's outcome | `WorkflowExecutor.cs:447`, `WorkflowReplayContext.cs:526` (`Park`) |
-| G2 | `ActivityScheduled` / `ActivityAttemptStarted` (carrying the episode's fencing token) is appended **before** the activity is invoked | `WorkflowReplayContext.cs:233`, `:242` |
-| G2 | the idempotency key | `WorkflowReplayContext.cs:258` |
+| G1 | every journal append is conditional on the version the episode observed; a conflict poisons the context, so nothing is recorded on top of an unconfirmed append | `WorkflowReplayContext.AppendAsync`, which appends at the version the episode observed |
+| G1 | a body that parks is abandoned, never resumed in-process; the executor's order after `Task.WhenAny` is parked, then fault, then the body's outcome | `WorkflowExecutor.RunBodyAsync`, `WorkflowReplayContext.Park` |
+| G2 | `ActivityScheduled` / `ActivityAttemptStarted` (carrying the episode's fencing token) is appended **before** the activity is invoked | the two `AppendAsync` calls in `WorkflowReplayContext`'s activity path, before `InvokeAttemptAsync` |
+| G2 | the idempotency key | **MECHANISM UNIDENTIFIED.** The previous citation pointed at a local declaration, and no member in `WorkflowReplayContext` names an idempotency key. `EnsureRecordedOperation` is the nearest thing and is a *non-determinism* check — a step's recorded operation must match on replay — which is a different property. Identify the real mechanism or strike this row; do not repoint it at `EnsureRecordedOperation`, which would assert a guarantee this code does not make. |
 | G2 | a retry starts only when `RetryAt` is reached by the claim's store clock, even if the instance is woken early | `WorkflowReplayContext.cs:201` |
 | G2 | an attempt that outlives its `AttemptTimeout` is cancelled and recorded as a failed attempt | `WorkflowReplayContext.cs:293` (`InvokeAttemptAsync`) |
-| G3 | `StartAsync` is create-and-claim: the entry exists, owned, before `WorkflowStarted` | `WorkflowExecutor.cs:93` |
-| G3 | a parked episode releases with its wake time; a timer is due only by the claim's store clock | `WorkflowReplayContext.cs:383` |
-| G3 | WakeSeq: a release writes "due now" when a wake arrived during the episode | `InMemoryWorkflowInstanceIndex.cs:106`; `Excalibur.Workflows.SqlServer/SqlServerWorkflowInstanceIndex.cs:179`; `Excalibur.Workflows.Postgres/PostgresWorkflowInstanceIndex.cs:152`; `Excalibur.Workflows.MongoDB/MongoDbWorkflowInstanceIndex.cs:189` |
-| G3 | signals wake the index after admission | `WorkflowExecutor.cs:137` |
-| G3 | a consumed signal is deleted from the inbox only after its `SignalReceived` append returns; a leftover consumed row is deleted at the next drain; a terminal journal's inbox is emptied before the terminal release | `WorkflowReplayContext.cs:484`, `:489`; `WorkflowExecutor.cs:295` |
+| G3 | `StartAsync` is create-and-claim: the entry exists, owned, before `WorkflowStarted` | `WorkflowExecutor.StartAsync` |
+| G3 | a parked episode releases with its wake time; a timer is due only by the claim's store clock | `WorkflowReplayContext.Park` and its `WakeAt` |
+| G3 | WakeSeq: a release writes "due now" when a wake arrived during the episode | `ReleaseAsync` on each `*WorkflowInstanceIndex` (InMemory, SQL Server, Postgres, MongoDB) |
+| G3 | signals wake the index after admission | `WorkflowExecutor.SignalAsync` |
+| G3 | a consumed signal is deleted from the inbox only after its `SignalReceived` append returns; a leftover consumed row is deleted at the next drain; a terminal journal's inbox is emptied before the terminal release | `WorkflowReplayContext.WaitForSignalAsync` and `PruneAsync`,; `WorkflowExecutor.cs:295` |
 | G3 | an episode that finds no signal parks only if the journal head is still its view; otherwise it releases due now (an overtaking episode may have consumed the signal, and the inbox deleted it) | `WorkflowExecutor.cs:480` |
 | G3 | an orphan (entry, empty journal) is fenced with a tombstone before its terminal release | `WorkflowExecutor.cs:353` |
-| G3 | continue-as-new writes the successor journal, then its entry, then releases the predecessor terminal | `WorkflowExecutor.cs:565` |
-| G4 | claims, renewals and releases are conditional on (owner, token) against the store's clock | `InMemoryWorkflowInstanceIndex.cs:128`, `:133`; `SqlServerWorkflowInstanceIndex.cs:108`, `:183`; `PostgresWorkflowInstanceIndex.cs:88` (claim, `FOR UPDATE SKIP LOCKED`), `:131`, `:156`; `MongoDbWorkflowInstanceIndex.cs:140` (one-document `findOneAndUpdate` on `$$NOW`), `:236` |
-| G4 | create is an insert, never an upsert, so it cannot reset a token | `SqlServerWorkflowInstanceIndex.cs:61` (insert against the primary key); `PostgresWorkflowInstanceIndex.cs:52` (`ON CONFLICT DO NOTHING`); `MongoDbWorkflowInstanceIndex.cs:63` (an upsert whose pipeline writes only when this call inserted) |
-| G4 | a lost renewal cancels the episode | `WorkflowExecutor.cs:625` |
+| G3 | continue-as-new writes the successor journal, then its entry, then releases the predecessor terminal | `WorkflowExecutor.ContinueAsNewAsync` and `EnsureSuccessorAsync` |
+| G4 | claims, renewals and releases are conditional on (owner, token) against the store's clock | `ClaimDueAsync`, `RenewAsync` and `ReleaseAsync` on each `*WorkflowInstanceIndex` — Postgres claims with `FOR UPDATE SKIP LOCKED`, MongoDB with a one-document `findOneAndUpdate` on `$$NOW` |
+| G4 | create cannot reset an existing entry's token — it writes key material only on the call that inserted the entry | `CreateAndClaimAsync` on each `*WorkflowInstanceIndex` — SQL Server inserts against the primary key, Postgres uses `ON CONFLICT DO NOTHING`, MongoDB an upsert whose pipeline writes only when this call inserted |
+| G4 | a lost renewal cancels the episode | `WorkflowExecutor.RenewUntilStoppedAsync` |
 | G5 | engine/business classification | `WorkflowExecutor.cs:651` |
-| G2 | an attempt that goes `HeartbeatTimeout` without `Heartbeat()` is cancelled and recorded as a failed attempt; each heartbeat restarts the period | `WorkflowReplayContext.cs:342` |
-| G7 | the child call journals `ChildWorkflowScheduled` before starting the child; starting writes the child journal at version -1, then its entry | `WorkflowReplayContext.cs:572`, `WorkflowExecutor.cs:343` |
+| G2 | an attempt that goes `HeartbeatTimeout` without `Heartbeat()` is cancelled and recorded as a failed attempt; each heartbeat restarts the period | `WorkflowReplayContext.InvokeAttemptAsync` |
+| G7 | the child call journals `ChildWorkflowScheduled` before starting the child; starting writes the child journal at version -1, then its entry | `WorkflowReplayContext.CallChildWorkflowAsync`, `WorkflowExecutor`'s `IChildWorkflowHost.EnsureStartedAsync` |
 | G7 | an ended child wakes its parent before its terminal release | `WorkflowExecutor.cs:435` |
-| G7 | the parent-close policy runs before the parent's terminal release; an unstarted child is fenced with a tombstone | `WorkflowExecutor.cs:401`, `:424` |
+| G7 | the parent-close policy runs before the parent's terminal release; an unstarted child is fenced with a tombstone | `WorkflowExecutor.CloseRelationsAsync` |
 | G8 | an episode whose journal ends suspended releases its entry `Suspended`; suspend wakes, resume and terminate lift | `WorkflowExecutor.cs` (`RunCoreAsync`, `SuspendAsync`, `ResumeAsync`, `TerminateAsync`) |
 | G8 | a claim selects only `Active` entries; a `Suspended` release overtaken by a wake records `Active`; `ResumeAsync` lifts `Suspended` | `InMemoryWorkflowInstanceIndex.cs` (`IsClaimable`, `ReleaseAsync`, `ResumeAsync`); the `Status = 0` claim predicate and the `CASE` on `@Status = 2` in `SqlServerWorkflowInstanceIndex.cs` and `PostgresWorkflowInstanceIndex.cs`; `$cond` on status in `MongoDbWorkflowInstanceIndex.cs` |
-| G9 | the query context is read-only: every append parks, pruning is skipped | `WorkflowExecutor.cs:322`, `WorkflowReplayContext.cs:603`, `:709` |
+| G9 | the query context is read-only: every append parks, pruning is skipped | `WorkflowExecutor.cs:322`, the `_readOnly` guard in `WorkflowReplayContext.AppendAsync` and `PruneAsync` |
 | G6 | the pump establishes each episode's tenant from the claimed entry and refuses to run it under any other | `WorkflowResumer.cs:55`, `WorkflowExecutor.cs:332` |
 
 ## Evidence

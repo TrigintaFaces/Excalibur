@@ -245,5 +245,6 @@
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Compliance.Postgres/Scripts/010_AddErasureHandleOutcomes.sql" Link="Schema/Compliance/Postgres/010_AddErasureHandleOutcomes.sql" />
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Compliance.SqlServer/Scripts/012_AddErasureSubjectSeal.sql" Link="Schema/Compliance/SqlServer/012_AddErasureSubjectSeal.sql" />
     <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Compliance.Postgres/Scripts/011_AddErasureSubjectSeal.sql" Link="Schema/Compliance/Postgres/011_AddErasureSubjectSeal.sql" />
+    <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Compliance.SqlServer/Scripts/013_AddKeyEscrowWrappedDataKey.sql" Link="Schema/Compliance/SqlServer/013_AddKeyEscrowWrappedDataKey.sql" />
   </ItemGroup>
 </Project>

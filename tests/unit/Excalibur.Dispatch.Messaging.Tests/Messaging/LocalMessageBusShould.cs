@@ -392,6 +392,123 @@ public sealed class LocalMessageBusShould
 	}
 
 	[Fact]
+	public async Task PublishAsync_Event_Should_Use_Captured_Plan_For_Activation_Context_After_Manual_Replacement()
+	{
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<ActivationContextEvent, ActivationContextEventHandler>();
+		var services = new ServiceCollection();
+		_ = services.AddTransient<ActivationContextEventHandler>();
+		var provider = A.Fake<IServiceProvider>();
+		_ = A.CallTo(() => provider.GetService(typeof(HandlerLifetimeRegistry)))
+			.Returns(new HandlerLifetimeRegistry(services));
+		var registry = new HandlerRegistry();
+		registry.Register(typeof(ActivationContextEvent), typeof(ActivationContextEventHandler), expectsResponse: false);
+		var activator = A.Fake<IHandlerActivator>();
+		var handler = new ActivationContextEventHandler();
+		var contexts = new List<IMessageContext>();
+		var context = new MessageContext { RequestServices = provider };
+		var manualCalls = 0;
+		_ = A.CallTo(() => activator.ActivateHandler(typeof(ActivationContextEventHandler), A<IMessageContext>._, provider))
+			.Invokes((Type _, IMessageContext observed, IServiceProvider _) =>
+			{
+				contexts.Add(observed);
+				if (contexts.Count == 1)
+				{
+					// This dispatch already captured the typed plan; only the next dispatch uses this adapter.
+					HandlerInvokerRegistry.RegisterInvoker<ActivationContextEventHandler, ActivationContextEvent>((_, _, current, _) =>
+					{
+						current.ShouldBeSameAs(context);
+						manualCalls++;
+						return ValueTask.CompletedTask;
+					});
+				}
+			})
+			.Returns(handler);
+		var bus = new LocalMessageBus(provider, registry, activator, new HandlerInvoker(), A.Fake<ILogger<LocalMessageBus>>());
+
+		(await bus.PublishAsync(new ActivationContextEvent(), context, CancellationToken.None)).Succeeded.ShouldBeTrue();
+		contexts.Count.ShouldBe(1);
+		contexts[0].ShouldNotBeSameAs(context);
+		handler.Calls.ShouldBe(1);
+
+		manualCalls.ShouldBe(0);
+		(await bus.PublishAsync(new ActivationContextEvent(), context, CancellationToken.None)).Succeeded.ShouldBeTrue();
+		contexts.Count.ShouldBe(2);
+		contexts[1].ShouldBeSameAs(context);
+		manualCalls.ShouldBe(1);
+		handler.Calls.ShouldBe(1);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public Task PublishAsync_Event_Should_Capture_All_Registrations_Before_First_Handler_Activation(bool concurrently) =>
+		concurrently ? VerifyFanoutSnapshot<ConcurrentFanout>(true) : VerifyFanoutSnapshot<SequentialFanout>(false);
+
+	private static async Task VerifyFanoutSnapshot<TMode>(bool concurrently)
+	{
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<FanoutSnapshotEvent<TMode>, FirstFanoutHandler<TMode>>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<FanoutSnapshotEvent<TMode>, SecondFanoutHandler<TMode>>();
+		var services = new ServiceCollection();
+		_ = services.AddTransient<FirstFanoutHandler<TMode>>();
+		_ = services.AddTransient<SecondFanoutHandler<TMode>>();
+		var provider = A.Fake<IServiceProvider>();
+		_ = A.CallTo(() => provider.GetService(typeof(HandlerLifetimeRegistry))).Returns(new HandlerLifetimeRegistry(services));
+		var options = new DispatchOptions();
+		options.Features.RunEventHandlersConcurrently = concurrently;
+		_ = A.CallTo(() => provider.GetService(typeof(IOptions<DispatchOptions>)))
+			.Returns(Microsoft.Extensions.Options.Options.Create(options));
+		var registry = new HandlerRegistry();
+		registry.Register(typeof(FanoutSnapshotEvent<TMode>), typeof(FirstFanoutHandler<TMode>), expectsResponse: false);
+		registry.Register(typeof(FanoutSnapshotEvent<TMode>), typeof(SecondFanoutHandler<TMode>), expectsResponse: false);
+		var activator = A.Fake<IHandlerActivator>();
+		var first = new FirstFanoutHandler<TMode>();
+		var second = new SecondFanoutHandler<TMode>();
+		var context = new MessageContext { RequestServices = provider };
+		var secondActivationContexts = new List<IMessageContext>();
+		var replaced = false;
+		var manualCalls = 0;
+		_ = A.CallTo(() => activator.ActivateHandler(typeof(FirstFanoutHandler<TMode>), A<IMessageContext>._, provider))
+			.Invokes(() =>
+			{
+				if (!replaced)
+				{
+					replaced = true;
+					HandlerInvokerRegistry.RegisterInvoker<SecondFanoutHandler<TMode>, FanoutSnapshotEvent<TMode>>((_, _, observed, _) =>
+					{
+						observed.ShouldBeSameAs(context);
+						manualCalls++;
+						return ValueTask.CompletedTask;
+					});
+				}
+			})
+			.Returns(first);
+		_ = A.CallTo(() => activator.ActivateHandler(typeof(SecondFanoutHandler<TMode>), A<IMessageContext>._, provider))
+			.Invokes((Type _, IMessageContext observed, IServiceProvider _) => secondActivationContexts.Add(observed))
+			.Returns(second);
+		var bus = new LocalMessageBus(provider, registry, activator, new HandlerInvoker(), A.Fake<ILogger<LocalMessageBus>>());
+
+		var current = await bus.PublishAsync(new FanoutSnapshotEvent<TMode>(), context, CancellationToken.None);
+		current.Succeeded.ShouldBeTrue();
+		current.UntypedReturnValue.ShouldBeNull();
+		replaced.ShouldBeTrue();
+		first.Calls.ShouldBe(1);
+		second.Calls.ShouldBe(1);
+		second.Observed.ShouldBeSameAs(context);
+		secondActivationContexts.Count.ShouldBe(1);
+		secondActivationContexts[0].ShouldNotBeSameAs(context);
+		manualCalls.ShouldBe(0);
+
+		var next = await bus.PublishAsync(new FanoutSnapshotEvent<TMode>(), context, CancellationToken.None);
+		next.Succeeded.ShouldBeTrue();
+		next.UntypedReturnValue.ShouldBeNull();
+		first.Calls.ShouldBe(2);
+		second.Calls.ShouldBe(1);
+		secondActivationContexts.Count.ShouldBe(2);
+		secondActivationContexts[1].ShouldBeSameAs(context);
+		manualCalls.ShouldBe(1);
+	}
+
+	[Fact]
 	public async Task PublishAsync_Event_Should_Invoke_All_Matching_Handlers()
 	{
 		// Arrange
@@ -670,6 +787,7 @@ public sealed class LocalMessageBusShould
 	[Fact]
 	public async Task TryInvokeUltraLocal_Should_Use_Typed_Direct_Handler_Path_Without_Runtime_Invoker()
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<TypedUltraLocalAction, TypedUltraLocalHandler>();
 		// Arrange
 		var action = new TypedUltraLocalAction();
 		var services = new ServiceCollection();
@@ -702,6 +820,7 @@ public sealed class LocalMessageBusShould
 	[Fact]
 	public async Task TryGetDirectLocalSlot_Should_Return_A_Command_Slot_For_NoContext_Handler()
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<FastInvokerNoResponseAction, FastInvokerNoResponseHandler>();
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddSingleton<FastInvokerNoResponseHandler>();
@@ -724,13 +843,14 @@ public sealed class LocalMessageBusShould
 		requiresContext.ShouldBeFalse();
 		var command = slot.ShouldBeOfType<CommandSlot>();
 
-		await command.Invoke(bus, new FastInvokerNoResponseAction(), null, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
+		await command.Invoke(bus, command.Capture(bus), new FastInvokerNoResponseAction(), null, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		provider.GetRequiredService<FastInvokerNoResponseHandler>().CallCount.ShouldBe(1);
 	}
 
 	[Fact]
 	public async Task TryGetDirectLocalSlot_Should_Return_A_Response_Slot_For_NoContext_Handler()
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<FastInvokerResponseAction, FastInvokerResponseHandler, int>();
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddSingleton<FastInvokerResponseHandler>();
@@ -755,7 +875,7 @@ public sealed class LocalMessageBusShould
 		slot.ShouldNotBeNull();
 		slot.ShouldNotBeOfType<CommandSlot>();
 
-		var result = await slot.InvokeObject(bus, action, null, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
+		var result = await slot.InvokeObject(bus, slot.Capture(bus), action, null, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result.ShouldBe(42);
 		provider.GetRequiredService<FastInvokerResponseHandler>().CallCount.ShouldBe(1);
 	}
@@ -763,6 +883,7 @@ public sealed class LocalMessageBusShould
 	[Fact]
 	public void TryGetDirectLocalSlot_Should_Return_No_Slot_When_Handler_Requires_Context()
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<FastInvokerContextAction, FastInvokerContextHandler>();
 		// Arrange
 		var services = new ServiceCollection();
 		_ = services.AddSingleton<FastInvokerContextHandler>();
@@ -883,6 +1004,7 @@ public sealed class LocalMessageBusShould
 	[Fact]
 	public async Task SendAsync_Should_Fallback_To_RootProvider_When_RequestServices_Cannot_Resolve_Handler_Dependencies()
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<RequestServicesFallbackAction, RequestServicesFallbackHandler>();
 		// Arrange
 		string? capturedCorrelationId = null;
 		var services = new ServiceCollection();
@@ -952,6 +1074,41 @@ public sealed class LocalMessageBusShould
 
 		public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
 			_source.OnCompleted(continuation, state, token, flags);
+	}
+
+	private sealed class SequentialFanout;
+	private sealed class ConcurrentFanout;
+	private sealed class FanoutSnapshotEvent<TMode> : IDispatchEvent;
+	private sealed class FirstFanoutHandler<TMode> : IEventHandler<FanoutSnapshotEvent<TMode>>
+	{
+		public int Calls { get; private set; }
+		public ValueTask HandleAsync(FanoutSnapshotEvent<TMode> message, IMessageContext context, CancellationToken token)
+		{
+			Calls++;
+			return ValueTask.CompletedTask;
+		}
+	}
+	private sealed class SecondFanoutHandler<TMode> : IEventHandler<FanoutSnapshotEvent<TMode>>
+	{
+		public int Calls { get; private set; }
+		internal IMessageContext? Observed;
+		public ValueTask HandleAsync(FanoutSnapshotEvent<TMode> message, IMessageContext context, CancellationToken token)
+		{
+			Calls++;
+			Observed = context;
+			return ValueTask.CompletedTask;
+		}
+	}
+
+	private sealed class ActivationContextEvent : IDispatchEvent;
+	private sealed class ActivationContextEventHandler : IEventHandler<ActivationContextEvent>
+	{
+		public int Calls { get; private set; }
+		public ValueTask HandleAsync(ActivationContextEvent message, IMessageContext context, CancellationToken token)
+		{
+			Calls++;
+			return ValueTask.CompletedTask;
+		}
 	}
 
 	private sealed class TestEventHandler1 { }

@@ -16,7 +16,7 @@ public sealed class Address
 	public required string Country { get; init; }
 }
 
-[MessageName("Customer")]
+[StreamName("Customer")]
 public sealed class CustomerAggregate : AggregateRoot<Guid>
 {
 

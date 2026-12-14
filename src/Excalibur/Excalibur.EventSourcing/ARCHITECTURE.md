@@ -20,6 +20,7 @@ violation, what the consumer must do, and what is not covered.
 |---|---|
 | Tenant isolation | an operation under tenant P observes and mutates only rows written under P |
 | Atomic append | an append commits every event or none |
+| Append batch identities | repeated event IDs within one append are rejected before provider I/O |
 | Append reporting | success is reported iff this call's events are durably present |
 | Stored message identity | the declared `[MessageName]` is the only stored identity |
 | Event resolution | every reader hands its consumer the same shape for the same stored event |
@@ -31,6 +32,32 @@ violation, what the consumer must do, and what is not covered.
 | Event-stream migration | the target stream is always a prefix of the plan output, and a reported count never exceeds what was confirmed |
 
 ---
+
+## Append batch identities
+
+An append containing the same `EventId` twice throws `ArgumentException` naming `events` and
+persists nothing. Identity comparison is ordinal: case-distinct identifiers remain distinct events.
+The concrete providers validate the owned batch used for the write, before database initialization
+or commands. Oracle's shared capture also protects transactional outbox and projection callbacks.
+The encryption decorator validates before key access, and tenant routing validates before resolving
+the append's shard. Capability discovery is separate and can resolve a shard.
+
+Routing also refuses an observed tenant change during input enumeration, shard resolution, or
+transactional capability lookup before calling the inner append. The original tenant is compared
+after each callback; the router never rewrites the ambient scope. Producer drift is rejected before
+the resolver runs. Resolver or capability drift is rejected before append, but cannot undo effects
+inside the callback itself. `RefuseCallbackTenantDriftBeforeAppending` exercises these boundaries
+through framework ambient scopes and checks both tenant partitions in a real in-memory store.
+
+`EventStoreDuplicateBatchShould` detects missing provider guards without usable storage;
+`EncryptingEventStoreValidationShould` and `TenantShardRoutingShould` detect premature decorator
+effects. The shipped `AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch` conformance arm
+checks an empty stream after rejection and then a successful case-distinct append with exact bytes
+and contiguous versions. Removing the corresponding duplicate guard makes rejection tests fail.
+
+Consumers assign distinct identities to new events and retain the original ordered batch when
+retrying or reconciling an append. This invariant does not establish global event-ID uniqueness,
+commit certainty, or cross-stream deduplication. Those require their own contracts and evidence.
 
 # Architecture — Event Sourcing Tenant Isolation
 
@@ -76,10 +103,93 @@ padded *parameter* cannot match an unpadded *row*. Without those terms the colla
 caller as an ordinary optimistic-concurrency conflict — silently, and a retry re-probes and collides
 again, so it never converges.
 
-**Consumer obligation.** None for correctness: padded identities are isolated rather than rejected, so an
-accidental trailing space costs a separate stream rather than a failure. If you want padding refused,
-validate at your own boundary — `TenantId` already refuses surrounding whitespace on the tenant term, and
-no equivalent guard exists for aggregate ids or types.
+**Per-engine determination — the mechanism above is SQL Server's, and only SQL Server needs it.** The
+guarantee is claimed for four engines. Their bases are not the same, and three of the four reach it
+without any help, so the length companions are **not** owed there:
+
+| engine | identity column, as the shipped script pins it | pads on `=`? | why |
+|---|---|---|---|
+| SQL Server | `NVARCHAR(n) COLLATE …_BIN2` plus a `PERSISTED DATALENGTH` companion inside every natural key | **yes** | ANSI padding survives a binary collation; the companions and the predicates' length terms are what defeat it |
+| PostgreSQL | `VARCHAR(n)`, no collation clause | no | trailing spaces are semantically significant in `character varying`; only `character(n)` pads, and no identity column uses it |
+| Oracle | `VARCHAR2(n)`, no collation clause | no | `VARCHAR2` comparison is non-padded — equal only on identical characters *and* equal length — and non-padded also governs a bound parameter compared against a `VARCHAR2` column |
+| SQLite | `TEXT`, no `COLLATE` clause | no | the default collating sequence is `BINARY`, a byte compare |
+
+**Adding length companions to the other three would be wrong, not merely redundant** — a mechanism
+against a hazard those engines do not have. Their four-column natural key
+(`aggregate_id, aggregate_type, version, tenant_id`) already makes the uniqueness relation byte-exact.
+
+**Consumer obligation.** None for correctness on the trailing-space axis: padded identities are isolated
+rather than rejected, so an accidental trailing space costs a separate stream rather than a failure. If
+you want padding refused, validate at your own boundary — `TenantId` already refuses surrounding
+whitespace on the tenant term, and no equivalent guard exists for aggregate ids or types.
+
+**Consumer obligation on PostgreSQL and Oracle — keep equality byte-exact, because the script does not
+pin it.** Padding is not the only way the three relations can diverge. The .NET relation is
+`StringComparison.Ordinal`, which is case- and accent-sensitive always; `TenantId` compares `Ordinal` and
+does **not** fold case, so `"Acme"` and `"acme"` are two tenants in this framework. Whether they are two
+tenants in the database is a deployment property on these two engines, and it is the one axis the shipped
+scripts leave open:
+
+- **PostgreSQL** compares `VARCHAR` under the column's collation, which these scripts do not set, so it
+  inherits the database's. Under PostgreSQL's default **deterministic** collations equality is byte-wise
+  whatever the locale, so the relations coincide. A **non-deterministic** ICU collation — created
+  explicitly with `deterministic = false` and a case- or accent-insensitive ICU level — makes
+  `'Acme' = 'acme'` true.
+- **Oracle** compares `VARCHAR2` binary by default, but honours the session's linguistic-comparison
+  settings, which are set outside this script and can be changed per session after it is applied. A
+  session configured for case-insensitive comparison makes the same equality true.
+
+In both cases the hazard is **reachable only by a deliberate, non-default choice**, and under the shipped
+defaults the relations coincide — so this is an obligation to preserve rather than a defect to work
+around. **If you do fold case at the database, you fold it on one side of identity only**, and the
+consequence is worse than the padding case: a false conflict costs availability, while a folded tenant
+term lets one tenant *read* another's events. SQL Server pins `BIN2` on every identity column for exactly
+this reason and says so in its script; the equivalent pin is absent from the PostgreSQL and Oracle
+scripts. **No arm in this repository constructs `'Acme'` against `'acme'` on either engine, and
+`InMemoryEventStore` cannot exhibit it**, so the case axis is **UNVERIFIED** on those two engines in the
+same sense the padding axis is unverified on the document stores. Pin a byte-exact collation on the
+identity columns, or validate identity casing at your own boundary, before relying on tenant isolation
+there.
+
+**Maintenance invariant — THREE relations, ONE equality, and they must move together.** For every
+identity column, three independent mechanisms decide what "equal" means, and the guarantee above holds
+only while all three agree:
+
+| relation | where it lives | how it reaches byte-exactness |
+|---|---|---|
+| **.NET** | `StringComparison.Ordinal` (e.g. `TenantId.Equals`) | by the language |
+| **read predicate** | `BIN2 =` plus `DATALENGTH(col) = DATALENGTH(@p)` plus a `VARBINARY` compare (e.g. `GetCurrentVersionRequest.cs:68`) | by three terms in the WHERE clause |
+| **uniqueness constraint** | the UNIQUE index, `BIN2 =` plus the `*Length` **key column** (`Scripts/001_CreateEventStoreSchema.sql`) | by the extra column inside the key |
+
+They agree today, and each arrives there by a different route, maintained in a different file. **Nothing
+asserts the agreement, so a change to one of them is not visibly a change to the relation.** Treat any
+edit to a `*Length` key column, to a read predicate's length or `VARBINARY` term, or to an identity
+comparison as a change to all three: land them in one commit, or land none.
+
+**Why this is a correctness invariant and not index tuning.** `GetCurrentVersionRequest.cs:70` states that
+the version read deliberately takes **no lock hint** because *"the constraint is the concurrency
+control"*, and `:78-80` records that `UPDLOCK, HOLDLOCK` was removed along with `SERIALIZABLE` rather than
+kept. The uniqueness relation therefore IS the event store's optimistic-concurrency semantics — the read
+is advisory and the constraint decides. Changing it is not an access-path decision.
+
+**What splitting them produces is worse than a duplicate — it is an unbounded false conflict.** Suppose
+the constraint were changed to pad while the predicates stayed byte-exact. Tenant `"acme"` holds
+`(order-1, Order, v0)`; tenant `"acme "` appends:
+
+```
+read   byte-exact predicate  ->  MAX(Version) = -1  ->  "this stream is empty"
+write  padding constraint    ->  unique violation against "acme"'s row
+         -> classified as an optimistic-concurrency conflict
+caller reloads, reads -1 again, appends 0 again, violates again -- forever
+```
+
+The store reports *"someone else wrote your version"* for a stream that has no events and never will.
+
+**And a consumer's own tenant-isolation test cannot detect it.** `InMemoryEventStore` keys on a
+`ValueTuple` with the default ordinal comparer, so it **separates** `"acme"`/`"acme "` where a padding
+constraint would **conflate** them. Blank-padding is a server-side rule of the `=` operator: no mock, no
+in-memory store and no schema inspection exhibits it. Only an arm that constructs both values against a
+real server can.
 
 **Known gap.** The document stores (Cosmos DB, DynamoDB, Firestore, MongoDB) compose identity into a key
 or document id rather than into a SQL index, and their padding behaviour is **UNVERIFIED** — no arm
@@ -93,6 +203,14 @@ key. **Replacing the length columns with a `CHECK` that makes padding unstorable
 is a different contract** — it refuses the padded identity instead of isolating it, so
 `AppendAsync("s ", "Order ", …)` starts failing. That substitution was attempted and reverted; the
 `CHECK (RTRIM(col) = col)` spelling of it does not even work, because `=` pads both operands.
+
+**What those arms do NOT cover, stated so the maintenance invariant above is not read as enforced.** They
+are example-based and they pin the mechanism as it stands: they redden when a `*Length` term leaves a
+unique key, which is the uniqueness relation. They assert nothing about the **.NET** relation, and they do
+not assert the three-way coincidence as a property — so a change that alters the .NET comparison alone, or
+that alters all three consistently but to a different relation, passes them. The arm the invariant actually
+wants constructs the two values the relation must separate and checks read and write agree on them, against
+a real server; that arm does not exist, so the coincidence is **documented and UNVERIFIED as a property**.
 
 ### The four document stores: the tenant is in the key, not in a filter
 
@@ -435,6 +553,68 @@ How (`Projections/ProjectionRebuildService.Durable.cs`):
 - A rebuild serializes the projection type reflectively, so a trimmed or Native AOT host cannot run one
   (see *Projection Generation Cutover*, AOT boundaries).
 
+### 5. Page acknowledgement and read visibility
+
+**Guarantee, when a read-visibility barrier is required.** A processed page is acknowledged — its
+checkpoint advanced — only after every fold that page observed is observable to a reader of the
+projection store, including a fold skipped because another process had already written it. If visibility
+cannot be established, the page is **not** acknowledged and is redelivered. Stated falsifiably: there is
+no reachable state in which a reader observes the checkpoint at or beyond position *P* while a fold at or
+below *P* committed by this page is not yet readable.
+
+**Guarantee, when it is not required.** The page is acknowledged as soon as the folds commit. For an
+immediately consistent store this is the same guarantee, reached without waiting: a committed write is
+already readable by the primary-key read the apply path performs, so there is no window to close.
+
+**How it is achieved.** A store advertises a visibility barrier through the projection store's
+service-provider interface, and the processor awaits it after folding and before advancing the
+checkpoint. Whether a *missing* barrier is a defect is the consumer's statement, not the store's, and is
+made by registering the requirement — two checks, over two different populations:
+
+| check | quantifies over | catches |
+|---|---|---|
+| at startup | every registered projection | a host composed against a store that cannot establish visibility at all; refused before any page is acknowledged, naming each projection |
+| per apply | the store resolved for that call | a store that resolves capabilities per call — a sharded host where a tenant added after startup routes to a store the startup check never saw |
+
+Neither subsumes the other. A startup-only check over a set that grows afterwards does not give a weak
+guarantee; it gives the appearance of one.
+
+**Why the requirement is declared and not inferred.** A store's options state what the store can do; only
+the registration states what this projection path requires. Inferring the requirement from a store option
+would make an unconfigured search-backed store indistinguishable from a relational one, and refusing
+whenever a barrier is absent would refuse every relational, document and in-memory host — neither of which
+is the consumer's decision to have made for them.
+
+**Consumer obligations.** Declare the requirement when a projection's store has an asynchronous read path,
+such as a search-backed store that makes a write searchable only after a refresh. Not declaring it accepts
+that a reader may lag the acknowledged checkpoint. A barrier establishes *visibility*, not atomicity: it
+does not make external effects transactional, and a failure or cancellation while establishing it prevents
+acknowledgement rather than rolling the folds back — so a projection handler must remain idempotent.
+
+**Provider obligation, and it is the one the contract cannot check.** Visibility must be **monotone**:
+once a write is observable it stays observable. The barrier is established in one call and acted on in the
+next step, so its correctness rests on that stability rather than on either step being atomic. A surface
+that can lose visibility — an alias repointed to a different index, an index closed and reopened, a
+replica refilled from a lagging copy — breaks the guarantee, and nothing in the barrier's result detects
+it.
+
+**Known gaps.**
+
+- **The barrier names no write-set, so a store reporting success cannot be checked against what it made
+  visible.** The call carries no page and no positions; a store that establishes nothing and returns
+  normally is indistinguishable from one that waited. The guarantee is therefore only as strong as the
+  provider's implementation, and is **UNVERIFIED** for any provider without a conformance arm of its own.
+- **Visibility is established against the store this process writes through, which is not necessarily the
+  surface a consumer queries.** A read model served from a read replica, a secondary region or a
+  search alias can lag the writer regardless of the barrier, because the reader's routing is not
+  expressible to the writer. A consumer reading through a separate surface must establish freshness there
+  themselves. No arm exercises a replicated topology — **UNVERIFIED**.
+- **One in-box store family advertises a barrier.** A search-backed store exposes one once its
+  write-visibility or checkpoint-visibility option is enabled. A second search-backed store with the same
+  asynchronous refresh window advertises none and offers no option to obtain one, so a consumer requiring
+  visibility on it is refused at startup rather than silently acknowledged — correct, and still a missing
+  capability rather than a satisfied one.
+
 ## Consumer obligations
 
 - To operate multi-tenant, establish the ambient tenant per operation **and** enable ambient
@@ -754,9 +934,30 @@ name with `[MessageName("...")]`; that name is the event store's event-type colu
   registered set only (see Known gaps).
 - **A message type with no declared name cannot be registered.** There is no derived fallback.
 - **A stream is addressed by a declared aggregate name and an invariant-formatted key.** An
-  `AggregateRoot<TKey>` reports its `[MessageName]` as `AggregateType`; its stream key is the id formatted
+  `AggregateRoot<TKey>` reports its `[StreamName]` as `AggregateType`; its stream key is the id formatted
   with the invariant culture (`string` as is, otherwise `IFormattable`). `AddRepository` refuses an
-  aggregate with no declared name, or a key type that is neither.
+  aggregate with no declared name, or a key type that is neither. `[MessageName]` names a MESSAGE and does
+  not name a stream: an aggregate is never dispatched or serialized as itself, so it never joined the
+  message-type registry and never received that attribute's uniqueness guarantee.
+- **A repository addresses exactly ONE stream category, fixed by the type it was registered for, and
+  refuses any instance that reports a different one.** The category is resolved once from
+  `typeof(TAggregate)`; an instance reporting another — a subclass declaring its own `[StreamName]`, or a
+  registered factory returning a subtype — is refused at the operation that presents it, rather than
+  having its events written under a category no read through that repository would address. **The
+  refusal, not the property, is what provides this.** `AggregateType` resolves from the instance's runtime
+  type and the attribute is not inherited, so a subclass genuinely reports its own category; making the
+  property non-virtual prevents another SOURCE being substituted and does not make the value uniform
+  across a hierarchy.
+  - **Consumer obligation:** a type implementing `IAggregateSnapshotSupport` directly supplies its own
+    category and is responsible for the guarantees that attribute's validation would otherwise establish —
+    non-empty, within the length bound, letters and digits at both boundaries.
+    `StreamNameAttribute.ThrowIfNotAddressable` is public so that obligation can be discharged, and the
+    repository applies it to the first category such a type reports.
+  - **Known gap:** events written under a category before this refusal existed are not repaired by it. A
+    key whose events sit under an unaddressed category reads as empty, and recovering them is a migration
+    rather than a retry.
+  - Conformance: `SubtypeStreamCategoryShould`. **UNVERIFIED at the property-based and model-checked
+    rungs** — the arms that pass are sampling-class and say nothing about the state space.
 
 Fault model: crash-stop processes, N instances at mixed build versions, one shared store. Every clause
 holds for every reader at every build currently or recently deployed, which is why a rename takes two
@@ -1062,6 +1263,25 @@ restores archived payloads on `IEventStore.LoadAsync`; global-stream readers com
 - **Ambient leader election does not gate the async projection worker.** Two instances processing one
   subscription both run; the checkpoint compare-and-set and positioned writes admit one fold per position,
   and handler external effects fall under E1.
+- **Every composition that registers an inline projection names exactly one bearer of the cursor
+  obligation, and the bearer is decided from state the composition root can see.** Three bearers exist:
+  a background cursor (`EnableProjectionProcessing`, or the default when neither host-level method is
+  called), or the consumer's own `IProjectionProcessor.ProcessPendingAsync` (`AddProjectionProcessor`,
+  which stands the background cursor down). The predicate is
+  `InlineRegistered ⇒ (BackgroundCursorRegistered ∨ PullProcessorRegistered)` and it is decided at
+  StartAsync — where the whole collection is known — so registration order cannot change the answer.
+  **The set of compositions with no bearer is empty by construction, not by documentation:** a host
+  that calls neither method keeps its cursor, so the published default cannot become bearerless by
+  omission. Seam: `Projections/ProjectionCursorBearer.cs`, read by
+  `InlineProjectionHostedService.StartAsync`.
+  - **Liveness is a property of the BEARER, not of the subscription.** A host that stands its cursor
+    down recovers an interrupted fold on its next save and at no other time; if its saves stop, its
+    read model stops. This is the pull processor's existing contract, now reaching the inline cursor
+    too, and it is the whole cost of opting out.
+  - **Reducing the number of cursors is a CONTENTION argument and never a correctness one.** The fold
+    invariant below does not mention the driver count: the row's compare-and-set is the fence, which
+    is why N cursors were never unsafe and why going from N to one buys only wasted work and quieter
+    logs.
 
 ---
 
@@ -1119,8 +1339,11 @@ disjoint set of conformance arms.
 ## Evidence (conformance)
 
 `PositionedProjectionStoreConformanceTestKit` (in `Excalibur.Testing.Conformance`), run against real
-servers for the eight provider stores and in the unit shard for the in-memory store
-(`InMemoryPositionedProjectionConformanceTests`). The derivations fail rather than skip when their
+engines for the ten provider stores — Cosmos DB, DynamoDB, Firestore, MongoDB, PostgreSQL, SQL Server,
+Oracle, SQLite, Elasticsearch and OpenSearch — and in the unit shard for the in-memory store
+(`InMemoryPositionedProjectionConformanceTests`) and its tenant-scoped variant
+(`TenantScopedPositionedProjectionConformanceTests`). That is the twelve store variants the guarantee
+table above cites. The derivations fail rather than skip when their
 infrastructure is unavailable, and the kit's completeness arm names any arm a derivation omits. Arms of
 note:
 
@@ -1137,6 +1360,17 @@ note:
   `Apply_the_same_refold_twice_without_changing_the_result`,
   `Report_a_refold_against_an_absent_row_as_vanished_without_creating_it`
 - Apply path: `Refuse_an_async_page_that_carries_no_position` in `PositionedProjectionApplyShould`
+- Cursor ownership: `InlineProjectionCursorBearerShould` composes through the real registration entry
+  points and partitions all three states — pull-only stands down, background runs, neither runs. The
+  third arm is the regression guard: a draft that removed the cursor from the inline registration
+  outright would have frozen the published default composition's read model with no error anywhere, and
+  that arm reddens on it.
+- Contention is halted but not called a fault:
+  `AsyncProjectionProcessingHostShould.HaltOnContentionWithoutCallingItAFault`. Two arms over one
+  fixture differing only in the exception thrown. Both assert the halt is identical — the checkpoint is
+  not advanced and the batch is redelivered — and they diverge only on whether projection health is
+  marked. The fault arm is the control: it asserts health IS still marked, so the contention arm's
+  silence cannot be satisfied by a host that stopped recording health altogether.
 
 Generated schedules: `PositionedProjectionProperties.Never_fold_an_event_twice_across_generated_delivery_schedules`
 and `PositionedProjectionProperties.Hold_the_fold_invariant_across_generated_delivery_schedules` generate
@@ -1172,6 +1406,50 @@ the undetermined row runs against an unreachable SQL Server only, in
 `SqlServerProjectionSchemaStartupShould`; on the other three engines it is UNVERIFIED beyond the decision
 arm. The decision alone, over a faked catalog answer: `ProjectionSchemaValidationHostedServiceShould`.
 
+## Start-up schema check (event store and snapshot store)
+
+**A host that opts in, and whose relational event-store or snapshot table is missing a column the store's
+statements bind, does not start.** The check is opt-in — `AddEventStoreSchemaValidation()` and
+`AddSnapshotStoreSchemaValidation()` — and a host that calls neither is unchanged: nothing is registered
+and no round trip to the database is taken. A consumer who provisions schema out of band, or runs against a
+read-only replica, registers nothing.
+
+Opting in costs one catalog query per opted-in store at start-up and nothing on any append, load or save. A
+schema is a deployment fact settled once; re-establishing it per operation would be a worse design and is
+refused.
+
+| the catalog says | the host |
+|---|---|
+| table present, every required column present | starts |
+| table present, a required column absent | throws `InvalidOperationException` from start-up, naming the store, the table, **every** missing column and the script that declares them |
+| cannot be determined: the table is absent, or the catalog query fails for any reason other than the host's own start being cancelled | starts, and logs one error naming the store, the table, the cause and the script |
+
+Only a definite answer refuses. The undetermined row starts on purpose: no relational store creates its own
+table, so a table that a later start-up step creates — a migrator hosted service ordered after this one — is
+indistinguishable here from one never provisioned, and an unreachable database says nothing about the
+schema. The logged cause is the exception's type and message, never a connection string.
+
+**What it verifies and what it does not.** Presence of the table, and presence of every column in the
+provider's own exported list. Not widths, not nullability, not collations, not indexes. A column list is
+answerable from the catalog in one round trip and names a delta an operator can act on; the others are not
+reportable as a remedy. The list is each provider's, exported beside its table-name helper — nothing in the
+core package knows any schema.
+
+Seam: `StoreSchemaValidationHostedService` decides; each store answers the probe through `IStoreSchemaProbe`,
+resolved from the store via `GetService` so a decorator that forwards capabilities is probed and a store that
+cannot verify its own schema answers `null`. Providers that answer: SQL Server and PostgreSQL, for both
+stores. Oracle and SQLite answer `null` — SQLite's table initializer reconciles an existing table at start-up,
+which is a stronger remedy than refusing to start.
+
+Evidence. The decision, over a faked catalog answer: `StoreSchemaValidationHostedServiceShould` — nine arms,
+including the liveness arm that a guard refusing every schema would fail. That the probe is reached through
+the real container and the real decorator chain, for both providers and both stores:
+`StoreSchemaValidationWiringShould`. That each provider's exported column list agrees with the DDL the
+package ships, in both directions: `PostgresEventStoreSchemaShould`, `SqlServerEventStoreSchemaShould`.
+**The catalog queries themselves are UNVERIFIED against a real engine** — no arm points either probe at a
+real database with a column dropped, so that each query reports the delta it is written to report rests on
+inspection rather than on a run.
+
 ## Consumer obligations
 
 - On a store you supply, implement `IPositionedProjectionStore<T>`, or make handlers assignment-shaped.
@@ -1183,6 +1461,12 @@ arm. The decision alone, over a faked catalog answer: `ProjectionSchemaValidatio
 - Treat `IProjectionStore.UpsertAsync` on a positioned projection as an administrative operation: it
   leaves the row `Unplaceable` until rebuilt. Alert on the apply path's `Unplaceable` exception; it is the
   only signal that a projection stopped advancing.
+- **Do not alert on contention; alert on its rate.** When more than one writer advances a projection, the
+  loser's fold is discarded and recomputed on redelivery. That is the guarantee working, not a fault, so
+  it is logged at `Warning` under event id 113209, counted on
+  `excalibur.projection.contention.count`, and deliberately **not** recorded against projection health or
+  `excalibur.projection.error.count`. An occasional count is normal with more than one writer. A
+  sustained one means more hosts are running a background projection cursor than the deployment intends.
 
 ## Known gaps
 

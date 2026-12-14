@@ -129,7 +129,7 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 				}
 
 				result.Add(received);
-				LogMessageReceived(received.Id, Source);
+				LogMessageReceived(received.DeliveryId, Source);
 			}
 
 			return result;
@@ -156,7 +156,7 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 				using var ackCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 				await _receiver.CompleteMessageAsync(sbMessage, ackCts.Token)
 					.ConfigureAwait(false);
-				LogMessageAcknowledged(message.Id, Source);
+				LogMessageAcknowledged(message.DeliveryId, Source);
 			}
 			else
 			{
@@ -170,7 +170,7 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogAcknowledgeError(message.Id, Source, ex);
+			LogAcknowledgeError(message.DeliveryId, Source, ex);
 			throw CreateSettlementException("acknowledge", message, ex);
 		}
 	}
@@ -192,7 +192,7 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 				{
 					await _receiver.AbandonMessageAsync(sbMessage, rejectCts.Token)
 						.ConfigureAwait(false);
-					LogMessageRejectedRequeue(message.Id, Source, reason ?? "no reason");
+					LogMessageRejectedRequeue(message.DeliveryId, Source, reason ?? "no reason");
 				}
 				else
 				{
@@ -202,7 +202,7 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 							deadLetterErrorDescription: reason,
 							rejectCts.Token)
 						.ConfigureAwait(false);
-					LogMessageRejected(message.Id, Source, reason ?? "no reason");
+					LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason");
 				}
 			}
 			else
@@ -217,13 +217,13 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogRejectError(message.Id, Source, ex);
+			LogRejectError(message.DeliveryId, Source, ex);
 			throw CreateSettlementException("reject", message, ex);
 		}
 	}
 
 	private static TransportSettlementException CreateSettlementException(string operation, TransportReceivedMessage message, Exception cause) =>
-		new($"Failed to {operation} Azure Service Bus message '{message.Id}'.", cause)
+		new($"Failed to {operation} Azure Service Bus message '{message.DeliveryId}'.", cause)
 		{
 			TransportName = "AzureServiceBus",
 			RedeliveryExpectation = TransportRedeliveryExpectation.Unspecified,
@@ -287,7 +287,7 @@ internal sealed partial class ServiceBusTransportReceiver : ITransportReceiver
 
 		return new TransportReceivedMessage
 		{
-			Id = sbMessage.MessageId,
+			DeliveryId = sbMessage.MessageId,
 			// Set by the sender and unchanged on redelivery, so it is the key a redelivery is recognised by.
 			MessageId = string.IsNullOrEmpty(sbMessage.MessageId) ? null : sbMessage.MessageId,
 			Body = sbMessage.Body.ToMemory(),

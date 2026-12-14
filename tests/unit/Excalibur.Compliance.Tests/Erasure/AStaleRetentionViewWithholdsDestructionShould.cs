@@ -57,7 +57,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 			new RecordHolding(SalesRecord, AuditTrail),
 			NullLogger.Instance);
 
-		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
+		var refusal = await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false);
 
 		// THE OUTCOME, not merely "not null". The verdict is a record and is never null, so a
 		// null-shaped assertion here would pass whatever the gate decided -- it is the vacuity this
@@ -104,7 +104,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 			new RecordHolding(SalesRecord),
 			NullLogger.Instance);
 
-		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
+		var refusal = await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false);
 
 		refusal.MayProceed.ShouldBeTrue(
 			"an instance that holds every declaration the deployment has recorded may erase, even when it "
@@ -126,7 +126,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 			new RecordHolding(SalesRecord).AndWithdrawn(AuditTrail),
 			NullLogger.Instance);
 
-		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
+		var refusal = await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false);
 
 		refusal.MayProceed.ShouldBeTrue(
 			"a withdrawn declaration is not a live one, so it cannot make this instance stale. Treating a "
@@ -144,7 +144,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 			new UnreadableRecord(),
 			NullLogger.Instance);
 
-		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
+		var refusal = await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false);
 
 		refusal.Outcome.ShouldBe(
 			RetentionViewOutcome.WithholdUnreadable,
@@ -169,7 +169,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 		var gate = new ErasureRetentionStalenessGate(
 			RegistryDeclaring(SalesRecord), ledger: null, NullLogger.Instance);
 
-		var refusal = await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false);
+		var refusal = await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false);
 
 		refusal.MayProceed.ShouldBeTrue();
 	}
@@ -188,7 +188,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 		var gate = new ErasureRetentionStalenessGate(
 			RegistryDeclaring(SalesRecord), ledger: null, logger, storeCanBeSharedAcrossProcesses: true);
 
-		(await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
+		(await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
 
 		logger.Entries.ShouldHaveSingleItem().ShouldBe((LogLevel.Warning, ComplianceEventId.ErasureRetentionRecordAbsent));
 	}
@@ -200,7 +200,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 		var gate = new ErasureRetentionStalenessGate(
 			RegistryDeclaring(SalesRecord), ledger: null, logger, storeCanBeSharedAcrossProcesses: false);
 
-		(await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
+		(await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
 
 		logger.Entries.ShouldBeEmpty();
 	}
@@ -212,7 +212,7 @@ public sealed class AStaleRetentionViewWithholdsDestructionShould
 		var gate = new ErasureRetentionStalenessGate(
 			RegistryDeclaring(), ledger: null, logger, storeCanBeSharedAcrossProcesses: true);
 
-		(await gate.DescribeRefusalAsync(null, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
+		(await gate.DescribeRefusalAsync(KeyedTenantPartition.Untenanted, CancellationToken.None).ConfigureAwait(false)).MayProceed.ShouldBeTrue();
 
 		logger.Entries.ShouldBeEmpty();
 	}

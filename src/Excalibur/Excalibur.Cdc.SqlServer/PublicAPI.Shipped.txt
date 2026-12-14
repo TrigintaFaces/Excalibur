@@ -188,6 +188,7 @@ Excalibur.Cdc.SqlServer.DatabaseOptions.StopOnMissingTableHandler.get -> bool
 Excalibur.Cdc.SqlServer.DatabaseOptions.StopOnMissingTableHandler.set -> void
 Excalibur.Cdc.SqlServer.DatabaseOptions.Tables.get -> System.Collections.ObjectModel.Collection<Excalibur.Cdc.CdcTableConfig!>!
 Excalibur.Cdc.SqlServer.DatabaseOptions.Tables.set -> void
+Excalibur.Cdc.SqlServer.DatabaseOptions.UseCutover(Excalibur.Cdc.SqlServer.SqlServerCdcCutover! cutover) -> Excalibur.Cdc.SqlServer.DatabaseOptions!
 Excalibur.Cdc.SqlServer.DatabaseOptionsDefaults
 Excalibur.Cdc.SqlServer.ICdcRepository
 Excalibur.Cdc.SqlServer.ICdcRepository.ChangesExistAsync(byte[]! fromPosition, byte[]! toPosition, System.Collections.Generic.IEnumerable<string!>! captureInstances, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
@@ -225,6 +226,8 @@ Excalibur.Cdc.SqlServer.ISqlServerCdcConnectionBuilder.ConnectionFactory(System.
 Excalibur.Cdc.SqlServer.ISqlServerCdcConnectionBuilder.ConnectionString(string! connectionString) -> Excalibur.Cdc.SqlServer.ISqlServerCdcBuilder!
 Excalibur.Cdc.SqlServer.ISqlServerCdcConnectionBuilder.ConnectionStringName(string! name) -> Excalibur.Cdc.SqlServer.ISqlServerCdcBuilder!
 Excalibur.Cdc.SqlServer.ISqlServerCdcConnectionBuilder.WithStateStore(System.Action<Excalibur.Cdc.ICdcRelationalStateStoreBuilder!>! configure) -> Excalibur.Cdc.SqlServer.ISqlServerCdcBuilder!
+Excalibur.Cdc.SqlServer.ISqlServerCdcCutoverOptions
+Excalibur.Cdc.SqlServer.ISqlServerCdcCutoverOptions.GetCutover() -> Excalibur.Cdc.SqlServer.SqlServerCdcCutover?
 Excalibur.Cdc.SqlServer.ISqlServerCdcDatabaseBuilder
 Excalibur.Cdc.SqlServer.ISqlServerCdcDatabaseBuilder.CaptureInstances(params string![]! captureInstances) -> Excalibur.Cdc.SqlServer.ISqlServerCdcBuilder!
 Excalibur.Cdc.SqlServer.ISqlServerCdcDatabaseBuilder.DatabaseConnectionIdentifier(string! identifier) -> Excalibur.Cdc.SqlServer.ISqlServerCdcBuilder!
@@ -257,6 +260,16 @@ Excalibur.Cdc.SqlServer.SqlServerCdcConnectionOptions.DatabaseName.set -> void
 Excalibur.Cdc.SqlServer.SqlServerCdcConnectionOptions.SqlServerCdcConnectionOptions() -> void
 Excalibur.Cdc.SqlServer.SqlServerCdcConnectionOptions.StateConnectionIdentifier.get -> string?
 Excalibur.Cdc.SqlServer.SqlServerCdcConnectionOptions.StateConnectionIdentifier.set -> void
+Excalibur.Cdc.SqlServer.SqlServerCdcCutover
+Excalibur.Cdc.SqlServer.SqlServerCdcCutover.CheckpointIdentifier.get -> string!
+Excalibur.Cdc.SqlServer.SqlServerCdcCutover.DatabaseConnectionIdentifier.get -> string!
+Excalibur.Cdc.SqlServer.SqlServerCdcCutover.DatabaseName.get -> string!
+Excalibur.Cdc.SqlServer.SqlServerCdcCutover.InitialPosition.get -> byte[]!
+Excalibur.Cdc.SqlServer.SqlServerCdcCutover.SourceTimeZoneId.get -> string!
+Excalibur.Cdc.SqlServer.SqlServerCdcCutover.Window.get -> Excalibur.Data.BackfillWindow!
+Excalibur.Cdc.SqlServer.SqlServerCdcCutoverCoordinator
+Excalibur.Cdc.SqlServer.SqlServerCdcCutoverCoordinator.GetOrCreateAsync(Excalibur.Data.BackfillWindow! window, Excalibur.Cdc.SqlServer.IDatabaseOptions! databaseOptions, System.TimeZoneInfo! sourceTimeZone, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.SqlServer.SqlServerCdcCutover!>!
+Excalibur.Cdc.SqlServer.SqlServerCdcCutoverCoordinator.SqlServerCdcCutoverCoordinator(System.Func<System.Data.Common.DbConnection!>! sourceConnectionFactory, System.Func<System.Data.Common.DbConnection!>! stateConnectionFactory) -> void
 Excalibur.Cdc.SqlServer.SqlServerCdcIdempotencyFilterOptions
 Excalibur.Cdc.SqlServer.SqlServerCdcIdempotencyFilterOptions.CleanupBatchSize.get -> int
 Excalibur.Cdc.SqlServer.SqlServerCdcIdempotencyFilterOptions.CleanupBatchSize.set -> void

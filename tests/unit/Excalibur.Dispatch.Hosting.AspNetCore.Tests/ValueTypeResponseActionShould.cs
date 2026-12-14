@@ -50,6 +50,32 @@ namespace Excalibur.Dispatch.Hosting.AspNetCore.Tests;
 [SuppressMessage("Design", "CA1034:Nested types should not be visible", Justification = "Action/response types must be public for ASP.NET minimal API [AsParameters] binding and handler discovery.")]
 public sealed class ValueTypeResponseActionShould : UnitTestBase
 {
+	/// <summary>
+	/// Registers this fixture's compiled invokers at assembly load.
+	/// </summary>
+	/// <remarks>
+	/// LocalMessageBus validates invocation metadata in its CONSTRUCTOR and throws when a registered
+	/// handler has no compiled invoker — the ahead-of-time fail-fast. This project does not reference the
+	/// source generator, so the pairs are registered by hand. A MODULE INITIALIZER rather than a static
+	/// constructor, because the registry is static and shared: an unregistered pair declared here failed
+	/// tests in OTHER fixtures that had never heard of these types, so the registration must happen
+	/// before any test runs, not when this class is first touched. It sits inside the class because these
+	/// handlers are <c>private</c> and no external initializer could name them.
+	/// </remarks>
+	[System.Runtime.CompilerServices.ModuleInitializer]
+	internal static void RegisterInvokers()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<NewIdActionHandler, NewIdAction, Guid>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<CounterActionHandler, CounterAction, int>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<DtoActionHandler, DtoAction, PayloadDto>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+	}
+
 	private const string GuidPostRoute = "/vt/guid-post";
 	private const string GuidGetRoute = "/vt/guid-get";
 	private const string IntPostRoute = "/vt/int-post";

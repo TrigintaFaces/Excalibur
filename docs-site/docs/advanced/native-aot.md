@@ -30,7 +30,11 @@ Native AOT compiles your application directly to machine code, eliminating the J
 | **Memory** | No runtime JIT compiler; measure total application memory |
 | **Latency** | Removes JIT compilation, not other sources of latency variation |
 
-Dispatch's generators cover supported handler shapes and generate direct invocation paths. Inaccessible or open generic shapes require a supported registration strategy; generated coverage is not a guarantee that every application dependency is AOT compatible. See [source generator coverage](./source-generators.md).
+Dispatch uses compiled invocation registrations under both managed and Native AOT execution. Generated
+registrations cover supported framework handler interfaces, including accessible record classes and
+inherited interfaces. Inaccessible or open generic shapes require an explicit supported registration;
+there is no runtime expression-compilation fallback. Generated coverage does not establish AOT
+compatibility for every application dependency. See [source generator coverage](./source-generators.md).
 
 For pipeline validation, run `samples/10-aot/Excalibur.Dispatch.Aot.Sample` as a published native executable. It asserts middleware execution, explicit handler-interface invocation, scoped asynchronous disposal, and background execution ownership. Middleware backed by asynchronous-only disposable services should use [the deferred factory registration](../pipeline/index.md); ordinary factory registration probes middleware synchronously during composition.
 
@@ -65,7 +69,7 @@ public interface IOrderApplication
 public sealed class CreateOrderHandler(IOrderApplication application) : IActionHandler<CreateOrderCommand>
 {
     public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken cancellationToken) =>
-        application.CreateAsync(message.OrderId, cancellationToken);
+        new(application.CreateAsync(message.OrderId, cancellationToken));
 }
 ```
 
@@ -116,7 +120,7 @@ injection when the handler is not registered. Context binding uses this preceden
 3. A cached property plan for the requested handler type's first writable instance property
    whose type is exactly `IMessageContext`. Static properties, indexers, read-only properties
    and properties of other types are excluded. Inherited public properties and private setters
-   on public properties retain the same eligibility as the expression activator.
+   on public properties retain the same eligibility as the managed activator.
 
 Prefer the interface or a registered setter for frequently activated handlers. The property
 fallback uses metadata preserved by the `IHandlerActivator` type annotation; it does not compile
@@ -124,9 +128,10 @@ expressions or generate code at runtime. Native AOT permits analyzable reflectio
 required preservation annotations; it does not impose a blanket reflection ban.
 See [Microsoft's AOT library guidance](https://devblogs.microsoft.com/dotnet/creating-aot-compatible-libraries/).
 
-A later registered setter takes precedence in direct `AotHandlerActivator` calls even when a
-property or empty fallback plan is already cached. Cached dispatcher plans do not yet preserve
-that late-registration behavior; register setters during composition until that gap is repaired.
+A later registered setter takes precedence in direct activator calls even when a property or empty
+fallback plan is already cached. Compiled dispatcher slots consult the registered setter's live slot
+and stop using the context-free shortcut when a setter appears. An opaque factory's concrete handler
+context binding remains the selected activator's responsibility.
 A setter exception propagates to the caller; activation does not return an
 incompletely configured handler. Reflection's invocation wrapper is removed to preserve the
 original setter exception. Handlers still need container registration or a public constructor
@@ -150,9 +155,10 @@ services.AddDocumentHandler<Invoice, InvoiceHandler>();
 These helpers register the concrete handler and its interface. Dispatch resolves the concrete
 registration; an existing concrete registration remains authoritative. Interface and concrete
 resolutions are independent DI registrations, even for scoped or singleton lifetimes. The helpers
-may be called before or after `AddDispatch`, before building the provider. For NativeAOT invocation,
-also use source-generated invokers or explicitly register closed pairs through
-`HandlerInvokerRegistry.RegisterInvoker`; preserving activation metadata does not generate invokers.
+may be called before or after `AddDispatch`, before building the provider. They also publish the closed
+compiled invocation registration. Ordinary DI descriptors still need generated invocation metadata or
+an explicit closed registration through `HandlerInvokerRegistry.RegisterInvoker` or a
+`PrecompiledDirectDispatchRegistry` bridge.
 
 Ordinary `AddTransient<IActionHandler<T>, THandler>()` descriptors alone do not guarantee preservation of context
 properties under trimming. The failed ordinary-descriptor native check and the low-level annotated
@@ -178,13 +184,35 @@ When you build with `Excalibur.Dispatch` referenced, its bundled generators prod
 ### Handler dispatch table (`PrecompiledDirectActionDispatch.g.cs`)
 
 The `HandlerRegistrySourceGenerator` discovers supported handler implementations and emits a module
-initializer that registers one closed, typed invoker per (message, handler) pair. The dispatcher builds each
-discovered handler's plan from that invoker under JIT and Native AOT alike, including a handler resolved from a
-DI scope because it depends on a scoped service, so a discovered handler never
-falls back to the untyped `IHandlerInvoker` path and its response is not boxed through `object`. Handlers the
-generator did not see still dispatch, through the untyped path under Native AOT. The generator also emits
+initializer that registers a complete invocation record per (message, handler) pair. The dispatcher uses
+the same registration under JIT and Native AOT, including scoped handlers. Generated typed response plans
+keep responses typed through invocation. Explicit manual registrations can use compiled erased adapters;
+they replace the complete record, including any earlier typed plan. Handlers the generator cannot see need
+explicit registration or a supported `IInvocableHandler`/custom-invoker path. The generator also emits
 `AddDiscoveredHandlers()` (`GeneratedHandlerRegistrationExtensions.g.cs`) for registration without assembly
 scanning. Do not paste handwritten copies of generated declarations into the application.
+
+The existing framework interfaces use `ValueTask`/`ValueTask<T>` for actions and events, and `Task` for
+documents. The four `HandlerInvokerRegistry.RegisterInvoker` overload shapes also support explicit
+`Task<T>` adapters. This does not add discovery of arbitrary methods. A message declaring
+`IDispatchAction<TResponse>` must be registered with one exact declared response type. If the message
+declares several response interfaces, explicitly choose the matching invocation and DI contract.
+
+Register handlers and their invocation metadata during composition. A framework-owned local bus checks
+for missing plans when it is ordinarily resolved, before handler activation. Merely building a provider
+does not guarantee that the bus was resolved. Custom invokers retain their supported paths; startup
+validation does not invoke opaque factories to discover their implementation types. For a handler resolved
+through an opaque `IActionHandler<TMessage, TResponse>` factory, explicitly register that closed service
+interface with `PrecompiledDirectDispatchRegistry.RegisterActionHandler`.
+
+Equivalent generated registrations are idempotent. Ambiguous generated contracts sharing the same
+handler/message pair are omitted from module initialization with an actionable diagnostic. Explicitly
+register the intended invocation and compose its selected closed DI contract. Automatic discovery retains
+its existing descriptor-selection policy; it does not express that explicit choice. Preflight checks the
+selected entry against the invocation record, and a missing plan or mismatched response contract fails
+before handler activation. Regenerate consumers together with
+the framework to obtain generated-origin precedence; old generated calls through the manual registration
+API retain manual-registration semantics.
 
 ### Message Type Metadata (`DiscoveredMessageTypeMetadata.g.cs`)
 
@@ -211,8 +239,16 @@ ResultFactoryRegistry.RegisterFactory<Guid>();
 ResultFactoryRegistry.RegisterFactory<OrderDto>();
 ```
 
-`FinalDispatchHandler` consumes those registered full and lean factories; applications do not call
-its internal `GetFactory` methods. Result extraction helpers generated for caching are separate.
+Invocation records bind the declared response contract before handler effects. Full and lean results use
+the same validation, preserving a returned subclass under its declared interface/base response type.
+They never choose the result factory from the returned object's runtime type. Applications can register
+otherwise undiscovered response metadata with `ResultFactoryRegistry.RegisterFactory<T>()`; result
+extraction helpers generated for caching are separate.
+
+Erased custom/remote action dispatch still reads the action's declared response interface before sending.
+`IDispatchAction` preserves implemented-interface metadata for that lookup; it does not preserve handler
+members or enable runtime code generation. This retains interface metadata for action implementations,
+including inherited response contracts. See [Microsoft's type annotation guidance](https://learn.microsoft.com/en-us/dotnet/core/deploying/trimming/trim-warnings/il2075).
 
 ### Service Registration (`GeneratedServiceCollectionExtensions.g.cs`)
 
@@ -452,7 +488,9 @@ Key behaviors:
 - **Event serialization** uses `JsonSerializerContext.GetTypeInfo()` for type-safe serialization without `Type.GetType()`.
 - Selected generated paths use precompiled registrations. Compatibility also depends on serializers and integration dependencies; verify each configured path. See the [scoped caching NativeAOT limitations](../performance/caching.md).
 - **Runtime branching** via `RuntimeFeature.IsDynamicCodeSupported` selects supported implementations according to dynamic-code availability. Its cost depends on the executed path and configuration.
-- **Annotation propagation**: the core dispatch *implementations* (`Dispatcher`, including its local fast path, and `FinalDispatchHandler`) carry `[RequiresUnreferencedCode]` and `[RequiresDynamicCode]` attributes so the trimmer reports reflection-dependent call sites. The `IDispatcher` abstraction itself carries no such attributes. Supported generated alternatives can avoid reflection-dependent paths; inspect the application's publish diagnostics.
+- **Invocation metadata**: compiled invocation registrations serve both managed and native execution.
+  Runtime code generation is not an invocation fallback. Metadata-dependent activation and discovery
+  still require their preservation annotations; inspect the application's publish diagnostics.
 
 The `AddDispatch()`, `AddSaga()`, and `AddProjection()` DI entry points support
 generated paths where available. Their use does not certify every registered
@@ -498,6 +536,8 @@ Source generators report diagnostic messages during compilation:
 | ID | Severity | Description |
 |----|----------|-------------|
 | `HND001` | Info | Handler discovery count |
+| `HND002` | Info | Ambiguous invocation pair omitted; explicitly register the chosen invocation and DI contract |
+| `HND003` | Info | Response-less action handler omitted for a message declaring a response; choose a matching response contract |
 | `SRG001` | Info | Service registration count |
 | `SRG002` | Warning | `[AutoRegister(AsInterfaces=true)]` with no discoverable interfaces |
 | `JSON001` | Info | JSON message type count |
@@ -615,17 +655,19 @@ If you see trimming warnings:
 
 ### Handlers Not Discovered
 
-1. Handlers must be `public`, non-abstract classes
+1. Handlers must be accessible, non-abstract closed classes or record classes
 2. Handlers must implement `IActionHandler<T>`, `IEventHandler<T>`, or `IDocumentHandler<T>`
-3. Handler interfaces must be from `Excalibur.Dispatch.Delivery` namespace
+3. Handler interfaces must be from the `Excalibur.Dispatch` namespace
 4. Clean and rebuild after adding new handlers
 
-### "HandlerActivator cannot activate handler ... does not support runtime code generation"
+### Missing Invocation Registration
 
-A message reached the default expression-compiling activator in a build where dynamic code is
-unavailable. Register `AotHandlerActivator` before `AddDispatch`, as shown in
-[Handler Activation and Context Binding](#4-handler-activation-and-context-binding). If the handler should
-have been covered by generated dispatch instead, check that it is discovered — see
+The framework could identify a handler but has no compiled invocation plan for its selected contract.
+Check that the generator can access the handler and message, or explicitly register the closed pair with
+`HandlerInvokerRegistry.RegisterInvoker`. An activation registration alone does not supply an invoker.
+Use the declared action response type when choosing a response overload. A framework-owned local bus
+reports this during ordinary resolution, before handler activation; direct compatibility invoker calls
+also reject missing registrations before invoking the handler. See
 [Handlers Not Discovered](#handlers-not-discovered).
 
 ### Result Factory Not Working Under AOT
@@ -634,7 +676,8 @@ The `ResultFactoryRegistry` is generated from `IDispatchAction<T>` and `IActionH
 
 1. Ensure your action/query types implement `IDispatchAction<TResult>` with concrete result types
 2. Verify the generator is active: check for `ResultFactoryRegistry.g.cs` in generated output
-3. The `RuntimeFeature.IsDynamicCodeSupported` branch in `FinalDispatchHandler` automatically selects the AOT path when publishing with NativeAOT
+3. Explicitly register undiscovered response types with `ResultFactoryRegistry.RegisterFactory<T>()`
+4. Use the declared response type; a returned subclass does not require its own result factory
 
 ---
 

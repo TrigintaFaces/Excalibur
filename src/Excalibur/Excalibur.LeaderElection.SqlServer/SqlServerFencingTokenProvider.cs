@@ -190,10 +190,22 @@ SELECT CAST(1 AS bit);";
 		// the has-value test in ValidateTokenAsync fails, and the fence refuses EVERY token: fail-closed,
 		// which is the stated guarantee.
 		//
-		// The two columns also diverge for a sequence driven through sp_sequence_get_range, where
-		// current_value is the top of the reserved range rather than a generated value. This provider never
-		// uses that procedure, so that divergence does not arise here -- but it is a second reason the
-		// documented meaning of current_value is not the high-water mark a fence needs.
+		// This provider DOES drive the sequence through sp_sequence_get_range -- that is what AdvanceSql
+		// executes to reserve the gap up to a floor -- so the obvious worry is that current_value becomes the
+		// top of a reserved range while last_used_value lags behind it. Measured on SQL Server 2022
+		// (16.0.4305.5) against a created-but-never-drawn sequence raised to a floor of 500: both columns read
+		// 500 afterwards, so last_used_value advances in step with the reservation and the raise is immediately
+		// visible to the has-value test. The difference was 0 in every arm tried, with CACHE 50 and with NO
+		// CACHE, and this provider creates the sequence with no CACHE clause. A positive control -- NEXT VALUE
+		// FOR issued after the reservation -- then moved both columns to 501, so the probe could have detected
+		// a divergence had one existed. Reading last_used_value is therefore safe here, and it is chosen for
+		// the never-drawn case described above rather than for anything to do with this procedure.
+		//
+		// Superseded wording, quoted so a reader who absorbed it recognises what changed: "The two columns also
+		// diverge for a sequence driven through sp_sequence_get_range, where current_value is the top of the
+		// reserved range rather than a generated value. This provider never uses that procedure, so that
+		// divergence does not arise here." Both halves were wrong -- the provider does use the procedure, and
+		// the columns do not diverge under it -- so a correct conclusion rested on a false premise.
 		//
 		// VERSION REQUIREMENT, and it is this package's floor rather than an inherited one.
 		// last_used_value is documented "Applies to SQL Server 2017 and later", so reading it sets a hard

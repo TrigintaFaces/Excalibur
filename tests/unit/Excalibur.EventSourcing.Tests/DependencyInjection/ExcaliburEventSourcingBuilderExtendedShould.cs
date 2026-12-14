@@ -31,7 +31,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 {
 	#region Test Aggregates
 
-	[MessageName("OrderAggregate")]
+	[StreamName("OrderAggregate")]
 	internal sealed class OrderAggregate : AggregateRoot
 	{
 		public OrderAggregate() { }
@@ -39,7 +39,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		protected override bool ApplyEventInternal(IDomainEvent @event) => false; // totality: recognizes no events => unhandled.
 	}
 
-	[MessageName("CustomerAggregate")]
+	[StreamName("CustomerAggregate")]
 	internal sealed class CustomerAggregate : AggregateRoot<Guid>
 	{
 		public CustomerAggregate() { }
@@ -47,7 +47,7 @@ public sealed class ExcaliburEventSourcingBuilderExtendedShould
 		protected override bool ApplyEventInternal(IDomainEvent @event) => false; // totality: recognizes no events => unhandled.
 	}
 
-	[MessageName("ProductAggregate")]
+	[StreamName("ProductAggregate")]
 	internal sealed class ProductAggregate : AggregateRoot<Guid>, IAggregateRoot<ProductAggregate, Guid>
 	{
 		public ProductAggregate() { }

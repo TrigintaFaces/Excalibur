@@ -125,7 +125,7 @@ services.Configure<KeyDurabilityOptions>(o => o.AllowVolatileKeyProvider = true)
 services.AddGdprErasure(options =>
 {
 	options.DefaultGracePeriod = TimeSpan.FromHours(72);
-	options.EnableAutoDiscovery = true;
+	options.EnableDataInventoryLookup = true;
 });
 
 // Erasure consults legal holds before it destroys anything, and refuses to start when no

@@ -251,11 +251,17 @@ public sealed partial class RedisEventStore : IEventStore
 
 		var streamKey = GetStreamKey(aggregateType, aggregateId);
         var eventList = events.ToList();
-        var eventIds = eventList.Select(static item =>
+        var eventIds = new string[eventList.Count];
+        var uniqueIds = eventList.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+        for (var i = 0; i < eventList.Count; i++)
         {
-            ArgumentNullException.ThrowIfNull(item);
-            return item.EventId;
-        }).ToArray();
+            ArgumentNullException.ThrowIfNull(eventList[i]);
+            eventIds[i] = eventList[i].EventId;
+            if (uniqueIds is not null && !uniqueIds.Add(eventIds[i]))
+            {
+                throw new ArgumentException("An append batch must contain distinct event identifiers.", nameof(events));
+            }
+        }
         var lastVersion = checked(expectedVersion + eventList.Count);
         ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(lastVersion, MaxExactVersion);

@@ -98,6 +98,14 @@
     {
       "modifiers": [
         {
+          "condition": "(!UseKafka)",
+          "exclude": [
+            "WorkerJsonContext.cs",
+            "README.Kafka.md",
+            "Company.DispatchWorker.Tests/KafkaWorkerIntegrationShould.cs"
+          ]
+        },
+        {
           "condition": "(!IncludeDocker)",
           "exclude": [
             "Dockerfile",

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Dispatch;
+using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Projections;
 using Excalibur.EventSourcing.Queries;
 using Excalibur.EventSourcing.Subscriptions;
@@ -230,6 +231,164 @@ public sealed class ProjectionPageVisibilityShould
 		A.CallTo(() => barrier.EnsureVisibleAsync(A<CancellationToken>._)).MustNotHaveHappened();
 	}
 
+	/// <summary>
+	/// The REFUSE side of the guard: a declared visibility requirement against a store presenting no
+	/// barrier must not acknowledge the page.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the state no arm in this file could previously construct, and the one in which the
+	/// fail-open and fail-closed implementations differ. The defect it detects is silent by
+	/// construction: the fold commits, the checkpoint advances, and a reader is told a position is
+	/// applied while the writes below it are not observable. Nothing downstream reports the difference,
+	/// which is what puts it in the silent class rather than merely the wrong-answer class.
+	/// </para>
+	/// <para>
+	/// Mutation that reddens this arm: in <c>PositionedProjectionProbe.EnsureVisibleAsync</c>, make the
+	/// absent-barrier branch return <c>Task.CompletedTask</c> unconditionally instead of consulting the
+	/// requirement. The checkpoint then advances to 1 and the outcome is <c>CaughtUp</c>. Verified by
+	/// planting it, not by reasoning about it.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task NotAcknowledgeThePageWhenVisibilityIsRequiredAndTheStorePresentsNoBarrier()
+	{
+		using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+		var checkpoints = new InMemorySubscriptionCheckpointStore();
+		var held = new InMemoryProjectionStore<OrderSummary>();
+		await using var provider = Build(new Stream(), held, barrier: null, checkpoints, requireVisibility: true);
+
+		var result = await Driver(provider).ProcessPendingAsync(safety.Token).ConfigureAwait(false);
+
+		result.Outcome.ShouldNotBe(ProjectionProcessingOutcome.CaughtUp,
+			"a page whose visibility could not be established must not report a clean sweep");
+		(await checkpoints.GetCheckpointAsync("visibility-host",
+			AsyncProjectionProcessingHost.ProjectionKeyFor(typeof(OrderSummary)), safety.Token)
+			.ConfigureAwait(false))
+			.ShouldBeNull("the checkpoint must not advance over folds no reader can observe");
+	}
+
+	/// <summary>
+	/// The ADMIT side of the same guard: an undeclared requirement against a store presenting no barrier
+	/// proceeds exactly as before.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Without this arm a blanket refusal passes its sibling above and is indistinguishable from the
+	/// correct fix, while refusing every relational, document and in-memory host in the product. The
+	/// over-guard side of a guard is routinely protected by nothing, so it gets its own arm: an
+	/// immediately consistent store has no refresh window to wait for, and proceeding is the complete
+	/// and correct answer rather than a tolerated degradation.
+	/// </para>
+	/// <para>
+	/// This is also the liveness half. A refusal that fired here would fault the page, halt, be
+	/// redelivered and fault again — loud, unbounded, and never progressing — which is the honest
+	/// reason the unconditional completed task was there in the first place.
+	/// </para>
+	/// <para>
+	/// Mutation that reddens this arm: make the same absent-barrier branch throw unconditionally. The
+	/// checkpoint then stays null and the outcome is no longer <c>CaughtUp</c>. Verified by planting it.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task AcknowledgeThePageWhenNoBarrierResolvesAndNoneWasRequired()
+	{
+		using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+		var checkpoints = new InMemorySubscriptionCheckpointStore();
+		var held = new InMemoryProjectionStore<OrderSummary>();
+		await using var provider = Build(new Stream(), held, barrier: null, checkpoints);
+
+		var result = await Driver(provider).ProcessPendingAsync(safety.Token).ConfigureAwait(false);
+
+		result.Outcome.ShouldBe(ProjectionProcessingOutcome.CaughtUp);
+		(await held.GetByIdAsync("order-1", safety.Token).ConfigureAwait(false))
+			.ShouldNotBeNull().EventCount.ShouldBe(1);
+		(await checkpoints.GetCheckpointAsync("visibility-host",
+			AsyncProjectionProcessingHost.ProjectionKeyFor(typeof(OrderSummary)), safety.Token)
+			.ConfigureAwait(false))
+			.ShouldBe(1, "an immediately consistent store has no window to wait for");
+	}
+
+	/// <summary>
+	/// The composition-time quantifier: a declared requirement is refused at startup, naming the
+	/// projection, rather than one page at a time.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the second of the two checks and it covers a population the per-call check cannot: every
+	/// REGISTERED projection, before any page is acknowledged. The per-call check covers the one this
+	/// cannot — a store that resolves its capabilities per call, where a tenant onboarded after startup
+	/// routes to a shard this check never saw. Neither subsumes the other, which is why both exist.
+	/// </para>
+	/// <para>
+	/// Without this arm the startup half is an unexercised branch, and an unexercised refusal is
+	/// indistinguishable from one that cannot fire.
+	/// </para>
+	/// <para>
+	/// Mutation that reddens this arm: drop the <c>visibilityRequired</c> conjunct from the loop in
+	/// <c>PositionedProjectionWriteValidator.Validate</c> so nothing is collected, or delete the
+	/// <c>unobservable.Count > 0</c> throw. Verified by planting it.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task RefuseAtStartupWhenVisibilityIsRequiredAndAProjectionHasNoBarrier()
+	{
+		var held = new InMemoryProjectionStore<OrderSummary>();
+		await using var provider = Build(new Stream(), held, barrier: null,
+			new InMemorySubscriptionCheckpointStore(), requireVisibility: true);
+
+		var validators = provider.GetServices<IStartupPrerequisiteValidator>()
+			.Where(static candidate => candidate is PositionedProjectionWriteValidator)
+			.ToList();
+		validators.ShouldNotBeEmpty("the requirement must register a startup validator, or the "
+			+ "composition-time quantifier is unenforced");
+
+		var failure = Should.Throw<InvalidOperationException>(() => validators[0].Validate());
+
+		failure.Message.ShouldContain(nameof(OrderSummary),
+			customMessage: "the refusal must name which projection, not merely that one failed");
+		failure.Message.ShouldContain("read-visibility barrier");
+	}
+
+	/// <summary>
+	/// The admit side of the startup check: a host that requires POSITIONED writes but declares no
+	/// visibility requirement starts cleanly against a store with no barrier.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The arrangement is what makes this non-trivial, and it is the half that is easy to get wrong.
+	/// The validator must be REGISTERED — via the positioned-write requirement — while the visibility
+	/// requirement is absent. Only then is the <c>visibilityRequired</c> conjunct load-bearing. An
+	/// earlier version of this arm registered neither, so no validator existed, the loop body never
+	/// executed, and it passed against every implementation including the one it was written to refuse.
+	/// It is asserted non-empty below for that reason.
+	/// </para>
+	/// <para>
+	/// Mutation that reddens this arm: drop the <c>visibilityRequired</c> conjunct from the loop in
+	/// <c>PositionedProjectionWriteValidator.Validate</c>. Every host that registers the positioned-write
+	/// guard would then refuse to start against an immediately consistent store — the product-breaking
+	/// reading. Verified by planting it: it reddens this arm and nothing else.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task StartCleanlyWhenPositionedIsRequiredButVisibilityIsNot()
+	{
+		var held = new InMemoryProjectionStore<OrderSummary>();
+		await using var provider = Build(new Stream(), held, barrier: null,
+			new InMemorySubscriptionCheckpointStore(), requirePositioned: true);
+
+		var validators = provider.GetServices<IStartupPrerequisiteValidator>()
+			.Where(static candidate => candidate is PositionedProjectionWriteValidator)
+			.ToList();
+		validators.ShouldNotBeEmpty("the validator must be REGISTERED for this arm to assert anything; "
+			+ "with none registered the loop below is empty and passes against any implementation");
+
+		foreach (var validator in validators)
+		{
+			validator.Validate();
+		}
+	}
+
 	// Resolve the HOST, not a cast of the pull interface. IProjectionProcessor is deliberately a
 	// composite over every registered mode now, so casting it to one mode's host asserts the wiring
 	// shape rather than anything these arms are about. The host is registered in its own right.
@@ -237,8 +396,9 @@ public sealed class ProjectionPageVisibilityShould
 		provider.GetRequiredService<AsyncProjectionProcessingHost>();
 
 	private static ServiceProvider Build(Stream query, InMemoryProjectionStore<OrderSummary> held,
-		IProjectionVisibilityBarrier barrier, ISubscriptionCheckpointStore checkpoints, string revision = "1",
-		string destination = "test-default", Func<int, string>? destinationForScope = null)
+		IProjectionVisibilityBarrier? barrier, ISubscriptionCheckpointStore checkpoints, string revision = "1",
+		string destination = "test-default", Func<int, string>? destinationForScope = null,
+		bool requireVisibility = false, bool requirePositioned = false)
 	{
 		var services = new ServiceCollection();
 		services.AddLogging();
@@ -264,6 +424,17 @@ public sealed class ProjectionPageVisibilityShould
 				options.BatchSize = 1;
 				options.IdlePollingInterval = TimeSpan.FromHours(1);
 			});
+			if (requireVisibility)
+			{
+				_ = es.RequireProjectionVisibilityBarrier();
+			}
+			// Registers the SAME validator without the visibility requirement. Load-bearing for the
+			// startup admit arm: without this the validator is not registered at all, the arm's loop
+			// body never executes, and it passes against any implementation whatsoever.
+			if (requirePositioned)
+			{
+				_ = es.RequirePositionedProjectionWrites();
+			}
 		}));
 		var serializer = A.Fake<IEventSerializer>();
 		A.CallTo(() => serializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));
@@ -276,8 +447,14 @@ public sealed class ProjectionPageVisibilityShould
 
 	// Handwritten instead of a proxy over the internal shared DTO: the capability seam is the
 	// behavior under test, while projection state and its CAS are provided by the real store.
+	// The barrier is NULLABLE on purpose, and that one character is what makes two of these arms
+	// possible at all. While it was non-nullable and returned unconditionally, the state in which NO
+	// barrier resolves was not constructible here -- so every arm in this file passed against the
+	// fail-open code and against the fail-closed code alike, which is the only state that tells them
+	// apart. A fixture that cannot reach the discriminating state proves nothing about it, however
+	// many arms are green.
 	private sealed class CapabilitySurface(InMemoryProjectionStore<OrderSummary> held,
-		IProjectionVisibilityBarrier barrier, string destination) : IProjectionStore<OrderSummary>
+		IProjectionVisibilityBarrier? barrier, string destination) : IProjectionStore<OrderSummary>
 	{
 		public object? GetService(Type serviceType) =>
             serviceType == typeof(IProjectionTenantBoundary) ? ProjectionTenantBoundary.EstateWide :

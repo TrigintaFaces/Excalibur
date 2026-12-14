@@ -498,7 +498,7 @@ public sealed class IbmMqSettlementFailureShould
 		await receiver.RejectAsync(original, "retry", true, CancellationToken.None);
 		A.CallTo(() => firstManager.Backout()).MustHaveHappenedOnceExactly();
 		var replacement = (await receiver.ReceiveAsync(1, CancellationToken.None))[0];
-		replacement.Id.ShouldBe(original.Id); // Public identity remains the broker's MQMD identity.
+		replacement.DeliveryId.ShouldBe(original.DeliveryId); // Public identity remains the broker's MQMD identity.
 		replacement.ProviderData["ibmmq.receipt_handle"].ShouldNotBe(original.ProviderData["ibmmq.receipt_handle"]);
 		var error = await Should.ThrowAsync<TransportSettlementException>(() => reject
 			? receiver.RejectAsync(original, "stale delivery", requeue, CancellationToken.None)
@@ -530,7 +530,7 @@ public sealed class IbmMqSettlementFailureShould
 		A.CallTo(() => provider.CreateQueueManager()).ReturnsNextFromSequence(firstManager, secondManager);
 		var messages = await receiver.ReceiveAsync(2, CancellationToken.None);
 		messages.Count.ShouldBe(2);
-		messages[0].Id.ShouldBe(messages[1].Id);
+		messages[0].DeliveryId.ShouldBe(messages[1].DeliveryId);
 		await receiver.AcknowledgeAsync(messages[0], CancellationToken.None);
 		A.CallTo(() => firstManager.Commit()).MustHaveHappenedOnceExactly();
 		A.CallTo(() => secondManager.Commit()).MustNotHaveHappened();
@@ -565,7 +565,7 @@ public sealed class IbmMqSettlementFailureShould
 		{
 			data["ibmmq.receipt_handle"] = 123;
 		}
-		var unbound = new TransportReceivedMessage { Id = original.Id, ProviderData = data };
+		var unbound = new TransportReceivedMessage { DeliveryId = original.DeliveryId, ProviderData = data };
 		var error = await Should.ThrowAsync<TransportSettlementException>(() => operation == 0
 			? receiver.AcknowledgeAsync(unbound, CancellationToken.None)
 			: receiver.RejectAsync(unbound, "unbound", operation == 1, CancellationToken.None));
@@ -589,7 +589,7 @@ public sealed class IbmMqSettlementFailureShould
 		var secondQueue = ConfigureLifetimeQueue(secondManager);
 		A.CallTo(() => provider.CreateQueueManager()).ReturnsNextFromSequence(firstManager, secondManager);
 		var messages = await receiver.ReceiveAsync(2, CancellationToken.None);
-		messages[0].Id.ShouldBe(messages[1].Id);
+		messages[0].DeliveryId.ShouldBe(messages[1].DeliveryId);
 		messages[0].ProviderData["ibmmq.receipt_handle"].ShouldNotBe(messages[1].ProviderData["ibmmq.receipt_handle"]);
 		await receiver.DisposeAsync();
 		A.CallTo(() => firstManager.Backout()).MustHaveHappenedOnceExactly();
@@ -602,7 +602,7 @@ public sealed class IbmMqSettlementFailureShould
 
 	private static TransportReceivedMessage CreateReceiptMessage(string receiptHandle) => new()
 	{
-		Id = MessageId,
+		DeliveryId = MessageId,
 		ProviderData = new Dictionary<string, object> { ["ibmmq.receipt_handle"] = receiptHandle },
 	};
 

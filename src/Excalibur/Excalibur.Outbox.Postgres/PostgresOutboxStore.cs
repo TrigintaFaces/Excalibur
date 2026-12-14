@@ -37,6 +37,22 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 	/// <inheritdoc />
 	TimeSpan IOutboxClaimLease.ClaimLease => TimeSpan.FromSeconds(_options.ReservationTimeout);
 
+	// The two sentences a caller needs: what is actually unsafe, and what is not. Held as constants
+	// because the same requirement is stated on three members, and a hand-copied fourth is how the set
+	// comes to disagree with itself -- which is how the previous wording survived being wrong.
+	//
+	// The previous text claimed "payload AND METADATA". The metadata half was false: message metadata is
+	// read through a source-generated context and this store serializes none of it. It also prescribed
+	// "ensure all serialized types are annotated with DynamicallyAccessedMembers", which is advice about
+	// the trimmer rather than an alternative path a caller can move to -- so the annotation disclosed a
+	// hazard while naming no remedy, which trains a caller to suppress the diagnostic. After that
+	// suppression the analyzer can no longer report the violations that ARE actionable.
+	private const string PayloadTrimRequirement =
+		"This store serializes the message payload using the message's runtime type, so a type the trimmer removed cannot be recovered. Message metadata is NOT affected: it is read through a source-generated context and this store serializes none of it. There is no ahead-of-time-safe alternative entry point on this store.";
+
+	private const string PayloadAotRequirement =
+		"This store serializes the message payload using the message's runtime type, which requires dynamic code generation. Message metadata is NOT affected: it is read through a source-generated context and this store serializes none of it. There is no ahead-of-time-safe alternative entry point on this store.";
+
 	private readonly IDb? _db;
 	private readonly NpgsqlDataSource? _dataSource;
 
@@ -60,6 +76,27 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 
 	private readonly PostgresOutboxStoreOptions _options;
 	private readonly ILogger<PostgresOutboxStore> _logger;
+	/// <inheritdoc/>
+	object? IServiceProvider.GetService(Type serviceType)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+
+		return serviceType == typeof(IOutboxSchemaProbe)
+			? SchemaProbe
+			: serviceType.IsInstanceOfType(this) ? this : null;
+	}
+
+	/// <summary>
+	/// Gets the start-up schema check for this store's message table, built from this store's own connection
+	/// settings and the same qualified name its statements use — so the capability cannot be advertised for a
+	/// store wired against another table.
+	/// </summary>
+	private PostgresOutboxSchemaProbe SchemaProbe => new(
+		CreateDedicatedConnection,
+		new OutboxSchemaRequirement(
+			_options.QualifiedOutboxTableName,
+			PostgresOutboxSchema.MessageColumns,
+			PostgresOutboxSchema.Script));
 	private readonly PostgresOutboxStoreMetrics _metrics;
 	private volatile bool _disposed;
 
@@ -579,27 +616,21 @@ public sealed partial class PostgresOutboxStore : IOutboxStore, IOutboxPayloadTr
 	/// <param name="context"> Message context with metadata. </param>
 	/// <param name="cancellationToken"> Cancellation token for the operation. </param>
 	/// <returns> A task representing the asynchronous operation. </returns>
-	[RequiresUnreferencedCode(
-		"JSON serialization of message payload and metadata may reference types not preserved during trimming. Ensure all serialized types are annotated with DynamicallyAccessedMembers.")]
-	[RequiresDynamicCode(
-		"JSON serialization of message payload and metadata requires dynamic code generation for reflection-based property access and value conversion.")]
+	[RequiresUnreferencedCode(PayloadTrimRequirement)]
+	[RequiresDynamicCode(PayloadAotRequirement)]
 	public ValueTask EnqueueAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken) =>
 		EnqueueCoreAsync(message, context, transformPayload: null, transformRequested: false, cancellationToken);
 
-	[RequiresUnreferencedCode(
-		"JSON serialization of message payload and metadata may reference types not preserved during trimming. Ensure all serialized types are annotated with DynamicallyAccessedMembers.")]
-	[RequiresDynamicCode(
-		"JSON serialization of message payload and metadata requires dynamic code generation for reflection-based property access and value conversion.")]
+	[RequiresUnreferencedCode(PayloadTrimRequirement)]
+	[RequiresDynamicCode(PayloadAotRequirement)]
 	ValueTask IOutboxPayloadTransformStore.EnqueueWithPayloadTransformAsync(
 		IDispatchMessage message, IMessageContext context,
 		Func<ReadOnlyMemory<byte>, string?, CancellationToken, ValueTask<byte[]>> transformPayload,
 		CancellationToken cancellationToken) =>
 		EnqueueCoreAsync(message, context, transformPayload, transformRequested: true, cancellationToken);
 
-	[RequiresUnreferencedCode(
-		"JSON serialization of message payload and metadata may reference types not preserved during trimming. Ensure all serialized types are annotated with DynamicallyAccessedMembers.")]
-	[RequiresDynamicCode(
-		"JSON serialization of message payload and metadata requires dynamic code generation for reflection-based property access and value conversion.")]
+	[RequiresUnreferencedCode(PayloadTrimRequirement)]
+	[RequiresDynamicCode(PayloadAotRequirement)]
 	private async ValueTask EnqueueCoreAsync(
 		IDispatchMessage message, IMessageContext context,
 		Func<ReadOnlyMemory<byte>, string?, CancellationToken, ValueTask<byte[]>>? transformPayload,

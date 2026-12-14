@@ -242,8 +242,9 @@ public sealed class ServiceCollectionExtensionsShould
 			})
 			.Build();
 
-		// Act
-		services.AddElasticsearchIndexManagement(config);
+		// Act — takes no configuration: each manager is configured per call, through the parameter it
+		// already accepts. The registration binds nothing, so there is nothing it can fail to honour.
+		services.AddElasticsearchIndexManagement();
 
 		// Assert
 		using var sp = services.BuildServiceProvider();
@@ -254,10 +255,10 @@ public sealed class ServiceCollectionExtensionsShould
 	}
 
 	[Fact]
-	public void ThrowWhenConfigurationIsNullForIndexManagement()
+	public void ThrowWhenServicesIsNullForIndexManagement()
 	{
-		var services = new ServiceCollection();
-		Should.Throw<ArgumentNullException>(() => services.AddElasticsearchIndexManagement(null!));
+		Should.Throw<ArgumentNullException>(
+			() => ((IServiceCollection)null!).AddElasticsearchIndexManagement());
 	}
 
 	[Fact]
@@ -280,7 +281,7 @@ public sealed class ServiceCollectionExtensionsShould
 			.Build();
 
 		// ProjectionRebuildManager depends on IIndexAliasManager from index management
-		services.AddElasticsearchIndexManagement(config);
+		services.AddElasticsearchIndexManagement();
 
 		// Act
 		services.AddElasticSearchProjectionManagement(config);

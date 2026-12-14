@@ -23,55 +23,12 @@ public sealed class CacheResilienceOptionsShould : UnitTestBase
 		options.CircuitBreaker.Enabled.ShouldBeTrue();
 	}
 
-	[Fact]
-	public void HaveFailureThresholdOf5_ByDefault()
-	{
-		// Arrange & Act
-		var options = new CacheResilienceOptions();
-
-		// Assert
-		options.CircuitBreaker.FailureThreshold.ShouldBe(5);
-	}
-
-	[Fact]
-	public void HaveOneMinuteFailureWindow_ByDefault()
-	{
-		// Arrange & Act
-		var options = new CacheResilienceOptions();
-
-		// Assert
-		options.CircuitBreaker.FailureWindow.ShouldBe(TimeSpan.FromMinutes(1));
-	}
-
-	[Fact]
-	public void HaveThirtySecondOpenDuration_ByDefault()
-	{
-		// Arrange & Act
-		var options = new CacheResilienceOptions();
-
-		// Assert
-		options.CircuitBreaker.BreakDuration.ShouldBe(TimeSpan.FromSeconds(30));
-	}
-
-	[Fact]
-	public void HaveHalfOpenTestLimitOf3_ByDefault()
-	{
-		// Arrange & Act
-		var options = new CacheResilienceOptions();
-
-		// Assert
-		options.CircuitBreaker.HalfOpenTestLimit.ShouldBe(3);
-	}
-
-	[Fact]
-	public void HaveHalfOpenSuccessThresholdOf2_ByDefault()
-	{
-		// Arrange & Act
-		var options = new CacheResilienceOptions();
-
-		// Assert
-		options.CircuitBreaker.HalfOpenSuccessThreshold.ShouldBe(2);
-	}
+	// REMOVED: five arms asserting the DEFAULTS of CacheCircuitBreakerOptions.FailureThreshold,
+	// FailureWindow, BreakDuration, HalfOpenTestLimit and HalfOpenSuccessThreshold. Nothing in the
+	// framework read any of them -- the cache circuit breaker's tuning comes from the core
+	// CircuitBreakerOptions that Excalibur.Dispatch.Resilience.Polly builds the policy from -- so these
+	// arms asserted defaults that were never applied to any breaker. They could not be flipped, only
+	// removed with the properties. CacheCircuitBreakerOptions.Enabled IS read, and its arms remain.
 
 	[Fact]
 	public void HaveMaxTypeNameCacheSizeOf10000_ByDefault()
@@ -124,42 +81,8 @@ public sealed class CacheResilienceOptionsShould : UnitTestBase
 		options.CircuitBreaker.Enabled.ShouldBeFalse();
 	}
 
-	[Fact]
-	public void AllowSettingFailureThreshold()
-	{
-		// Act
-		var options = new CacheResilienceOptions();
-		options.CircuitBreaker.FailureThreshold = 10;
-
-		// Assert
-		options.CircuitBreaker.FailureThreshold.ShouldBe(10);
-	}
-
-	[Fact]
-	public void AllowSettingFailureWindow()
-	{
-		// Arrange
-		var window = TimeSpan.FromMinutes(5);
-
-		// Act
-		var options = new CacheResilienceOptions();
-		options.CircuitBreaker.FailureWindow = window;
-
-		// Assert
-		options.CircuitBreaker.FailureWindow.ShouldBe(window);
-	}
-
-	[Fact]
-	public void AllowSettingOpenDuration()
-	{
-		// Arrange
-		var duration = TimeSpan.FromMinutes(1);
-
-		// Act
-		var options = new CacheResilienceOptions();
-		options.CircuitBreaker.BreakDuration = duration;
-
-		// Assert
-		options.CircuitBreaker.BreakDuration.ShouldBe(duration);
-	}
+	// REMOVED with the properties: three arms asserting that the removed tuning properties were
+	// SETTABLE. A set-then-read arm on an auto-property asserts the compiler, not the framework -- it
+	// passes whether or not anything acts on the value, which is why five of these existed beside five
+	// default-value arms for a breaker none of them configured.
 }

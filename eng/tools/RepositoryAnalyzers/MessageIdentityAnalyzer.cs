@@ -19,7 +19,7 @@ public sealed class MessageIdentityAnalyzer : DiagnosticAnalyzer
         description: "Message and event identities use the declared name; stores persist the name provided by the caller.");
 
     /// <inheritdoc />
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Identity);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Identity];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)

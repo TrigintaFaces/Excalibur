@@ -34,7 +34,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate with Guid key.
 	/// </summary>
-	[MessageName("GuidAggregate")]
+	[StreamName("GuidAggregate")]
 	internal sealed class GuidAggregate : AggregateRoot<Guid>
 	{
 		public GuidAggregate()
@@ -62,7 +62,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate with int key.
 	/// </summary>
-	[MessageName("IntAggregate")]
+	[StreamName("IntAggregate")]
 	internal sealed class IntAggregate : AggregateRoot<int>
 	{
 		public IntAggregate()
@@ -90,7 +90,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate with long key.
 	/// </summary>
-	[MessageName("LongAggregate")]
+	[StreamName("LongAggregate")]
 	internal sealed class LongAggregate : AggregateRoot<long>
 	{
 		public LongAggregate()
@@ -128,7 +128,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate with custom value type key.
 	/// </summary>
-	[MessageName("CustomKeyAggregate")]
+	[StreamName("CustomKeyAggregate")]
 	internal sealed class CustomKeyAggregate : AggregateRoot<CustomId>
 	{
 		public CustomKeyAggregate()
@@ -577,7 +577,7 @@ public sealed class AggregateRootGenericKeyShould
 	/// <summary>
 	/// Aggregate implementing IAggregateRoot{TAggregate, TKey} with static factory methods.
 	/// </summary>
-	[MessageName("FactoryAggregate")]
+	[StreamName("FactoryAggregate")]
 	internal sealed class FactoryAggregate : AggregateRoot<Guid>, IAggregateRoot<FactoryAggregate, Guid>
 	{
 		public FactoryAggregate()

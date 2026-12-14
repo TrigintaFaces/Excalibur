@@ -139,12 +139,16 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 		ArgumentNullException.ThrowIfNull(payload);
 		ArgumentNullException.ThrowIfNull(metadata);
 
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		using var activity = InboxActivitySource.StartCreateEntryActivity(messageId, handlerType);
 
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		var entry = new InboxEntry(messageId, handlerType, messageType, payload, metadata);
-		var docId = GetDocumentId(messageId, handlerType);
+		var entry = new InboxEntry(messageId, handlerType, messageType, payload, metadata)
+		{
+			TenantId = tenant.TenantId,
+		};
 		var docRef = _collection!.Document(docId);
 
 		var data = CreateDocumentData(entry);
@@ -206,6 +210,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 					new Dictionary<string, object>
 					{
 						["status"] = (int)InboxStatus.Processed,
+						["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 						["processedAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
 						["lastError"] = FieldValue.Delete
 					}, precondition, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -276,6 +281,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 					new Dictionary<string, object>
 					{
 						["status"] = (int)InboxStatus.Processing,
+						["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 						["lastAttemptAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow)
 					}, precondition, cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -305,9 +311,10 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		var docId = GetDocumentId(messageId, handlerType);
 		var docRef = _collection!.Document(docId);
 
 		// Create a minimal document for first-writer-wins
@@ -318,8 +325,10 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			["handlerType"] = handlerType,
 			["messageType"] = "Unknown",
 			["status"] = (int)InboxStatus.Processed,
+			["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 			["processedAt"] = Timestamp.FromDateTimeOffset(now),
-			["receivedAt"] = Timestamp.FromDateTimeOffset(now)
+			["receivedAt"] = Timestamp.FromDateTimeOffset(now),
+			["tenantId"] = tenant.TenantId,
 		};
 
 		// Aborted ("Transaction lock timeout") is Firestore's documented RETRYABLE contention signal, and
@@ -367,9 +376,10 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		var docId = GetDocumentId(messageId, handlerType);
 		var docRef = _collection!.Document(docId);
 
 		// Atomic first-writer-wins claim into the NON-TERMINAL Processing state. CreateAsync fails with
@@ -387,7 +397,9 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			["handlerType"] = handlerType,
 			["messageType"] = "Unknown",
 			["status"] = (int)InboxStatus.Processing,
-			["receivedAt"] = Timestamp.FromDateTimeOffset(now)
+			["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
+			["receivedAt"] = Timestamp.FromDateTimeOffset(now),
+			["tenantId"] = tenant.TenantId,
 		};
 
 		return await FirestoreRetryExecutor.ExecuteAsync(
@@ -486,22 +498,49 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 		string messageId,
 		string handlerType,
 		TimeSpan leaseDuration,
+		CancellationToken cancellationToken) =>
+		(await AcquireLeaseAsync(messageId, handlerType, leaseDuration, null, default, cancellationToken).ConfigureAwait(false))?.Token;
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
 		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
+		return AcquireLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken);
+	}
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken,
+		bool recoveryOnly = false)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
-		var docRef = _collection!.Document(GetDocumentId(messageId, handlerType));
+		var docRef = _collection!.Document(docId);
 		var token = Guid.NewGuid().ToString("N");
 		var leaseFields = new Dictionary<string, object>
 		{
 			["status"] = (int)InboxStatus.Processing,
+			["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 			["leaseStartedAt"] = FieldValue.ServerTimestamp,
 			["leaseMs"] = (long)leaseDuration.TotalMilliseconds,
 			["leaseToken"] = token,
-			["tenantId"] = CurrentTenantPartition.TenantId
 		};
 
 		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
@@ -512,21 +551,33 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			{
 				if (!snapshot.Exists)
 				{
+					if (maxAttempts.HasValue || recoveryOnly)
+					{
+						return null;
+					}
+
 					var data = new Dictionary<string, object>(leaseFields)
 					{
 						["messageId"] = messageId,
 						["handlerType"] = handlerType,
 						["messageType"] = "Unknown",
 						["receivedAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
-						["retryCount"] = 0
+						["retryCount"] = 0,
+						["tenantId"] = tenant.TenantId,
 					};
 
 					_ = await docRef.CreateAsync(data, cancellationToken).ConfigureAwait(false);
 					LogTryClaimSuccess(_logger, messageId, handlerType, null);
-					return new LeaseToken(token);
+					return new InboxRetryLease(new LeaseToken(token), 0);
 				}
 
-				if (!IsLeaseAdmissible(snapshot))
+				var retryCount = snapshot.TryGetValue<int>("retryCount", out var storedRetryCount) ? storedRetryCount : 0;
+				if (!IsLeaseAdmissible(snapshot)
+					|| (recoveryOnly && ReadRecoveryDisposition(snapshot) != InboxRecoveryDisposition.None)
+					|| ((maxAttempts.HasValue || recoveryOnly) && (snapshot.GetValue<int>("status") == (int)InboxStatus.Received
+						|| (maxAttempts.HasValue && retryCount >= maxAttempts.Value)
+						|| (snapshot.TryGetValue<Timestamp?>("lastAttemptAt", out var lastAttempt) && lastAttempt.HasValue
+							&& lastAttempt.Value.ToDateTimeOffset() >= lastAttemptBefore))))
 				{
 					LogTryClaimDuplicate(_logger, messageId, handlerType, null);
 					return null;
@@ -535,7 +586,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 				_ = await docRef.UpdateAsync(leaseFields, Precondition.LastUpdated(snapshot.UpdateTime!.Value), cancellationToken)
 					.ConfigureAwait(false);
 				LogTryClaimSuccess(_logger, messageId, handlerType, null);
-				return new LeaseToken(token);
+				return new InboxRetryLease(new LeaseToken(token), retryCount);
 			}
 			catch (RpcException ex) when (ex.StatusCode is StatusCode.AlreadyExists or StatusCode.FailedPrecondition)
 			{
@@ -547,6 +598,14 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 					FirestoreRetryExecutor.NextDelay(FirestoreRetryPolicy.Instance.BaseRetryDelay, attempt),
 					cancellationToken).ConfigureAwait(false);
 			}
+		}
+
+		if (maxAttempts.HasValue || recoveryOnly)
+		{
+			// Every conditional write lost a race. No snapshot established an admission refusal,
+			// so null would turn an undecided attempt into a false claim that the entry is ineligible.
+			throw new InvalidOperationException(
+				$"Failed to acquire an inbox retry lease on '{docId}' after {ReleaseMaxRetries} attempts due to concurrent modification.");
 		}
 
 		LogTryClaimDuplicate(_logger, messageId, handlerType, null);
@@ -574,6 +633,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			new Dictionary<string, object>
 			{
 				["status"] = (int)InboxStatus.Processed,
+				["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 				["processedAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
 				["lastError"] = FieldValue.Delete,
 				["leaseStartedAt"] = FieldValue.Delete,
@@ -591,25 +651,58 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 	}
 
 	/// <inheritdoc/>
-	public async ValueTask<bool> FailAsync(
+	public ValueTask<bool> FailAsync(
 		string messageId,
 		string handlerType,
 		LeaseToken lease,
 		string errorMessage,
+		CancellationToken cancellationToken) =>
+		FailLeaseAsync(messageId, handlerType, lease, errorMessage, null, cancellationToken);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+	{
+		if (nextAttemptAt.HasValue)
+		{
+			throw new NotSupportedException("This inbox store does not persist per-entry retry schedules.");
+		}
+
+		return FailLeaseAsync(messageId, handlerType, lease.Token, errorMessage, lease.RetryCount, cancellationToken);
+	}
+
+	private async ValueTask<bool> FailLeaseAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		string errorMessage,
+		int? expectedRetryCount,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentNullException.ThrowIfNull(errorMessage);
+		if (string.IsNullOrEmpty(lease.Value))
+		{
+			return false;
+		}
 
+
+		var docId = GetDocumentId(messageId, handlerType);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
 		var failed = await UpdateUnderLeaseAsync(
-			_collection!.Document(GetDocumentId(messageId, handlerType)),
+			_collection!.Document(docId),
 			lease,
 			new Dictionary<string, object>
 			{
 				["status"] = (int)InboxStatus.Failed,
+				["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 				["lastError"] = errorMessage,
 				["lastAttemptAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
 				["retryCount"] = FieldValue.Increment(1),
@@ -617,7 +710,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 				["leaseMs"] = FieldValue.Delete,
 				["leaseToken"] = FieldValue.Delete
 			},
-			cancellationToken).ConfigureAwait(false);
+			cancellationToken, expectedRetryCount).ConfigureAwait(false);
 
 		if (failed)
 		{
@@ -635,7 +728,8 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 		DocumentReference docRef,
 		LeaseToken? lease,
 		Dictionary<string, object> updates,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		int? expectedRetryCount = null)
 	{
 		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
 		{
@@ -655,7 +749,8 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			}
 			else if (snapshot.GetValue<int>("status") != (int)InboxStatus.Processing
 				|| !snapshot.TryGetValue<string>("leaseToken", out var held)
-				|| !string.Equals(held, lease.Value.Value, StringComparison.Ordinal))
+				|| !string.Equals(held, lease.Value.Value, StringComparison.Ordinal)
+				|| (expectedRetryCount.HasValue && snapshot.GetValue<int>("retryCount") != expectedRetryCount.Value))
 			{
 				return false;
 			}
@@ -678,15 +773,37 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			}
 		}
 
+		if (expectedRetryCount.HasValue)
+		{
+			// Losing every CAS does not establish that the receipt is obsolete. Keep the retry
+			// caller's failure visible so it can re-drive settlement while this owner is current.
+			throw new InvalidOperationException(
+				$"Failed to settle an inbox retry lease on '{docRef.Id}' after {ReleaseMaxRetries} attempts due to concurrent modification.");
+		}
+
 		return false;
 	}
 
-	// Received and Failed are admissible; Processing only with a recorded lease whose end, on the server
-	// clock, precedes the server's read time of this snapshot; Processed never.
+	// Received is admissible; Failed only when it holds no live term; Processing only with a recorded
+	// lease whose end, on the server clock, precedes the server's read time of this snapshot; Processed
+	// never.
+	//
+	// THE FAILED ARM TESTS THE LEASE, AND THAT TEST IS LOAD-BEARING RATHER THAN DEFENSIVE. It read
+	// `true` unconditionally, so one write of Failed admitted a second processor while a lease holder was
+	// still inside its handler -- whatever that write left behind. Exactly-one-handler then rested on
+	// having enumerated every writer of Failed and found each one clearing the term, which is a claim
+	// over a population rather than a property of this decision.
+	//
+	// The state is reachable on THIS store through its own public surface: both MarkFailedAsync overloads
+	// build an update dictionary of status/recoveryDisposition/lastError/lastAttemptAt/retryCount and
+	// none of the three FieldValue.Delete calls that FailLeaseAsync makes, so they leave leaseStartedAt,
+	// leaseMs and leaseToken standing. A caller holding a live lease that calls MarkFailedAsync therefore
+	// produced a Failed document carrying a future term, and this switch used to admit it.
 	private static bool IsLeaseAdmissible(DocumentSnapshot snapshot) =>
 		(InboxStatus)snapshot.GetValue<int>("status") switch
 		{
-			InboxStatus.Received or InboxStatus.Failed => true,
+			InboxStatus.Received => true,
+			InboxStatus.Failed => IsLeaseAbsentOrExpired(snapshot),
 			InboxStatus.Processing => IsLeaseExpired(snapshot),
 			_ => false
 		};
@@ -695,6 +812,19 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 		snapshot.TryGetValue<Timestamp>("leaseStartedAt", out var startedAt)
 		&& snapshot.TryGetValue<long>("leaseMs", out var leaseMs)
 		&& startedAt.ToDateTimeOffset().AddMilliseconds(leaseMs) < snapshot.ReadTime.ToDateTimeOffset();
+
+	// ⚠ THIS IS NOT IsLeaseExpired AND MUST NOT BE COLLAPSED INTO IT. The two differ on the ABSENT case
+	// and each needs the opposite answer. For Processing, absent fields mean "no expiry, never expired",
+	// so IsLeaseExpired returns false and the entry is held -- that is the documented contract. For
+	// Failed, absent fields are the ORDINARY case, because every other Failed-writer deletes them, so
+	// returning false here would strand every legitimately failed entry instead of only refusing the one
+	// still holding a live term. Both directions are bound by InboxStoreConformanceTestKit
+	// .FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath, whose liveness half fails if this
+	// method is replaced by IsLeaseExpired and whose safety half fails if it is replaced by `true`.
+	private static bool IsLeaseAbsentOrExpired(DocumentSnapshot snapshot) =>
+		!snapshot.TryGetValue<Timestamp>("leaseStartedAt", out var startedAt)
+		|| !snapshot.TryGetValue<long>("leaseMs", out var leaseMs)
+		|| startedAt.ToDateTimeOffset().AddMilliseconds(leaseMs) < snapshot.ReadTime.ToDateTimeOffset();
 
 	/// <inheritdoc/>
 	public async ValueTask<bool> IsProcessedAsync(string messageId, string handlerType, CancellationToken cancellationToken)
@@ -760,6 +890,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			new Dictionary<string, object>
 			{
 				["status"] = (int)InboxStatus.Failed,
+				["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 				["lastError"] = errorMessage,
 				["lastAttemptAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
 				["retryCount"] = FieldValue.Increment(1)
@@ -808,6 +939,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			new Dictionary<string, object>
 			{
 				["status"] = (int)InboxStatus.Failed,
+				["recoveryDisposition"] = (int)InboxRecoveryDisposition.None,
 				["lastError"] = errorMessage,
 				["lastAttemptAt"] = Timestamp.FromDateTimeOffset(DateTimeOffset.UtcNow),
 				["retryCount"] = retryCount
@@ -1120,7 +1252,8 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			["metadata"] = entry.Metadata.ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
 			["receivedAt"] = Timestamp.FromDateTimeOffset(entry.ReceivedAt),
 			["status"] = (int)entry.Status,
-			["retryCount"] = entry.RetryCount
+			["retryCount"] = entry.RetryCount,
+			["recoveryDisposition"] = (int)entry.RecoveryDisposition
 		};
 
 		if (entry.ProcessedAt.HasValue)
@@ -1173,6 +1306,7 @@ public sealed partial class FirestoreInboxStore : IInboxStore, IProcessingTracki
 			Status = (InboxStatus)snapshot.GetValue<int>("status"),
 			LastError = snapshot.TryGetValue<string>("lastError", out var error) ? error : null,
 			RetryCount = snapshot.TryGetValue<int>("retryCount", out var retryCount) ? retryCount : 0,
+			RecoveryDisposition = ReadRecoveryDisposition(snapshot),
 			LastAttemptAt =
 				snapshot.TryGetValue<Timestamp>("lastAttemptAt", out var lastAttempt) ? lastAttempt.ToDateTimeOffset() : null,
 			CorrelationId = snapshot.TryGetValue<string>("correlationId", out var correlationId) ? correlationId : null,

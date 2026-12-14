@@ -156,6 +156,27 @@ During("AwaitingPayment", awaiting => awaiting
 
 ## Core Concepts
 
+### Which base class to derive from
+
+This package ships two saga base classes, and they are not alternatives to pick between — one
+derives from the other:
+
+| Base class | State constraint | What it adds |
+| --- | --- | --- |
+| `SagaBase<TSagaState>` | `TSagaState : SagaState` | Implements `ISaga<TSagaState>`. Handles events, dispatches commands, and tracks completion and compensation. You decide what "progress" means by reading your own state. |
+| `ProcessManager<TData>` | `TData : ProcessManagerState` | Derives from `SagaBase<TData>` and adds an explicit state machine: named states you register, with the current state persisted on `ProcessManagerState.CurrentStateName`. |
+
+Because `ProcessManager<TData>` *is* a `SagaBase<TData>`, everything described elsewhere in this
+README — the store, timeouts, compensation, retries, the SQL Server schema — applies to both.
+
+Derive from `ProcessManager<TData>` when your saga's position is naturally one of a few named
+states that you want persisted and visible when inspecting a stored saga. Derive from
+`SagaBase<TSagaState>` directly when progress is implied by the data you already keep and a
+separate state name would be a second source of truth.
+
+`ProcessManagerState` derives from `SagaState`, so a process manager's state carries everything
+described under [Saga State](#saga-state) plus the current state name.
+
 ### Saga State
 
 The `SagaState` base class provides essential tracking:

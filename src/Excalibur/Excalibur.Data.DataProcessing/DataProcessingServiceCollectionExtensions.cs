@@ -23,6 +23,19 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// </summary>
 public static class DataProcessingServiceCollectionExtensions
 {
+    /// <summary>Registers a consumer-owned atomic missing-only backfill handler.</summary>
+    /// <typeparam name="THandler">The handler, optionally implementing batch coverage checks.</typeparam>
+    /// <typeparam name="TRecord">The source record type.</typeparam>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddBackfillRecordHandler<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] THandler, TRecord>(this IServiceCollection services)
+        where THandler : class, IBackfillRecordHandler<TRecord>
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.AddScoped<IBackfillRecordHandler<TRecord>, THandler>();
+        return services;
+    }
+
 	/// <summary>
 	/// Registers a data processor implementation with the dependency injection container.
 	/// </summary>

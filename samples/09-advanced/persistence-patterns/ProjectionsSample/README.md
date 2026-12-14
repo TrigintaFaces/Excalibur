@@ -119,6 +119,23 @@ This pattern is useful for:
 - Category navigation
 - Analytics and reporting
 
+> **Before you key a projection by anything other than the aggregate id, read this.** A `KeyedBy`
+> projection folds events from many aggregates into one row, so it has no aggregate id to erase by. When
+> a data subject's events are erased, the framework clears a projection keyed by aggregate id, and it
+> **cannot** clear this one — whatever the subject's events already contributed to the shared row stays
+> there. Nothing in the sample above hits that, because a category summary holds counts and prices
+> rather than personal data. It matters the moment a keyed projection folds in a name, an address, an
+> email, or anything else that identifies a person.
+>
+> The framework does not hide this from you. It reports such a projection as **uncovered** rather than
+> reporting the erasure complete, so an erasure certificate never claims a clean sweep over a read model
+> that still holds the subject's material, and you can ask before you erase which projections are
+> uncovered. What the framework cannot do is clear the row for you.
+>
+> So if a keyed projection will hold personal data, design the clearing yourself — recompute the row
+> from the surviving events after an erasure, or keep the personal fields out of the shared row and join
+> them from an aggregate-keyed projection that erasure does reach.
+
 ### 3. Checkpoint Tracking
 
 Track progress for async projections:

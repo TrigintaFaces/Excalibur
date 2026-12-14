@@ -662,7 +662,7 @@ Dispatch includes built-in event sourcing support:
 
 ```csharp
 // Aggregate Root
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -916,7 +916,7 @@ public sealed class MyCommandHandler : IActionHandler<MyCommand>
 
 ```csharp
 // Events applied in order
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot
 {
     protected override bool ApplyEventInternal(IDomainEvent @event)

@@ -49,7 +49,7 @@ public sealed class DynamoDbOutboxStreamsSubscriptionDeliveryShould
 	}
 
 	[Fact]
-	public async Task KnownGap_NotDeliverRowsStoredBeforeASubscriptionOnDefaultOptions()
+	public async Task DeliverRowsStoredBeforeASubscription_OnDefaultOptions()
 	{
 		var store = await CreateStoreAsync(null).ConfigureAwait(false);
 
@@ -58,22 +58,29 @@ public sealed class DynamoDbOutboxStreamsSubscriptionDeliveryShould
 
 		stored.ShouldBe(CloudOutboxPushDeliveryProbe.Staged, "every staged row must still be unpublished in the table");
 		delivered.ShouldBe(
-			0,
-			"the default start position reads each shard from LATEST, so rows written before the subscription "
-			+ "are not delivered. If this now delivers them, the documented loss is closed: update the README, "
-			+ "the guarantee document and this arm together.");
+			CloudOutboxPushDeliveryProbe.Staged,
+			"the default start position reads each shard from TRIM_HORIZON, so rows written before the "
+			+ "subscription are delivered while the stream retains them. A default of LATEST would lose them "
+			+ "with no way to recover from the stream. RED-detects ChangeFeedOptions.StartPosition reverting "
+			+ "to Now.");
 	}
 
 	[Fact]
-	public async Task DeliverRowsStoredBeforeASubscription_WhenStartedFromTheBeginning()
+	public async Task NotDeliverRowsStoredBeforeASubscription_WhenStartedFromNow()
 	{
 		var store = await CreateStoreAsync(null).ConfigureAwait(false);
 
 		var (stored, delivered) = await CloudOutboxPushDeliveryProbe.RowsStoredBeforeSubscribingAsync(
-			store, ChangeFeedOptions.FromBeginning, TestContext.Current.CancellationToken).ConfigureAwait(false);
+			store,
+			new ChangeFeedOptions { Position = ChangeFeedPosition.Now },
+			TestContext.Current.CancellationToken).ConfigureAwait(false);
 
 		stored.ShouldBe(CloudOutboxPushDeliveryProbe.Staged);
-		delivered.ShouldBe(CloudOutboxPushDeliveryProbe.Staged, "TRIM_HORIZON reads every record the stream still retains");
+		delivered.ShouldBe(
+			0,
+			"Now maps to LATEST, which is the opt-in that skips the retained window; this is the other side "
+			+ "of the default arm above, and without it a subscription ignoring StartPosition entirely would "
+			+ "pass both.");
 	}
 
 	[Fact]

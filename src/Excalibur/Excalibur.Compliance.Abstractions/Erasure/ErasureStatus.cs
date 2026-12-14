@@ -40,8 +40,15 @@ public sealed record ErasureStatus
 	/// identity rather than a reserved marker. Use <see cref="TenantPartition"/> for anything that joins
 	/// against a declaration.
 	/// </para>
+	/// <para>
+	/// Every request has an owner, so an unowned request is inexpressible rather than merely refused. The
+	/// owner is the term the per-subject key handle is composed from: a request carrying none would name no
+	/// key, so its erasure would destroy nothing and still attest completion. A read path that cannot
+	/// establish an owner raises <see cref="ErasureStoreNotProvisionedException"/> instead of substituting
+	/// one.
+	/// </para>
 	/// </remarks>
-	public string? TenantId { get; init; }
+	public required string TenantId { get; init; }
 
 	/// <summary>
 	/// Gets the tenant partition this request belongs to — the thing a retention declaration names.

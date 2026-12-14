@@ -41,6 +41,7 @@ public sealed class SqlServerSnapshotStore : ISnapshotStore
 	private readonly ILogger<SqlServerSnapshotStore> _logger;
 	private readonly string _schema;
 	private readonly string _table;
+	private readonly SqlServerStoreSchemaProbe _schemaProbe;
 	private readonly ITenantContext _tenantContext;
     private readonly IJsonTypeInfoResolver? _metadataResolver;
 	/// <summary>
@@ -113,6 +114,26 @@ public sealed class SqlServerSnapshotStore : ISnapshotStore
 		_table = table;
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		_tenantContext = tenantContext;
+
+		// Built here, from the same connection factory and the same qualified name this store's statements
+		// use, so the capability cannot be advertised for a store wired against another table.
+		_schemaProbe = new SqlServerStoreSchemaProbe(
+			connectionFactory,
+			new StoreSchemaRequirement(
+				"snapshot store",
+				Requests.SqlTableName.Format(schema, table),
+				SqlServerSnapshotStoreSchema.SnapshotColumns,
+				SqlServerSnapshotStoreSchema.Script));
+	}
+
+	/// <inheritdoc/>
+	object? IServiceProvider.GetService(Type serviceType)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+
+		return serviceType == typeof(IStoreSchemaProbe)
+			? _schemaProbe
+			: serviceType.IsInstanceOfType(this) ? this : null;
 	}
 
 	/// <inheritdoc/>

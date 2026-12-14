@@ -63,9 +63,9 @@ public sealed class SchemaMigrationPlanShould
 			new()
 			{
 				StepNumber = 1,
-				Name = "DeleteTargetIndex",
-				Description = "Remove the target index",
-				OperationType = StepOperationType.DeleteIndex,
+				Name = "RestoreFromBackup",
+				Description = "Reindex the backup over the target index",
+				OperationType = StepOperationType.Reindex,
 			},
 		};
 		var checks = new List<string> { "Verify document count", "Verify mapping" };

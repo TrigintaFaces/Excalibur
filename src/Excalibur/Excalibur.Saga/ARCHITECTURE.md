@@ -31,6 +31,56 @@ Where a server-side predicate is achievable it is **required**. Client-side disc
 the provider genuinely cannot express the predicate — a point read that addresses a document by identifier
 cannot carry one — and there it is **a stated gap with a test**, not a design preference.
 
+### A server-side predicate is not enough on its own — the COMPARISON must be exact
+
+**`WHERE TenantId = @TenantId` is the predicate anyone would write, and on SQL Server it does not mean what
+it reads as.** The SQL standard requires `CHAR`/`VARCHAR`/`NCHAR`/`NVARCHAR` comparison to pad the shorter
+operand with spaces, so `'acme'` and `'acme   '` compare **equal**. A tenant whose identifier differs from
+another's only by trailing whitespace is therefore not isolated by a predicate of that shape, however
+correctly the predicate is placed server-side. Case- and accent-insensitive collations widen the same hole
+further: under a `CI` collation `'acme'` matches `'ACME'`.
+
+So the guarantee has three parts, not two, and the third is the one a reader supplies from habit and gets
+wrong:
+
+| | the question | the failure if omitted |
+|---|---|---|
+| 1 | is there a tenant term at all? | any tenant reads any row |
+| 2 | is it evaluated **server-side**? | the row enters this process before being discarded — see the table above |
+| 3 | is the comparison **exact**? | a tenant whose identifier is another's plus trailing whitespace, or differs only in case under a CI collation, reads and writes the other's rows through a predicate that looks correct |
+
+**How part 3 is achieved.** Each relational statement that compares a tenant identifier carries two further
+terms beside the equality:
+
+```sql
+WHERE TenantId = @TenantId
+  AND DATALENGTH(TenantId) = DATALENGTH(@TenantId)
+  AND CONVERT(VARBINARY(128), TenantId) = CONVERT(VARBINARY(128), @TenantId)
+```
+
+`DATALENGTH` compares the stored byte length, which padding changes and `=` ignores. The `VARBINARY`
+conversion compares the bytes themselves, which makes the match independent of the column's collation — so
+the predicate behaves identically on a case-insensitive database and on a binary one. Both are needed:
+`DATALENGTH` alone still admits a case difference at equal length, and the binary conversion alone is
+sufficient in principle but is stated with the length term so the intent survives a reader who removes one.
+
+The terms are present on the saga store's and the timeout store's tenant comparisons — the request types
+under `Excalibur.Saga.SqlServer/Requests/` and `SqlServerSagaTimeoutStore.*.cs`.
+
+**Three things this does NOT claim**, because each would be a different guarantee:
+
+- **It is not a reason to add a tenant term to a statement already addressed by a primary key.** A tenant
+  term there selects a subset of at-most-one-row, so it cannot admit a foreign row and its only reachable
+  effect is turning the correct row into zero rows. Exactness applies to the comparisons that are
+  load-bearing, never as a uniform sweep.
+- **It says nothing about the document stores.** A provider that addresses a document by identifier has no
+  statement to carry these terms, and its isolation is the client-side form in the table above.
+- **It is not verified by a conformance arm today.** The terms are present in the relational providers and
+  read as correct; no arm constructs two tenants differing only by trailing whitespace and asserts that
+  one cannot reach the other's saga. **Until one exists this part of the guarantee is `UNVERIFIED`** — the
+  acceptance criterion for closing it is that a new relational provider which omits the terms FAILS, never
+  that every statement carries them.
+
 ### Identity and match are two different questions
 
 **A reader who conflates them concludes that two tenants can coexist at one saga identifier when they cannot.**
@@ -372,13 +422,28 @@ guarantees about undoing committed work is part of its contract rather than an i
 > not at all for a saga that owed nothing.** It counts passes, not actions undone, so two reversed steps
 > are one increment, and a pass that is retried because an undo failed is counted again.
 
-> **C4 — declared steps run in order, a failed step compensates the completed steps in reverse, and a
-> step that did not complete is never compensated.** `RunStepsAsync` runs each declared step that the
-> state does not record as completed, in ascending order. A step is recorded as completed, and its undo
-> as owed, only after it returns. When a step throws and at least one undo is owed, the owed undos run
-> through the same pass as C1 and C2, most recent step first, and the call returns `Compensated`. When
-> every step returns, the call returns `Completed` and no undo runs. When a step throws and nothing is
-> owed, its exception propagates unchanged and nothing is recorded.
+> **C4 — declared steps run in order, and a failed step compensates the completed steps in reverse
+> together with itself.** `RunStepsAsync` runs each declared step that the state does not record as
+> completed, in ascending order. A step is recorded as completed only after it returns. When a step
+> throws, the owed undos run through the same pass as C1 and C2, most recent step first, and the call
+> returns `Compensated`. When every step returns, the call returns `Completed` and no undo runs. When a
+> step throws and nothing at all is owed, its exception propagates unchanged and the step is not recorded
+> as completed.
+>
+> **A step that throws is treated as POSSIBLY COMPLETED, so its own undo is owed.** A faulted step says
+> the step's code failed; it does not say the step's external effect does not exist, and nothing in the
+> framework can establish that it does not — an abandoned local socket after the server committed, and a
+> throw after the step's first write, are indistinguishable here from a step that did nothing. The
+> framework therefore errs toward running the undo, because an un-undone effect is unrecoverable and
+> invisible, while a repeated undo is a case every undo must already tolerate (C7).
+>
+> **The one process entitled to say nothing happened is the one that declared the step**, and it says so
+> by declaring `SagaStepFailureEffect.None` on that step. The runner then withdraws the stored record and
+> owes no undo for the step. **Whether the step is retried depends on what else the saga owes:** with
+> nothing owed the failure propagates, the delivery is offered again and the step runs again; if an
+> earlier step owes an undo, that failure still compensates the saga, so the declaration spares this
+> step's own undo without making the saga resumable. Declaring it for a step that can fail *after*
+> committing loses that step's undo, which is why `SagaStepFailureEffect.Unknown` is the default.
 
 > **C5 — no undo runs before the store records that compensation started, and once it is recorded no
 > later run executes a forward step.** The first compensation pass sets `CompensationStarted` and
@@ -398,10 +463,90 @@ guarantees about undoing committed work is part of its contract rather than an i
 > leaves that record in the store. The next run does not know whether the step did its work, so it
 > treats the step as possibly completed: it records the step's undo as owed with the others, runs the
 > undos in reverse order (C5 applies), and returns `Compensated`. **An undo therefore also runs for a
-> step whose work never happened, and must tolerate that.** A step that threw in the running process is
-> known not to have completed: it is not compensated, and when nothing is owed the stored record is
-> withdrawn before the failure propagates, so the redelivery tries the step again. A handler whose
-> steps all succeed makes exactly one save per step more than a handler that runs none.
+> step whose work never happened, and must tolerate that.** A handler whose steps all succeed makes
+> exactly one save per step more than a handler that runs none.
+>
+> **When that step declares no undo and nothing else is owed, there is nothing to compensate and nothing
+> safe to re-run.** The saga stops at that step: the runner records the step's name in the persisted
+> `UnresumableStep`, increments `dispatch.saga.unresumable_total`, logs at `Error`, and returns
+> `SagaStepsOutcome.Unresumable`. Every later run finds that record and returns `Unresumable` without
+> executing a forward step or an undo.
+>
+> **`Unresumable` is a distinct outcome and a distinct stored field on purpose, and it is not a success.**
+> Recording this case in `CompensationStarted` would assert that a compensation pass began when none did,
+> leaving nothing — outcome, state, counter or log — able to tell a saga that *refused to act* from one
+> that compensated cleanly. **`MarkCompleted` and `MarkCompletedAsync` refuse a saga in this state** with an
+> `InvalidOperationException`: a completed saga is never loaded again, so completing one here would retire
+> an outstanding obligation in silence. Ask `CanMarkCompleted` rather than catching that exception, which
+> cannot be told apart from any other invalid operation.
+
+> **C10 — completion is refused while a compensation pass has left an obligation it did not discharge,
+> and the question asked is whether anything is OWED rather than how the saga was authored.** A pass
+> records what it is about to attempt in the persisted `UndischargedCompensations` before its first
+> action and removes each entry as that entry's action succeeds, so what the state owes is readable from
+> the stored row at every moment, including while a pass is running. `MarkCompleted`,
+> `MarkCompletedAsync` and `CanMarkCompleted` read that set: a non-empty one refuses completion with an
+> `InvalidOperationException`.
+>
+> **This holds identically for both ways of authoring a saga, and that is the point.** A saga driven
+> through declared steps and one driven through `RegisterCompensation` and `CompensateAsync` reach the
+> same state by the same route — a pass ran and an undo threw — so the refusal cannot key on the
+> authoring style. **It also admits the case a lifetime latch would refuse forever:** a saga whose pass
+> SUCCEEDED, which then takes an alternative route on a later event and records a fresh undo for work
+> that committed, owes nothing undischarged and completes normally. The obligations it carries are
+> available undos, not undischarged ones.
+>
+> **Because the record is persisted rather than held in memory, it survives the process.** The delivery
+> that attempts completion is routinely not the one whose pass failed, and an outcome held only on the
+> instance that ran the pass is gone by then.
+>
+> **A row that carries no record of any pass's outcome is read CONSERVATIVELY.** Every store persists the
+> whole state as one serialized value, so a row written before that record existed deserializes with none
+> — and an absent record and an empty one are the same count. Reading absent as empty would assert that a
+> pass discharged every obligation when it may have failed all of them, so instead the most conservative
+> reading available from the rest of the row is used: a latched compensation start with obligations still
+> listed refuses completion. **Known gap, stated as a consumer obligation:** that reading refuses a saga
+> whose pass in fact succeeded and which then recorded an available undo, if its row predates the record
+> — a state reachable only by upgrading with such a saga in flight. Such a saga is refused completion
+> until its remaining obligations are discharged or a pass records an outcome for it. The trade is
+> deliberate: refusing a saga whose pass succeeded is recoverable, and retiring committed work whose undo
+> never runs is not.
+>
+> **Enforcement is at the call that decides to complete, not at the write that persists it.** A handler
+> that marks the saga completed and then records a fresh obligation before returning is not refused, and
+> a store write that sets completion does not re-evaluate this. Treat `CanMarkCompleted` as the question
+> to ask and complete the saga as the last thing a handler does.
+
+> **C8 — the coordinator DECLINES a delivery to a stopped saga, so an outcome a handler ignores cannot
+> hide it.** A new outcome cannot be made safe by relying on consumers to notice it: a `switch` written
+> before `Unresumable` existed falls through to its default, which is the expected consequence of widening
+> the set and not a consumer's mistake. So the coordinator checks the loaded state before any handler
+> runs: a saga naming an `UnresumableStep` whose effect nobody has established has its delivery
+> **declined**, not handled — nothing is recorded, nothing is saved, the event stays deliverable, and the
+> saga middleware reports the dispatch unsuccessful so the consumer's own retry policy carries it to their
+> dead-letter path. That is loud and bounded; a handler reporting the event handled would retire the
+> message identity and leave the saga stuck invisibly.
+>
+> **And the counter is paired with a gauge, because one reports an event and the other a condition.**
+> `dispatch.saga.unresumable_total` increments once, when a saga first stops, so from the next delivery a
+> stuck saga is indistinguishable from a healthy one. `dispatch.saga.stopped` is a gauge of sagas this
+> process has seen stop and not seen released, and is still true tomorrow. It is per-process and resets
+> with the process: a deployment-wide count needs a store query, which no meter can answer.
+
+> **C9 — only an operator releases a stopped saga, and the release is recorded with the saga.**
+> `RecordStepEffectEstablished(stepName, establishedBy)` records that somebody established what the
+> stopped step actually did outside the saga — which nothing inside the framework can find out — and
+> writes `UnresumableStepEffectEstablishedBy` and `...At` to the **persisted state**, not merely a log,
+> because an override of a guard protecting external effects is what an auditor asks about afterwards and
+> logs rotate. `UnresumableStep` is deliberately **not** cleared: which step the saga stopped at is part
+> of that record. Naming the step is a precondition rather than a formality — it is what keeps the
+> operation from being used as a blind reset by a caller who established nothing.
+>
+> **It grants completion, not resumption.** The steps after the one the saga stopped at never ran, and
+> nothing here may decide to skip them, so `RunStepsAsync` still runs no forward step and still returns
+> `Unresumable`. What changes is that the coordinator stops declining and `MarkCompleted` is permitted, so
+> a saga whose business process was finished by hand can leave the store instead of being answered
+> forever. Arranging any remaining work is the operator's.
 
 > **Where C5 and C7 hold.** Both saves are made through the saga coordinator on the ordinary state-only
 > profile, and by the internal saga manager. Under the atomic profile `RunStepsAsync` throws
@@ -465,11 +610,20 @@ Unit arms in `SagaCompensationShould`, each with the mutation that reddens it:
 - C3, both directions — `IncrementTheCompensatedCounter_WhenUndosActuallyRun` and
   `LeaveTheCompensatedCounterUntouched_WhenNoStepOwedAnUndo`
 - C4, in `SagaDeclaredStepsShould`: `CompensateCompletedStepsInReverse_WhenTheThirdStepFails` (run the
-  owed undos oldest first and it goes red), `NeverCompensateAStepThatDidNotComplete`,
-  `LetTheStepFailurePropagate_WhenNoCompensationIsOwed`, and
+  owed undos oldest first and it goes red), `LetTheStepFailurePropagate_WhenNoCompensationIsOwed`, and
   `TreatAStepThatOutlivesItsTimeoutAsFailed_AndCompensate`. The liveness partners are
   `RunNoCompensation_WhenEveryStepSucceeds` and `NotRunACompletedStepAgain_OnALaterRun`: a runner that
   executed nothing would satisfy every "does not run" arm.
+- C4, a thrown step treated as possibly completed, **both sides of the declaration**:
+  `CompensateAStepThatThrewPartWayThroughItsOwnWork` and, through the coordinator and the in-memory
+  store, `CompensateAFailedStepOnTheSameDelivery_WhenNothingDeclaresTheThrowEffectFree` — drop the
+  thrown step's own obligation and both go red. The opt-out side is
+  `NeverCompensateAStepWhoseAuthorDeclaredThatAThrowLeavesNothingBehind`,
+  `RetryAFailedFirstStep_WhenItsAuthorDeclaredThatAThrowLeavesNothingBehind` and
+  `TryAFailedStepAgainOnRedelivery_WhenItsAuthorDeclaredTheThrowLeavesNothingBehind` — ignore the
+  declaration and those three go red while the first two stay green. The declaration reaching the
+  generated step is bound by `CarryTheDeclaredFailureEffectIntoTheGeneratedStep` in
+  `SagaStepDeclarationGenerationShould`.
 - C5, in `SagaDeclaredStepsShould`, every later run being a new instance over state that went through the
   serializer: `ResumeOnlyTheUndoStillOwed_AndRunNoForwardStep_AfterAPassThatFailed` (stop recording that
   compensation started and the failed step runs again),
@@ -489,10 +643,63 @@ Unit arms in `SagaCompensationShould`, each with the mutation that reddens it:
   `StoreThatAStepIsStarting_BeforeTheStepRuns` reads the store from inside each step;
   `CompensateAStepWhoseRunStoppedBeforeAnyLaterSave` abandons a run inside step two, once after the
   step's effect and once before it, and delivers again (remove the save before the step and both go
-  red); `TryAFailedStepAgainOnRedelivery_WhenNothingWasOwed` is the partner that keeps a thrown step
-  from being compensated; `ApplyTimersRequestedByTwoSteps_AcrossTheSavesBetweenThem` requests a timer in
-  each step; and `RefuseDeclaredSteps_UnderTheAtomicProfile` binds the refusal, on a saga handed an
-  atomic emission preparer directly and not through a registered atomic store.
+  red); `ApplyTimersRequestedByTwoSteps_AcrossTheSavesBetweenThem` requests a timer in each step; and
+  `RefuseDeclaredSteps_UnderTheAtomicProfile` binds the refusal, on a saga handed an atomic emission
+  preparer directly and not through a registered atomic store.
+- C7, the nothing-owed path, in `SagaDeclaredStepsShould`:
+  `ReportUnresumable_WhenTheStepLeftInFlightOwesNothingThatCouldBeUndone` (restore the old
+  `CompensationStarted` latch and it goes red, because the saga then reports a compensation that never
+  ran), `ReportUnresumableOnEveryLaterDelivery_WithoutRunningAnything`, and the counter in both
+  directions — `IncrementTheUnresumableCounter_WhenTheSagaStopsAtAStepItCannotResumeOrUndo` and its
+  over-count partner `LeaveTheUnresumableCounterUntouched_OnALaterDeliveryToAnAlreadyStoppedSaga`.
+- The completion refusal, in `SagaDeclaredStepsShould`:
+  `RefuseToMarkCompleted_WhenTheSagaStoppedAtAnUnresumableStep` and
+  `RefuseToMarkCompleted_WhileACompensatingActionIsStillOwed`, with the liveness partner
+  `MarkCompleted_WhenNothingIsOwedAndNoStepIsUnresumable` — without it, a guard that refused every saga
+  would satisfy both safety arms. In `SagaCompensationShould`,
+  `RefuseCompletionFromInsideACompensationPass_WhereTheStateDoesNotYetSayWhatIsOwed` binds the one case
+  the state-reading clauses are blind to, because a pass holds the obligation log in a local.
+- C10, both directions, in `SagaDeclaredStepsShould`. The refusal reads what a pass left owed and is
+  independent of how the saga was authored, so the pair that binds it is one arm for the state it must
+  REFUSE and one for the state it must ADMIT:
+  `RefuseToMarkCompleted_WhenADirectApiSagasCompensationPassLeftAnUndoOwed` and
+  `LetADirectApiSagaCompleteAfterAPass_WhenItTookAnAlternativeRouteAndCommittedNewWork`, with
+  `StillRefuseCompletionOfADeclaredStepsSagaInItsUndoPhase` binding the same property for a saga that
+  declares steps. Stop the pass recording what it owes and the admitting arm goes red, because the
+  refusal then falls back to a latched start that is never cleared and the saga can never finish. Remove
+  the discharge of a successful undo and the same arm goes red, along with every arm whose saga
+  compensated cleanly.
+- C10 across the process boundary:
+  `RefuseToMarkCompleted_WhenAReloadedDirectApiSagaCarriesAFailedPassesObligation` runs a pass that
+  fails, puts the state through the serializer, and attempts completion on a fresh instance — the case an
+  outcome held in memory answers in the process that failed and nowhere else.
+- C10's conservative reading of a row carrying no outcome, both directions:
+  `RefuseToMarkCompleted_WhenARowStoredBeforeTheOwedSetExistedStillListsObligations` against
+  `LetASagaCompleteWhenARowStoredBeforeTheOwedSetExistedOwesNothing` and
+  `LetASagaCompleteWhenARowStoredBeforeTheOwedSetExistedNeverCompensated`. Read an absent record as an
+  empty one and the first goes red, together with
+  `RefuseToMarkCompleted_WhenADeclaredStepsSagaOwesAnObligationFromAnEarlierEvent`. The fixture builds the
+  stored value by hand rather than round-tripping one, because current code always writes a value for
+  that record and so cannot produce the row being modelled — a round trip is the one test shape
+  structurally blind to this.
+- That an absent record stays distinguishable from an empty one through the serializer every durable
+  store persists through, in `AnAbsentOwedSetIsDistinguishableFromAnEmptyOneShould`. Initialize the
+  backing field to an empty collection — the shape this state's non-nullable collections use — and
+  `ReadAnAbsentCollectionBackAsNullRatherThanEmpty` goes red, because an absent value never invokes the
+  initializer and the field's own default survives.
+- C8, in `SagaDeclaredStepsShould`, through the coordinator and the in-memory store:
+  `DeclineTheDeliveryInTheCoordinator_WhenTheSagaIsStoppedAtAnUnresumableStep` asserts that no handler
+  runs and **the message identity is not retired** — retiring it is what makes a stuck saga permanent and
+  invisible. Its liveness partner `HandTheDeliveryToTheHandler_OnceTheStopHasBeenReleased` asserts the
+  identity IS retired afterwards, so a coordinator that declined everything would not satisfy both.
+- C9, in `SagaDeclaredStepsShould`:
+  `LetTheSagaBeCompleted_OnceAnOperatorHasEstablishedWhatTheStoppedStepDid` (clear `UnresumableStep`
+  instead of recording the establishment durably and it goes red),
+  `RefuseToEstablishAStepTheSagaDidNotStopAt`, and
+  `RefuseToEstablishAnythingOnASagaThatHasNotStopped`.
+- The compensation-failure seam, in `SagaCompensationShould`:
+  `ReportEachFailedUndoToTheHandler_WithItsStepNameAndCause` and
+  `StillReportTheUndoFailure_WhenTheHandlerHookItselfThrows`.
 - C7 against real stores, through the saga coordinator, each host a separate service provider:
   `SqlServerSagaDeclaredStepsCrashResumeShould` and `PostgresSagaDeclaredStepsCrashResumeShould` run
   `CompensateAStepThatRanAndWasNeverRecorded_AfterARestart` for a run that stopped after the step's
@@ -551,15 +758,21 @@ Unit arms in `SagaCompensationShould`, each with the mutation that reddens it:
 - **There is no save between undos.** The state is stored before each step (C7), when compensation
   starts (C5) and when the handler ends. A process that stops during compensation repeats the undos of
   that pass.
-- **A step that throws is not compensated.** It is known not to have completed, but it may have done
-  part of its work before it threw. Nothing undoes that part.
-- **A step that is still running cannot be told apart from one whose process stopped.** Two hosts that
-  load the same version are safe: each stores that a step is starting under the version it loaded, so
-  the second is refused before its step runs. But a delivery that arrives while another host is still
-  inside a step loads a state that records the step as starting, and compensates it (C7). The slow
-  host's next save is then refused, and work its step commits after the undo ran is not undone. Nothing
-  here holds a lease on the saga. Keep the transport's redelivery delay longer than the longest step,
-  and bound steps with `TimeoutSeconds`.
+- **A step that declares `SagaStepFailureEffect.None` and then fails after committing loses its undo.**
+  The declaration is the consumer's assertion that a throw from that step leaves nothing behind, and the
+  framework has no way to check it. Nothing undoes work committed by a step declared that way. The
+  default, `Unknown`, has no such hole: the undo runs (C4).
+- **A step that is still running in ANOTHER HOST cannot be told apart from one whose process stopped.**
+  Two hosts that load the same version are safe: each stores that a step is starting under the version it
+  loaded, so the second is refused before its step runs. But a delivery that arrives while another host
+  is still inside a step loads a state that records the step as starting, and compensates it (C7). The
+  slow host's next save is then refused, and **work its step commits after the undo ran is not undone**.
+  Nothing here holds a lease or fencing token on the saga row.
+  **This is not recovered by handler idempotency**, which covers re-execution; the failure here is an
+  effect that is never undone, and no consumer obligation recovers one. Keep the transport's redelivery
+  delay longer than the longest step, and bound steps with `TimeoutSeconds`. Closing it needs a fence the
+  step's own external calls carry, which is not available for a resource the consumer does not own.
+  **Documented UNVERIFIED: no conformance arm detects this interleaving.**
 - **Each declared step costs one store round trip.** Measured once through the coordinator on the
   test containers, forty sagas of three steps against forty that run none: about 7.5 ms per step on
   SQL Server and about 1.3 ms per step on PostgreSQL. One sequential run on one machine, not a
@@ -940,7 +1153,7 @@ between that read and the write (on PostgreSQL, the whole claiming transaction),
 hosts" is not zero skew: after a database failover the lease is judged on a different server's clock, so
 the bound is the database servers' own clock synchronization.
 
-**Evidence.** Each provider runs the shared claim kit (`SagaTimeoutStoreConformanceTestBase`) and the
+**Evidence.** Each provider runs the shared claim kit (`SagaTimeoutStoreConformanceTestKit`) and the
 durable kit (`SagaTimeoutDurableStoreConformanceTestBase`: holds, timer recovery, store-clock lease
 restart, stale-holder retirement, fresh-process durability, registration) against the real database:
 PostgreSQL and MongoDB containers, the Cosmos DB Linux emulator, LocalStack DynamoDB and the Firestore

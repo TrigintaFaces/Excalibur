@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Diagnostics.CodeAnalysis;
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -90,16 +90,16 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		return 1
 		""";
 
-	// Atomic lease CAS. Claim IFF the entry is absent, its status is Received, or its status is Processing
+	// Atomic lease CAS. Claim IFF the entry is absent, its status is Received/Failed, or its status is Processing
 	// but its lease has expired (reclaiming a dead processor). "now" comes from redis.call('TIME') (the
 	// SERVER clock) so competing app instances never decide expiry with a skewed local clock. The lease
-	// expiry is written into the entry JSON (LeaseExpiresAt, unix-ms) server-side via cjson, and that SAME
-	// server-resolved value is returned as the caller's ownership term (LeaseToken) — never recomputed in
-	// C#. Returns the term as a plain-decimal string (via string.format('%.0f', ...), never tostring(),
-	// which can fall back to scientific notation for large magnitudes) on claim/reclaim; false (-> a RESP
-	// Nil reply, i.e. RedisResult.IsNull) otherwise.
-	// KEYS[1] = entry key. ARGV[1] = new Processing entry JSON; ARGV[2] = lease ms; ARGV[3] = Received
-	// status; ARGV[4] = Processing status.
+	// expiry is appended to the prepared entry JSON (LeaseExpiresAt, unix-ms). Ownership is a separate
+	// fresh opaque identity: failed-entry readmission may have the SAME deadline as its predecessor.
+	// Expiry is formatted as plain decimal, never Lua's potentially scientific tostring(). The body is never re-encoded by
+	// CJSON: it inspects control fields only. Existing message data comes from an exact GET snapshot.
+	// Returns {1, term} = applied, {0} = denied, {2} = snapshot changed (re-read before retrying).
+	// ARGV[1] = prepared Processing JSON without LeaseExpiresAt; [2] = lease ms; [3..5] = status values;
+	// [6] = original GET value; [7] = 1 if absent; [8] = fresh identity; [9] = retry admission.
 	private const string LeaseClaimScript =
 		"""
 		local cur = redis.call('GET', KEYS[1])
@@ -109,17 +109,16 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		local received = tonumber(ARGV[3])
 		local processing = tonumber(ARGV[4])
 		local failed = tonumber(ARGV[5])
+		local retry = ARGV[9] == '1'
 		local claimable = false
-		local carried_retry = 0
 		if not cur then
-			claimable = true
+			claimable = not retry
 		else
 			local ok, doc = pcall(cjson.decode, cur)
 			if ok and doc then
 				local status = tonumber(doc.Status)
-				carried_retry = tonumber(doc.RetryCount) or 0
 				if status == received then
-					claimable = true
+					claimable = not retry
 				elseif status == failed then
 					claimable = true
 				elseif status == processing then
@@ -132,14 +131,17 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 				end
 			end
 		end
-		if not claimable then return false end
-		local ok2, newdoc = pcall(cjson.decode, ARGV[1])
-		if not ok2 or not newdoc then return false end
+		if not claimable then return {0} end
+		if cur then
+			if ARGV[7] == '1' or cur ~= ARGV[6] then return {2} end
+		elseif ARGV[7] ~= '1' then
+			return {2}
+		end
 		local expiresAt = now_ms + lease_ms
-		newdoc.LeaseExpiresAt = expiresAt
-		newdoc.RetryCount = carried_retry
-		redis.call('SET', KEYS[1], cjson.encode(newdoc))
-		return string.format('%.0f', expiresAt)
+		local expiry = string.format('%.0f', expiresAt)
+		local replacement = string.sub(ARGV[1], 1, -2) .. ',"LeaseExpiresAt":' .. expiry .. ',"LeaseToken":' .. cjson.encode(ARGV[8]) .. '}'
+		redis.call('SET', KEYS[1], replacement)
+		return {1, ARGV[8]}
 		""";
 
 	// Atomic finalize to Processed. NOT fenced by the term: the handler's effects happened whoever holds the
@@ -161,25 +163,22 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		return 1
 		""";
 
-	// Atomic lease-fenced transition to Failed. Same term fence as LeaseCompleteScript. The written
-	// document carries no LeaseExpiresAt field (the caller's ARGV[2] never sets one), so the lease term is
-	// cleared as a side effect of the CAS — a failed entry has no holder. Carries the current RetryCount
-	// forward incremented by one, since ARGV[2] was built without seeing the stored count.
-	// KEYS[1] = entry key. ARGV[1] = caller's term. ARGV[2] = new serialized Failed document.
-	// Returns 1 = recorded, 0 = stale term / missing.
+	// Atomic lease-fenced transition to Failed. The replacement is derived from the exact stored
+	// snapshot, preserving the message and incrementing that snapshot's RetryCount once. It carries no
+	// LeaseExpiresAt or LeaseToken, so an applied failure clears ownership. No expiry check: an unreclaimed holder may
+	// still record its failure. ARGV[1] = term; [2] = prepared Failed JSON; [3] = original GET value.
+	// ARGV[4] = Processing; [5] = compare count; [6] = acquired count. Tokens stay opaque strings.
+	// Returns 1 = applied, 0 = stale term / missing, 2 = snapshot changed (re-read before retrying).
 	private const string LeaseFailScript =
 		"""
 		local v = redis.call('GET', KEYS[1])
 		if not v then return 0 end
 		local ok, doc = pcall(cjson.decode, v)
 		if not ok or not doc then return 0 end
-		local exp = doc.LeaseExpiresAt
-		if exp == nil or exp == cjson.null then return 0 end
-		if string.format('%.0f', tonumber(exp)) ~= ARGV[1] then return 0 end
-		local ok2, newdoc = pcall(cjson.decode, ARGV[2])
-		if not ok2 or not newdoc then return 0 end
-		newdoc.RetryCount = (tonumber(doc.RetryCount) or 0) + 1
-		redis.call('SET', KEYS[1], cjson.encode(newdoc))
+		if tonumber(doc.Status) ~= tonumber(ARGV[4]) or doc.LeaseToken ~= ARGV[1] then return 0 end
+		if ARGV[5] == '1' and (tonumber(doc.RetryCount) or 0) ~= tonumber(ARGV[6]) then return 0 end
+		if v ~= ARGV[3] then return 2 end
+		redis.call('SET', KEYS[1], ARGV[2])
 		return 1
 		""";
 
@@ -237,6 +236,7 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		_logger = logger;
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		_tenantContext = tenantContext;
+		LogDeduplicationWindow();
 	}
 
 	/// <summary>
@@ -267,6 +267,38 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		ArgumentNullException.ThrowIfNull(tenantContext);
 		_tenantContext = tenantContext;
 		_database = connection.GetDatabase(_options.DatabaseId);
+		LogDeduplicationWindow();
+	}
+
+	/// <summary>
+	/// States the deduplication window once, at construction.
+	/// </summary>
+	/// <remarks>
+	/// The processed mark is what makes a redelivery a duplicate, so a mark that has EXPIRED cannot
+	/// suppress anything: a redelivery arriving after this window is indistinguishable from a first
+	/// delivery and the handler runs again, reporting success. Nothing reports the moment a mark expires,
+	/// which is why the window is disclosed at start-up instead — an operator who never chose this number
+	/// would otherwise discover it only from a handler that ran twice. The store is a singleton, so this
+	/// runs once per process and costs nothing per message.
+	/// </remarks>
+	private void LogDeduplicationWindow()
+	{
+		if (_options.DefaultTtlSeconds <= 0)
+		{
+			_logger.LogInformation(
+				"Redis inbox deduplication marks never expire (DefaultTtlSeconds = {Ttl}), so the duplicate "
+				+ "window is unbounded and marks accumulate until something removes them.",
+				_options.DefaultTtlSeconds);
+			return;
+		}
+
+		_logger.LogInformation(
+			"Redis inbox deduplication marks expire after {Window} (DefaultTtlSeconds = {Ttl}). A redelivery "
+			+ "arriving later than this re-runs the handler and reports success. Raise it above the longest "
+			+ "dead-letter replay, broker redrive or consumer-group offset reset you operate, or set 0 to "
+			+ "disable expiry.",
+			TimeSpan.FromSeconds(_options.DefaultTtlSeconds),
+			_options.DefaultTtlSeconds);
 	}
 
 	// The tenant to stamp on a written row. The ambient scope always binds a concrete term, so a written
@@ -509,41 +541,121 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		TimeSpan leaseDuration,
 		CancellationToken cancellationToken)
 	{
+		var acquired = await AcquireLeaseCoreAsync(messageId, handlerType, leaseDuration, null, default, cancellationToken)
+			.ConfigureAwait(false);
+		return acquired?.Token;
+	}
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken) =>
+		AcquireLeaseCoreAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken);
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseCoreAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken,
+		bool recovery = false)
+	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
-
-		var db = await GetDatabaseAsync().ConfigureAwait(false);
-		var key = GetKey(messageId, handlerType);
-
-		var entry = new InboxEntry
+		if (maxAttempts is { } ceiling)
 		{
-			MessageId = messageId,
-			HandlerType = handlerType,
-			MessageType = "Unknown",
-			Status = InboxStatus.Processing,
-			ReceivedAt = DateTimeOffset.UtcNow,
-		};
-
-		var result = await db.ScriptEvaluateAsync(
-			LeaseClaimScript,
-			[key],
-			[
-				SerializeEntry(entry),
-				(long)leaseDuration.TotalMilliseconds,
-				(int)InboxStatus.Received,
-				(int)InboxStatus.Processing,
-				(int)InboxStatus.Failed
-			]).ConfigureAwait(false);
-
-		if (result.IsNull)
-		{
-			_logger.LogDebug("Lease-claim denied (live lease or processed) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-			return null;
+			ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ceiling);
 		}
 
-		_logger.LogDebug("Lease-claimed inbox entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-		return new LeaseToken((string)result!);
+		cancellationToken.ThrowIfCancellationRequested();
+		var tenant = CurrentTenantScope;
+		var key = GetKey(tenant.TenantId, messageId, handlerType);
+		var db = await GetDatabaseAsync().ConfigureAwait(false);
+		// As with the document providers, uniqueness assumes independent GUID identities. Keeping
+		// identity separate also avoids reuse after a failed entry is deleted and recreated.
+		var ownership = Guid.NewGuid().ToString("N");
+
+		while (true)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			var snapshot = await db.StringGetAsync(key).ConfigureAwait(false);
+			cancellationToken.ThrowIfCancellationRequested();
+			var source = snapshot;
+			if (snapshot.IsNull)
+			{
+				if (maxAttempts.HasValue || recovery)
+				{
+					return null;
+				}
+
+				// The lease API receives no payload for a previously unseen key. Preserve its existing
+				// placeholder semantics, while stamping the tenant captured before the first await.
+				source = SerializeEntry(new InboxEntry
+				{
+					MessageId = messageId,
+					HandlerType = handlerType,
+					MessageType = "Unknown",
+					Status = InboxStatus.Processing,
+					ReceivedAt = DateTimeOffset.UtcNow,
+				}, tenant.TenantId);
+			}
+
+			byte[] replacement;
+			int retryCount;
+			using (var document = JsonDocument.Parse((byte[])source!))
+			{
+				retryCount = document.RootElement.TryGetProperty("RetryCount", out var count) && count.ValueKind != JsonValueKind.Null
+					? count.GetInt32() : 0;
+				if ((maxAttempts is { } maximum && retryCount >= maximum)
+					|| ((maxAttempts.HasValue || recovery) && document.RootElement.TryGetProperty("LastAttemptAt", out var lastAttempt)
+						&& lastAttempt.ValueKind != JsonValueKind.Null && lastAttempt.GetDateTimeOffset() >= lastAttemptBefore)
+					|| (recovery && ReadRecoveryDisposition(document.RootElement) != InboxRecoveryDisposition.None))
+				{
+					return null;
+				}
+
+				// Lua compares this exact snapshot before writing. Both eligibility and the returned
+				// count therefore belong to the successful atomic transition, not to a later read.
+				replacement = PatchLeaseDocument(document.RootElement);
+			}
+			cancellationToken.ThrowIfCancellationRequested();
+			var result = (RedisResult[])(await db.ScriptEvaluateAsync(
+				LeaseClaimScript,
+				[key],
+				[
+					replacement,
+					(long)leaseDuration.TotalMilliseconds,
+					(int)InboxStatus.Received,
+					(int)InboxStatus.Processing,
+					(int)InboxStatus.Failed,
+					snapshot.IsNull ? string.Empty : snapshot,
+					snapshot.IsNull ? 1 : 0,
+					ownership,
+					maxAttempts.HasValue || recovery ? 1 : 0,
+				]).ConfigureAwait(false))!;
+
+			switch ((long)result[0])
+			{
+				case 2:
+					// A competing mutation made this replacement obsolete. Rebuild from its current
+					// message; neither contention nor an ambiguous network failure is an admission denial.
+					continue;
+				case 0:
+					_logger.LogDebug("Lease-claim denied (live lease or processed) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+					return null;
+				case 1:
+					_logger.LogDebug("Lease-claimed inbox entry for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+					return new InboxRetryLease(new LeaseToken((string)result[1]!), retryCount);
+				default:
+					throw new InvalidOperationException("Redis returned an unknown inbox lease transition outcome.");
+			}
+		}
 	}
 
 	/// <inheritdoc/>
@@ -593,10 +705,36 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 	}
 
 	/// <inheritdoc/>
-	public async ValueTask<bool> FailAsync(
+	public ValueTask<bool> FailAsync(
 		string messageId,
 		string handlerType,
 		LeaseToken lease,
+		string errorMessage,
+		CancellationToken cancellationToken) =>
+		FailCoreAsync(messageId, handlerType, lease, null, errorMessage, cancellationToken);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+	{
+		if (nextAttemptAt is not null)
+		{
+			throw new NotSupportedException("Redis inbox retry admission uses the last-attempt floor and does not persist a per-entry retry schedule.");
+		}
+
+		return FailCoreAsync(messageId, handlerType, lease.Token, lease.RetryCount, errorMessage, cancellationToken);
+	}
+
+	private async ValueTask<bool> FailCoreAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		int? expectedRetryCount,
 		string errorMessage,
 		CancellationToken cancellationToken)
 	{
@@ -604,39 +742,67 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentNullException.ThrowIfNull(errorMessage);
 
+		cancellationToken.ThrowIfCancellationRequested();
+		if (string.IsNullOrEmpty(lease.Value))
+		{
+			return false;
+		}
+
+		var tenant = CurrentTenantScope;
+		var key = GetKey(tenant.TenantId, messageId, handlerType);
 		var db = await GetDatabaseAsync().ConfigureAwait(false);
-		var key = GetKey(messageId, handlerType);
 
-		var entry = new InboxEntry
+		while (true)
 		{
-			MessageId = messageId,
-			HandlerType = handlerType,
-			MessageType = "Unknown",
-			Status = InboxStatus.Failed,
-			LastError = errorMessage,
-			LastAttemptAt = DateTimeOffset.UtcNow,
-		};
+			cancellationToken.ThrowIfCancellationRequested();
+			var snapshot = await db.StringGetAsync(key).ConfigureAwait(false);
+			cancellationToken.ThrowIfCancellationRequested();
+			if (snapshot.IsNull)
+			{
+				_logger.LogDebug("Lease-fail refused (stale term or missing entry) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+				return false;
+			}
 
-		var result = (long)await db.ScriptEvaluateAsync(
-			LeaseFailScript,
-			[key],
-			[
-				lease.Value,
-				SerializeEntry(entry)
-			]).ConfigureAwait(false);
+			var replacement = snapshot;
+			using (var document = JsonDocument.Parse((byte[])snapshot!))
+			{
+				if (document.RootElement.GetProperty("Status").GetInt32() == (int)InboxStatus.Processing
+					&& document.RootElement.TryGetProperty("LeaseToken", out var ownership)
+					&& ownership.ValueKind == JsonValueKind.String
+					&& ownership.GetString() == lease.Value
+					&& (!expectedRetryCount.HasValue
+						|| (document.RootElement.TryGetProperty("RetryCount", out var count) && count.ValueKind != JsonValueKind.Null
+							? count.GetInt32() : 0) == expectedRetryCount.Value))
+				{
+					// Only prepare an increment for this holder. A stale caller must still be refused when
+					// its successor has exhausted the integer counter. Lua validates the term again atomically.
+					replacement = PatchLeaseDocument(document.RootElement, errorMessage);
+				}
+			}
 
-		var recorded = result == 1;
+			cancellationToken.ThrowIfCancellationRequested();
+			var result = (long)await db.ScriptEvaluateAsync(
+				LeaseFailScript,
+				[key],
+				[lease.Value, replacement, snapshot, (int)InboxStatus.Processing, expectedRetryCount.HasValue ? 1 : 0,
+					expectedRetryCount.GetValueOrDefault()]).ConfigureAwait(false);
+			if (result == 2)
+			{
+				continue;
+			}
 
-		if (recorded)
-		{
-			LogFailedEntry(_logger, messageId, handlerType, errorMessage, null);
+			var recorded = result == 1;
+			if (recorded)
+			{
+				LogFailedEntry(_logger, messageId, handlerType, errorMessage, null);
+			}
+			else
+			{
+				_logger.LogDebug("Lease-fail refused (stale term or missing entry) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
+			}
+
+			return recorded;
 		}
-		else
-		{
-			_logger.LogDebug("Lease-fail refused (stale term or missing entry) for message {MessageId} and handler {HandlerType}", messageId, handlerType);
-		}
-
-		return recorded;
 	}
 
 	/// <inheritdoc/>
@@ -799,6 +965,7 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		entry.LastError = errorMessage;
 		entry.RetryCount = retryCount;
 		entry.LastAttemptAt = DateTimeOffset.UtcNow;
+		entry.RecoveryDisposition = InboxRecoveryDisposition.None;
 
 		// Atomic guarded write: never downgrade a concurrently-finalized (Processed) entry to Failed. The
 		// script's own return code is what classifies the call -- 1 written, 0 refused as already
@@ -1092,15 +1259,54 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 		}
 	}
 
-	[UnconditionalSuppressMessage(
-		"AOT",
-		"IL3050:Using RequiresDynamicCode member in AOT",
-		Justification = "Inbox entries include dynamic metadata that requires runtime serialization.")]
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with RequiresUnreferencedCode may break with trimming",
-		Justification = "Inbox entries include dynamic metadata that requires runtime serialization.")]
-	private string SerializeEntry(InboxEntry entry)
+	// Copy JSON values without materializing arbitrary metadata or rounding numbers through CJSON.
+	// Every owned-field occurrence is omitted, including escaped aliases, then emitted once. Unknown
+	// fields, nested values and case-distinct names remain part of the persisted message.
+	private static byte[] PatchLeaseDocument(JsonElement document, string? errorMessage = null)
+	{
+		var failing = errorMessage is not null;
+		var retryCount = 0;
+		if (failing)
+		{
+			retryCount = document.TryGetProperty("RetryCount", out var retry) && retry.ValueKind != JsonValueKind.Null
+				? retry.GetInt32()
+				: 0;
+			retryCount = checked(retryCount + 1);
+		}
+
+		var buffer = new ArrayBufferWriter<byte>();
+		using (var writer = new Utf8JsonWriter(buffer))
+		{
+			writer.WriteStartObject();
+			foreach (var property in document.EnumerateObject())
+			{
+				if (property.NameEquals("Status") || property.NameEquals("LeaseExpiresAt") || property.NameEquals("LeaseToken")
+					|| property.NameEquals("RecoveryDisposition")
+					|| (failing && (property.NameEquals("RetryCount") || property.NameEquals("LastError")
+						|| property.NameEquals("LastAttemptAt"))))
+				{
+					continue;
+				}
+
+				property.WriteTo(writer);
+			}
+
+			writer.WriteNumber("Status", (int)(failing ? InboxStatus.Failed : InboxStatus.Processing));
+			writer.WriteNumber("RecoveryDisposition", (int)InboxRecoveryDisposition.None);
+			if (failing)
+			{
+				writer.WriteNumber("RetryCount", retryCount);
+				writer.WriteString("LastError", errorMessage);
+				writer.WriteString("LastAttemptAt", DateTimeOffset.UtcNow);
+			}
+
+			writer.WriteEndObject();
+		}
+
+		return buffer.WrittenSpan.ToArray();
+	}
+
+	private string SerializeEntry(InboxEntry entry, string? tenantId = null)
 	{
 		var document = new RedisInboxDocument
 		{
@@ -1112,42 +1318,26 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 			ReceivedAt = entry.ReceivedAt,
 			ProcessedAt = entry.ProcessedAt,
 			Status = (int)entry.Status,
+			RecoveryDisposition = (int)entry.RecoveryDisposition,
 			LastError = entry.LastError,
 			RetryCount = entry.RetryCount,
 			LastAttemptAt = entry.LastAttemptAt,
 			CorrelationId = entry.CorrelationId,
-			TenantId = StampTenant(),
+			TenantId = tenantId ?? StampTenant(),
 			Source = entry.Source
 		};
 
-		return JsonSerializer.Serialize(document);
+		return RedisInboxJson.Serialize(document);
 	}
 
-	[UnconditionalSuppressMessage(
-		"AOT",
-		"IL3050:Using RequiresDynamicCode member in AOT",
-		Justification = "Inbox entries include dynamic metadata that requires runtime deserialization.")]
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with RequiresUnreferencedCode may break with trimming",
-		Justification = "Inbox entries include dynamic metadata that requires runtime deserialization.")]
 	private static InboxEntry DeserializeEntry(string json) => DeserializeDocument(json).Entry;
 
 	/// <summary>
 	/// Deserializes an entry together with its lease term, which <see cref="InboxEntry"/> does not carry.
 	/// </summary>
-	[UnconditionalSuppressMessage(
-		"AOT",
-		"IL3050:Using RequiresDynamicCode member in AOT",
-		Justification = "Inbox entries include dynamic metadata that requires runtime deserialization.")]
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with RequiresUnreferencedCode may break with trimming",
-		Justification = "Inbox entries include dynamic metadata that requires runtime deserialization.")]
 	private static (InboxEntry Entry, long? LeaseExpiresAt) DeserializeDocument(string json)
 	{
-		var document = JsonSerializer.Deserialize<RedisInboxDocument>(json)
-					   ?? throw new InvalidOperationException("Failed to deserialize inbox entry.");
+		var document = RedisInboxJson.Deserialize(json);
 
 		var metadata = document.Metadata ?? new Dictionary<string, object>(StringComparer.Ordinal);
 
@@ -1161,6 +1351,7 @@ public sealed partial class RedisInboxStore : IInboxStore, IProcessingTrackingIn
 			ReceivedAt = document.ReceivedAt,
 			ProcessedAt = document.ProcessedAt,
 			Status = (InboxStatus)document.Status,
+			RecoveryDisposition = (InboxRecoveryDisposition)document.RecoveryDisposition,
 			LastError = document.LastError,
 			RetryCount = document.RetryCount,
 			LastAttemptAt = document.LastAttemptAt,
@@ -1294,6 +1485,7 @@ internal sealed class RedisInboxDocument
 	public DateTimeOffset ReceivedAt { get; set; }
 	public DateTimeOffset? ProcessedAt { get; set; }
 	public int Status { get; set; }
+	public int RecoveryDisposition { get; set; }
 	public string? LastError { get; set; }
 	public int RetryCount { get; set; }
 	public DateTimeOffset? LastAttemptAt { get; set; }

@@ -106,11 +106,13 @@ public static class KafkaTransportServiceCollectionExtensions
 		configure(builder);
 
 
-		// The adapter binds the UNNAMED KafkaCloudEventOptions, so this registers unnamed too.
-		// A transport that also copies values into these options registers that copy separately;
-		// where both apply, the later registration wins.
+		// Preserve the legacy unnamed callback and apply it to this endpoint's named options too.
+		// Core producer-option copies are registered later and keep their existing precedence.
 		if (builder.CloudEventsConfigure is not null)
 		{
+			_ = services.AddOptions<KafkaCloudEventOptions>(name)
+				.Configure(builder.CloudEventsConfigure)
+				.ValidateOnStart();
 			_ = services.AddOptions<KafkaCloudEventOptions>()
 				.Configure(builder.CloudEventsConfigure)
 				.ValidateOnStart();
@@ -301,7 +303,7 @@ public static class KafkaTransportServiceCollectionExtensions
 
 		// Register the Kafka consumer used by the transport subscriber/receiver, and the progress
 		// tracker its rebalance handlers and the receiver settle through.
-		RegisterConsumer(services, transportName);
+		RegisterConsumer(services, transportName, transportOptions);
 
 		// The bus is published keyed by transport name only (see the named registration above). An unkeyed
 		// registration by implementation type served nobody, and a container validated on build rejected it
@@ -328,9 +330,11 @@ public static class KafkaTransportServiceCollectionExtensions
 	/// </remarks>
 	/// <param name="services">The service collection to register into.</param>
 	/// <param name="transportName">The named transport whose options configure the consumer.</param>
-	private static void RegisterConsumer(IServiceCollection services, string transportName)
+	/// <param name="transportOptions">The configured topic mappings.</param>
+	private static void RegisterConsumer(IServiceCollection services, string transportName, KafkaTransportOptions transportOptions)
 	{
 		services.TryAddSingleton<KafkaPartitionProgress>();
+		services.TryAddSingleton(static _ => new DefaultConsumerProvenance());
 
 		// The subscriber resolves IConsumer<string, byte[]> from DI (see RegisterSubscriber); without this
 		// registration, resolving the keyed ITransportSubscriber throws because no consumer is registered.
@@ -338,6 +342,7 @@ public static class KafkaTransportServiceCollectionExtensions
 		// to false) so it consumes from a real broker.
 		services.TryAddSingleton<IConsumer<string, byte[]>>(sp =>
 		{
+			var provenance = sp.GetRequiredService<DefaultConsumerProvenance>();
 			var kafkaOptions = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(transportName);
 			var config = KafkaConsumerConfigBuilder.Build(kafkaOptions);
 
@@ -346,8 +351,33 @@ public static class KafkaTransportServiceCollectionExtensions
 			var builder = new ConsumerBuilder<string, byte[]>(config);
 			KafkaConsumerRebalance.Configure(builder, rebalanceLogger, sp.GetRequiredService<KafkaPartitionProgress>());
 
-			return builder.Build();
+			var consumer = builder.Build();
+			provenance.CreatedConsumer = consumer;
+			return consumer;
 		});
+
+		services.TryAddSingleton(sp =>
+		{
+			// Resolve the one raw registration first: container disposal then drains this session before
+			// disposing a factory-owned handle. There is deliberately no disposable forwarding alias.
+			var consumer = sp.GetRequiredService<IConsumer<string, byte[]>>();
+			var options = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(transportName);
+			var provenance = sp.GetRequiredService<DefaultConsumerProvenance>();
+			return new KafkaConsumerSession(
+				consumer,
+				sp.GetRequiredService<KafkaPartitionProgress>(),
+				KafkaTransportReceiveRegistration.ReceiveTopics(transportOptions, options.Topic),
+				transportOptions.ConsumerOptions?.GroupId ?? transportName,
+				sp.GetRequiredService<ILogger<KafkaConsumerSession>>(),
+				closeConsumer: ReferenceEquals(provenance.CreatedConsumer, consumer));
+		});
+	}
+
+	/// <summary>Records only the exact handle constructed by this provider's default transport factory.</summary>
+	private sealed class DefaultConsumerProvenance
+	{
+		// This is an identity witness, not an additional disposable owner or a native-service alias.
+		public object? CreatedConsumer { get; set; }
 	}
 
 	/// <summary>

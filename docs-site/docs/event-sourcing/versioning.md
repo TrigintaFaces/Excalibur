@@ -429,7 +429,7 @@ using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 using Excalibur.Domain.Model.ValueObjects;
 
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Order, Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;

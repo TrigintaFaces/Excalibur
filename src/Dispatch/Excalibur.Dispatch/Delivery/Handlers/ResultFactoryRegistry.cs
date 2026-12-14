@@ -1,78 +1,64 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
+using System.Collections.Frozen;
 
 using Excalibur.Dispatch.Routing;
 
 namespace Excalibur.Dispatch.Delivery.Handlers;
 
-/// <summary>
-/// Registry for AOT-compatible result factory methods.
-/// </summary>
-/// <remarks>
-/// <para>
-/// In AOT mode, <see cref="FinalDispatchHandler"/> cannot use <c>MakeGenericMethod</c>
-/// to create <c>MessageResult.Success&lt;T&gt;</c>. This registry provides pre-registered
-/// factory delegates for known result types.
-/// </para>
-/// <para>
-/// Factory registrations are populated at startup by source-generated
-/// <c>[ModuleInitializer]</c> code that calls <see cref="RegisterFactory{T}"/>.
-/// </para>
-/// </remarks>
+/// <summary>Registry of complete compiled response factories for callers without a local invocation record.</summary>
+/// <remarks>Full and lean factories share validation and are published together as one immutable contract.</remarks>
 public static partial class ResultFactoryRegistry
 {
-	private static readonly ConcurrentDictionary<Type, Func<object?, RoutingDecision?, object?, IAuthorizationResult?, MessageDisposition, IMessageResult>> _factories = new();
+    private static readonly ConcurrentDictionary<Type, InvocationResultContract> Contracts = new();
+    private static readonly Lock RegistrationLock = new();
+    private static volatile FrozenDictionary<Type, InvocationResultContract>? _frozenContracts;
 
-	private static readonly ConcurrentDictionary<Type, Func<object?, MessageDisposition, IMessageResult>> _leanFactories = new();
+    internal static bool IsCacheFrozen => _frozenContracts is not null;
 
-	/// <summary>
-	/// Registers a factory for creating <c>MessageResult.Success&lt;T&gt;</c> instances.
-	/// </summary>
-	/// <typeparam name="T">The result type.</typeparam>
-	/// <remarks>
-	/// Registers both the full factory (used when a routing, validation, or authorization result is
-	/// present) and the lean factory used by the plain dispatch path. One call covers both, so callers
-	/// and code generators never have to know which path a given dispatch will take.
-	/// </remarks>
-	public static void RegisterFactory<T>()
-	{
-		_factories.TryAdd(
-			typeof(T),
-			static (returnValue, routing, validation, auth, disposition) =>
-				MessageResult.Success<T>(
-					(T)returnValue!,
-					routing,
-					validation,
-					auth,
-					disposition));
+    /// <summary>Registers full and lean factories for the response type.</summary>
+    /// <typeparam name="T">The declared response type.</typeparam>
+    public static void RegisterFactory<T>()
+    {
+        lock (RegistrationLock)
+        {
+            if (Contracts.TryAdd(typeof(T), InvocationResultContract<T>.Instance) && _frozenContracts is not null)
+            {
+                _frozenContracts = Contracts.ToFrozenDictionary();
+            }
+        }
+    }
 
-		// Mirrors the reflective lean factory, including its null-becomes-default(T) behaviour.
-		_leanFactories.TryAdd(
-			typeof(T),
-			static (returnValue, disposition) =>
-				new SimpleSuccessMessageResultOfT<T>(
-					returnValue is null ? default : (T)returnValue,
-					disposition));
-	}
+    internal static InvocationResultContract? GetContract(Type resultType)
+    {
+        var frozen = _frozenContracts;
+        return (frozen is not null && frozen.TryGetValue(resultType, out var contract)) || Contracts.TryGetValue(resultType, out contract)
+            ? contract
+            : null;
+    }
 
-	/// <summary>
-	/// Gets a factory for creating MessageResult instances of the specified type.
-	/// </summary>
-	internal static Func<object?, RoutingDecision?, object?, IAuthorizationResult?, MessageDisposition, IMessageResult>? GetFactory(Type resultType)
-	{
-		return _factories.TryGetValue(resultType, out var factory) ? factory : null;
-	}
+    internal static Func<object?, RoutingDecision?, object?, IAuthorizationResult?, MessageDisposition, IMessageResult>? GetFactory(Type resultType) =>
+        GetContract(resultType) is { } contract ? contract.CreateResult : null;
 
-	/// <summary>
-	/// Gets a factory for creating lean success results of the specified type, used by the plain
-	/// dispatch path where no routing, validation, or authorization result is present.
-	/// </summary>
-	internal static Func<object?, MessageDisposition, IMessageResult>? GetLeanFactory(Type resultType)
-	{
-		return _leanFactories.TryGetValue(resultType, out var factory) ? factory : null;
-	}
+    internal static Func<object?, MessageDisposition, IMessageResult>? GetLeanFactory(Type resultType) =>
+        GetContract(resultType) is { } contract ? contract.CreateLeanResult : null;
+
+    internal static void FreezeCache()
+    {
+        lock (RegistrationLock)
+        {
+            _frozenContracts ??= Contracts.ToFrozenDictionary();
+        }
+    }
+
+    // The compatibility cache reset has never removed explicit RegisterFactory registrations.
+    internal static void ClearCache()
+    {
+        lock (RegistrationLock)
+        {
+            _frozenContracts = null;
+        }
+    }
 }

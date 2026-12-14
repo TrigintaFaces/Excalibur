@@ -152,7 +152,7 @@ public sealed class RabbitMqMetadataRoundTripShould : IAsyncDisposable
 		messages.ShouldNotBeEmpty();
 		var received = messages[0];
 
-		received.Id.ShouldBe("msg-001");
+		received.DeliveryId.ShouldBe("msg-001");
 		received.ContentType.ShouldBe("application/json");
 		received.MessageType.ShouldBe("OrderCreated");
 		received.CorrelationId.ShouldBe("corr-abc");
@@ -204,7 +204,7 @@ public sealed class RabbitMqMetadataRoundTripShould : IAsyncDisposable
 		var received = messages[0];
 
 		// With no MessageId, the receiver falls back to receipt handle
-		received.Id.ShouldNotBeNullOrWhiteSpace();
+		received.DeliveryId.ShouldNotBeNullOrWhiteSpace();
 		received.ContentType.ShouldBeNull();
 		received.MessageType.ShouldBeNull();
 		received.CorrelationId.ShouldBeNull();

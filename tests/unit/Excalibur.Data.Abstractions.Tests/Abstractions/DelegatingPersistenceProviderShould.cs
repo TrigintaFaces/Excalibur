@@ -84,14 +84,11 @@ public sealed class DelegatingPersistenceProviderShould : UnitTestBase, IAsyncDi
     [Fact]
     public async Task DelegateInitializeAsync_ToInnerProvider()
     {
-        // Arrange
-        var options = A.Fake<IPersistenceOptions>();
-
         // Act
-        await _sut.InitializeAsync(options, CancellationToken.None);
+        await _sut.InitializeAsync(CancellationToken.None);
 
         // Assert
-        A.CallTo(() => _innerProvider.InitializeAsync(options, A<CancellationToken>.Ignored))
+        A.CallTo(() => _innerProvider.InitializeAsync(A<CancellationToken>.Ignored))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -159,13 +156,11 @@ public sealed class DelegatingPersistenceProviderShould : UnitTestBase, IAsyncDi
     {
         // Arrange
         using var cts = new CancellationTokenSource();
-        var options = A.Fake<IPersistenceOptions>();
-
         // Act
-        await _sut.InitializeAsync(options, cts.Token);
+        await _sut.InitializeAsync(cts.Token);
 
         // Assert
-        A.CallTo(() => _innerProvider.InitializeAsync(options, cts.Token))
+        A.CallTo(() => _innerProvider.InitializeAsync(cts.Token))
             .MustHaveHappenedOnceExactly();
     }
 

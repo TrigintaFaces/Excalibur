@@ -44,15 +44,28 @@ only `002` is optional, and only if you never register key escrow.
 | `010_AddCertificatePayloadColumns.sql` | the erasure store | column changes only |
 | `011_AddErasureHandleOutcomes.sql` | the erasure store | column changes only: what the erasure established about each key handle |
 | `012_AddErasureSubjectSeal.sql` | the erasure store | `ErasureSubjectSeals`, and the `AbandonedAt` column on `ErasureMintedKeys`: the seal an erasure holds on a data subject while it destroys the subject's keys |
+| `013_AddKeyEscrowWrappedDataKey.sql` | key escrow | column changes only: the wrapped data key on `KeyEscrow` and `KeyEscrowWrap`. **Required if you applied `002` before this release** — see below |
 
 They make the `compliance` schema if it is absent, and every statement in every script is guarded, so
 the set is safe to re-run and safe to apply to a database that already holds some of the tables.
 
 ```sh
-for f in 001_*.sql 002_*.sql 003_*.sql 004_*.sql 005_*.sql 006_*.sql 007_*.sql 008_*.sql 009_*.sql 010_*.sql 011_*.sql; do
+for f in 001_*.sql 002_*.sql 003_*.sql 004_*.sql 005_*.sql 006_*.sql 007_*.sql 008_*.sql 009_*.sql 010_*.sql 011_*.sql 012_*.sql 013_*.sql; do
   sqlcmd -S server -d database -i "$f"
 done
 ```
+
+**`013` is required if you applied `002` before this release, and your next escrow write fails without
+it.** Every statement in `002` is guarded on the table existing, so re-running it against a database
+provisioned earlier adds no columns and reports success — the escrow store then writes to
+`WrappedKeyBlob` and the server reports an invalid column name. On a fresh database `002` already
+creates the columns and `013` is a no-op, so applying it is safe either way.
+
+Rows already written are unaffected if your key service exports key material: an absent wrapped key is
+their true reading and they keep recovering. **Rows written under a key service that only wraps — a cloud
+KMS or an HSM — were never recoverable and cannot be repaired**, because repairing one would require
+reading it, which is the operation that does not work. Re-escrow those keys from the keys themselves if
+you still hold them, and treat the existing rows as holding nothing.
 
 **`006` and `007` are required, not optional.** The erasure store will not start without
 `ErasureMintedKeys`: the erasure enumerates the key handles it destroys from that ledger rather than

@@ -459,10 +459,7 @@ public sealed class SubjectFieldCryptor
     private static byte[] SerializeEnvelope(EncryptedData envelope)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(envelope, EncryptionJsonContext.Default.EncryptedData);
-        var framed = new byte[EncryptedData.MagicBytes.Length + json.Length];
-        EncryptedData.MagicBytes.CopyTo(framed.AsSpan());
-        json.CopyTo(framed, EncryptedData.MagicBytes.Length);
-        return framed;
+        return EncryptedData.WrapEnvelope(json);
     }
 
     // Delegates to the public parser rather than keeping a second copy of the same read. Both decode the same

@@ -7,6 +7,7 @@ using System.Text;
 using Confluent.Kafka;
 
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Delivery.Registry;
 using Excalibur.Dispatch.Serialization;
 using Excalibur.Dispatch.Transport;
@@ -127,6 +128,7 @@ public sealed class KafkaInboundPumpIntegrationShould(KafkaContainerFixture fixt
 		var name = $"kafka-pump-{Guid.NewGuid():N}";
 		var services = new ServiceCollection().AddLogging();
 		_ = services.AddSingleton(probe);
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<Pay, PayHandler>();
 		_ = services.AddScoped<IActionHandler<Pay>, PayHandler>();
 		_ = services.AddDispatch(d => d.UseInbox());
 		_ = services.AddInMemoryInboxStore();

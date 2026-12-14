@@ -129,7 +129,7 @@ internal sealed partial class ServiceBusTransportSubscriber : ITransportSubscrib
 				return;
 			}
 
-			LogMessageReceived(received.Id, Source);
+			LogMessageReceived(received.DeliveryId, Source);
 
 			try
 			{
@@ -139,25 +139,25 @@ internal sealed partial class ServiceBusTransportSubscriber : ITransportSubscrib
 				{
 					case MessageAction.Acknowledge:
 						await args.CompleteMessageAsync(args.Message, args.CancellationToken).ConfigureAwait(false);
-						LogMessageAcknowledged(received.Id, Source);
+						LogMessageAcknowledged(received.DeliveryId, Source);
 						break;
 
 					case MessageAction.Reject:
 						await args.DeadLetterMessageAsync(args.Message, "Rejected by handler", cancellationToken: args.CancellationToken)
 							.ConfigureAwait(false);
-						LogMessageRejected(received.Id, Source);
+						LogMessageRejected(received.DeliveryId, Source);
 						break;
 
 					case MessageAction.Requeue:
 						await args.AbandonMessageAsync(args.Message, cancellationToken: args.CancellationToken)
 							.ConfigureAwait(false);
-						LogMessageRequeued(received.Id, Source);
+						LogMessageRequeued(received.DeliveryId, Source);
 						break;
 				}
 			}
 			catch (Exception ex)
 			{
-				LogError(received.Id, Source, ex);
+				LogError(received.DeliveryId, Source, ex);
 				// Abandon so the message becomes visible again for retry
 				await args.AbandonMessageAsync(args.Message, cancellationToken: args.CancellationToken)
 					.ConfigureAwait(false);
@@ -241,7 +241,7 @@ internal sealed partial class ServiceBusTransportSubscriber : ITransportSubscrib
 
 		return new TransportReceivedMessage
 		{
-			Id = sbMessage.MessageId,
+			DeliveryId = sbMessage.MessageId,
 			// Set by the sender and unchanged on redelivery, so it is the key a redelivery is recognised by.
 			MessageId = string.IsNullOrEmpty(sbMessage.MessageId) ? null : sbMessage.MessageId,
 			Body = sbMessage.Body.ToMemory(),

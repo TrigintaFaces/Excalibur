@@ -62,6 +62,48 @@ public sealed class ProjectionRecoveryPositionShould
 		view.ShouldBeNull("recovery must not write a row it cannot number: the live processor could never advance it");
 	}
 
+	/// <summary>
+	/// SAFETY. An aggregate with no events is left alone, which is what keeps the numbered path below from
+	/// ever meeting a fold it cannot number.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This arm pins a PRECONDITION rather than a feature, and the precondition is load-bearing twice
+	/// over. Recovery over a positioned store writes the highest position it folded; an aggregate with no
+	/// events folds nothing, so there is no position to write. Returning early is the only honest answer —
+	/// the row may legitimately hold another aggregate's contribution through the override hatch, so
+	/// replacing it with the initial state would destroy a fold this call never examined.
+	/// </para>
+	/// <para>
+	/// Together with <see cref="RefuseBeforeWritingWhenTheStoreReportsNoPosition"/> it establishes that a
+	/// positioned store always reaches the write with a number: either nothing was examined and we
+	/// returned here, or something was and the replay refused unless every examined event carried a
+	/// position. RED when the early return is removed: the empty fold then reaches the write and the row
+	/// is replaced by initial state, or the numbered write refuses a fold it cannot place.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task WriteNothingWhenTheAggregateHasNoEvents()
+	{
+		await using var provider = Compose(dropPositions: false);
+
+		// A row another writer positioned, which this recovery call must not touch.
+		var store = provider.GetRequiredService<IProjectionStore<CountView>>();
+		var positioned = (IPositionedProjectionStore<CountView>)store.GetService(typeof(IPositionedProjectionStore<CountView>))!;
+		var seeded = await positioned.UpsertAtPositionAsync(
+			AggregateId, new CountView { Count = 7 }, expectedPosition: null, newPosition: 42, CancellationToken.None);
+		seeded.Outcome.ShouldBe(ProjectionAdvanceOutcome.Applied);
+
+		await provider.GetRequiredService<IProjectionRecovery>()
+			.ReapplyAsync<CountView>(AggregateId, AggregateType, CancellationToken.None);
+
+		var (view, position) = await ReadRowAsync(provider);
+		view.ShouldNotBeNull().Count.ShouldBe(
+			7, "an aggregate with no events has nothing to contribute, so the stored fold must survive untouched");
+		position.ExpectedPositionOrNull.ShouldBe(
+			42, "the row must keep the position its writer established, or the next batch cannot advance it");
+	}
+
 	private static async Task<AppendResult> AppendTwoAsync(ServiceProvider provider)
 	{
 		var store = provider.GetRequiredService<InMemoryEventStore>();

@@ -661,7 +661,7 @@ public sealed partial class PostgresDataInventoryStore : IDataInventoryStore, ID
 				store_kind VARCHAR(64) NULL,
 				created_at TIMESTAMPTZ NOT NULL,
 				updated_at TIMESTAMPTZ NOT NULL,
-				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL,
+				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL DEFAULT '{TenantScope.UntenantedSentinel}',
 				PRIMARY KEY (table_name, field_name, tenant_id)
 			)";
 
@@ -680,7 +680,7 @@ public sealed partial class PostgresDataInventoryStore : IDataInventoryStore, ID
 				is_auto_discovered BOOLEAN NOT NULL DEFAULT TRUE,
 				created_at TIMESTAMPTZ NOT NULL,
 				updated_at TIMESTAMPTZ NOT NULL,
-				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL,
+				tenant_id VARCHAR(64) COLLATE ""C"" NOT NULL DEFAULT '{TenantScope.UntenantedSentinel}',
 				PRIMARY KEY (data_subject_id_hash, table_name, field_name, record_id, tenant_id)
 			)";
 

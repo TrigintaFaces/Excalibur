@@ -18,6 +18,14 @@ namespace Excalibur.Dispatch.Tests.Messaging;
 [Collection("PooledContextReuse")]
 public sealed class PooledContextReuseShould
 {
+	public PooledContextReuseShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ParentA, ParentAHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ParentB, ParentBHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ParentInline, ParentInlineHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Child, ChildHandler>();
+	}
+
 	[Fact]
 	public async Task Not_hand_a_continuation_that_outlived_its_message_the_next_messages_tenant()
 	{
@@ -54,7 +62,7 @@ public sealed class PooledContextReuseShould
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton(probe);
 		_ = services.AddTransient<ParentAHandler>();

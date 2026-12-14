@@ -26,8 +26,6 @@ internal sealed class ProjectionStoreOperations<TProjection> where TProjection :
     internal required Func<string, TProjection, long?, long, CancellationToken, Task<ProjectionAdvanceResult>> UpsertAtPositionAsync { get { VerifyBoundary(); return _upsertAtPositionAsync; } init => _upsertAtPositionAsync = value; }
     private Func<string, TProjection, long, CancellationToken, Task<ProjectionRefoldResult>> _refoldAtPositionAsync = null!;
     internal required Func<string, TProjection, long, CancellationToken, Task<ProjectionRefoldResult>> RefoldAtPositionAsync { get { VerifyBoundary(); return _refoldAtPositionAsync; } init => _refoldAtPositionAsync = value; }
-    private Func<string, TProjection, CancellationToken, Task> _upsertUnnumberedAsync = null!;
-    internal required Func<string, TProjection, CancellationToken, Task> UpsertUnnumberedAsync { get { VerifyBoundary(); return _upsertUnnumberedAsync; } init => _upsertUnnumberedAsync = value; }
     internal string? DestinationScope => ProjectionTenantValidation.Scope(CaptureBoundary(),
         (_store.GetService(typeof(IProjectionDestinationScope)) as IProjectionDestinationScope)?.Scope);
     internal async ValueTask<string?> GetDestinationScopeAsync(CancellationToken cancellationToken)
@@ -95,7 +93,6 @@ internal sealed class ProjectionStoreOperations<TProjection> where TProjection :
             GetWithPositionAsync = positioned is null ? MissingRead : positioned.GetWithPositionAsync,
             UpsertAtPositionAsync = positioned is null ? MissingAdvance : positioned.UpsertAtPositionAsync,
             RefoldAtPositionAsync = positioned is null ? MissingRefold : positioned.RefoldAtPositionAsync,
-            UpsertUnnumberedAsync = positioned is null ? store.UpsertAsync : positioned.UpsertUnnumberedAsync,
             IsPositioned = positioned is not null,
         };
     }
@@ -117,7 +114,6 @@ internal sealed class ProjectionStoreOperations<TProjection> where TProjection :
             GetWithPositionAsync = capability.GetWithPositionAsync,
             UpsertAtPositionAsync = capability.UpsertAtPositionAsync,
             RefoldAtPositionAsync = capability.RefoldAtPositionAsync,
-            UpsertUnnumberedAsync = capability.UpsertUnnumberedAsync,
             IsPositioned = true,
         }.WithCapacity(services);
     }
@@ -132,7 +128,6 @@ internal sealed class ProjectionStoreOperations<TProjection> where TProjection :
         var positionedRead = _getWithPositionAsync;
         var advance = _upsertAtPositionAsync;
         var refold = _refoldAtPositionAsync;
-        var unnumbered = _upsertUnnumberedAsync;
         _getByIdAsync = (id, token) => RunAsync(ProjectionCapacityKind.Read, ct => new ValueTask<TProjection?>(read(id, ct)), token);
         _getWithPositionAsync = (id, token) => RunAsync(ProjectionCapacityKind.Read,
             ct => new ValueTask<(TProjection? Projection, ProjectionPosition Position)>(positionedRead(id, ct)), token);
@@ -142,8 +137,6 @@ internal sealed class ProjectionStoreOperations<TProjection> where TProjection :
             ct => new ValueTask<ProjectionRefoldResult>(refold(id, value, position, ct)), token);
         _upsertAsync = (id, value, token) => RunAsync(ProjectionCapacityKind.Write,
             async ct => { await write(id, value, ct).ConfigureAwait(false); return true; }, token);
-        _upsertUnnumberedAsync = (id, value, token) => RunAsync(ProjectionCapacityKind.Write,
-            async ct => { await unnumbered(id, value, ct).ConfigureAwait(false); return true; }, token);
         return this;
 
         Task<TResult> RunAsync<TResult>(ProjectionCapacityKind kind, Func<CancellationToken, ValueTask<TResult>> operation, CancellationToken token) =>

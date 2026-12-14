@@ -290,7 +290,7 @@ public sealed class EveryReaderUpcastsShould
 		public ValueTask ResetPositionAsync(string viewName, CancellationToken cancellationToken) => default;
 	}
 
-	[MessageName("UpcastItem")]
+	[StreamName("UpcastItem")]
 	internal sealed class UpcastItem : AggregateRoot<string>
 	{
 		public UpcastItem() { }

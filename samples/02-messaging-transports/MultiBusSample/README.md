@@ -80,6 +80,13 @@ builder.Services.AddKafkaTransport("kafka", kafka =>
 
 ### Outbox and Inbox Pattern
 
+The Kafka pump and DLQ manager both use the exact name `"kafka"`. The sample sets the matching
+named `KafkaOptions.Topic` to `multibus-ping` for administrative reads of
+`multibus-ping.dead-letter`, with DLQ consumer group `dispatch-multibus-dlq`. The manager owns a
+private reader and nontransactional writer using that transport's named connection settings.
+If adding another Kafka transport, register its manager under that transport's name and use a
+different DLQ group when independent progress on the same broker and topic is needed.
+
 The sample uses the outbox and inbox patterns for reliable messaging:
 
 ```csharp

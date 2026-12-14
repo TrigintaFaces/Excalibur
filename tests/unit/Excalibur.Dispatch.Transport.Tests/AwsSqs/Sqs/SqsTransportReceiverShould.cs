@@ -74,7 +74,7 @@ public sealed class SqsTransportReceiverShould : IAsyncDisposable
 
 		// Assert
 		messages.Count.ShouldBe(1);
-		messages[0].Id.ShouldBe("sqs-msg-1");
+		messages[0].DeliveryId.ShouldBe("sqs-msg-1");
 		messages[0].ContentType.ShouldBe("text/plain");
 		messages[0].CorrelationId.ShouldBe("corr-1");
 		messages[0].DeliveryCount.ShouldBe(1);
@@ -179,7 +179,7 @@ public sealed class SqsTransportReceiverShould : IAsyncDisposable
 		// Arrange
 		var received = new TransportReceivedMessage
 		{
-			Id = "msg-no-handle",
+			DeliveryId = "msg-no-handle",
 			Body = Array.Empty<byte>(),
 			ProviderData = new Dictionary<string, object>(),
 		};
@@ -448,7 +448,7 @@ public sealed class SqsTransportReceiverShould : IAsyncDisposable
 	[InlineData("requeue", true)]
 	public async Task RejectInvalidReceiptWithoutNativeIo(string action, bool malformed)
 	{
-		var message = new TransportReceivedMessage { Id = "invalid-receipt" };
+		var message = new TransportReceivedMessage { DeliveryId = "invalid-receipt" };
 		if (malformed) message.ProviderData["sqs.receipt_handle"] = 123;
 
 		var thrown = await Should.ThrowAsync<TransportSettlementException>(() => Settle(message, action, CancellationToken.None));
@@ -498,7 +498,7 @@ public sealed class SqsTransportReceiverShould : IAsyncDisposable
 	private static TransportReceivedMessage CreateReceivedMessage(string id, string receiptHandle) =>
 		new()
 		{
-			Id = id,
+			DeliveryId = id,
 			Body = "test"u8.ToArray(),
 			ProviderData = new Dictionary<string, object>
 			{

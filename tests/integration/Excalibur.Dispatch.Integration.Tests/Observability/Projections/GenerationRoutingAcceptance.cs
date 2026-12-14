@@ -33,7 +33,7 @@ internal static class GenerationRoutingAcceptance
         (await checkpoints.AdvanceCheckpointAsync("stable", "A", first.BindingId, null, 100, token)).ShouldBe(CheckpointAdvanceOutcome.Advanced);
         (await generations.TrySetGenerationAsync("stable", "orders", null, "A", first.BindingId, 100, token)).ShouldBeTrue();
         var revision = (await generations.ReadGenerationAsync("stable", "orders", token))!.Revision;
-        var reader = new ProjectionGenerationReader<ConformanceProjection>(checkpoints, writer, "stable", "orders", ["A", "B"]);
+        var reader = new ProjectionGenerationReader<ConformanceProjection>(generations, writer, "stable", "orders", ["A", "B"]);
         var cutover = new ProjectionGenerationCutover(checkpoints, new FixedHead());
         var request = new ProjectionGenerationCutoverRequest
         {

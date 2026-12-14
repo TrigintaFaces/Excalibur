@@ -416,7 +416,7 @@ public sealed partial class MySqlPersistenceProvider : ISqlPersistenceProvider, 
 	}
 
 	/// <inheritdoc/>
-	public async Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	public async Task InitializeAsync(CancellationToken cancellationToken)
 	{
 		LogInitializingProvider(Name);
 

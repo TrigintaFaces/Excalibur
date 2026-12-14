@@ -1003,6 +1003,86 @@ public sealed class RetryMiddlewareShould
 	#region Mixed Exception and Result Failure Tests
 
 	[Fact]
+	[Trait("Pattern", "Regression")]
+	public async Task ReturnExactFinalFailedResultAfterEarlierRetryableException()
+	{
+		var options = new RetryOptions
+		{
+			MaxRetryAttempts = 1,
+			BaseDelay = TimeSpan.FromMilliseconds(1),
+			BackoffStrategy = BackoffStrategy.Constant,
+			UseJitter = false,
+		};
+		var middleware = CreateMiddleware(options);
+		var message = new FakeDispatchMessage();
+		var context = new FakeMessageContext();
+		var finalResult = MessageResult.Failed(new MessageProblemDetails
+		{
+			Type = "Error",
+			Title = "Final failed result",
+			Status = 503,
+		});
+		var attemptCount = 0;
+
+		ValueTask<IMessageResult> NextDelegate(IDispatchMessage msg, IMessageContext ctx, CancellationToken ct)
+		{
+			attemptCount++;
+			if (attemptCount == 1)
+			{
+				throw new TimeoutException("Earlier exception");
+			}
+
+			return new ValueTask<IMessageResult>(finalResult);
+		}
+
+		var result = await middleware.InvokeAsync(message, context, NextDelegate, CancellationToken.None).ConfigureAwait(false);
+
+		result.ShouldBeSameAs(finalResult);
+		attemptCount.ShouldBe(2);
+	}
+
+	[Fact]
+	[Trait("Pattern", "Regression")]
+	public async Task RethrowExactFinalExceptionAfterEarlierFailedResult()
+	{
+		var options = new RetryOptions
+		{
+			MaxRetryAttempts = 1,
+			BaseDelay = TimeSpan.FromMilliseconds(1),
+			BackoffStrategy = BackoffStrategy.Constant,
+			UseJitter = false,
+		};
+		var middleware = CreateMiddleware(options);
+		var message = new FakeDispatchMessage();
+		var context = new FakeMessageContext();
+		var finalException = new TimeoutException("Final exception");
+		var earlierResult = MessageResult.Failed(new MessageProblemDetails
+		{
+			Type = "Error",
+			Title = "Earlier failed result",
+			Status = 503,
+		});
+		var attemptCount = 0;
+
+		ValueTask<IMessageResult> NextDelegate(IDispatchMessage msg, IMessageContext ctx, CancellationToken ct)
+		{
+			attemptCount++;
+			if (attemptCount == 1)
+			{
+				return new ValueTask<IMessageResult>(earlierResult);
+			}
+
+			throw finalException;
+		}
+
+		var exception = await Should.ThrowAsync<TimeoutException>(
+			() => middleware.InvokeAsync(message, context, NextDelegate, CancellationToken.None).AsTask()).ConfigureAwait(false);
+
+		exception.ShouldBeSameAs(finalException);
+		attemptCount.ShouldBe(2);
+	}
+
+	[Fact]
 	public async Task HandleMixedExceptionsAndFailedResults()
 	{
 		// Arrange

@@ -330,7 +330,16 @@ public sealed class SchemaEvolutionHandlerBehaviorShould
 	public async Task ExecuteMigrationAsync_OnSeamFailure_ReportsFailureAndPersistsResult()
 	{
 		// Arrange — ensure critical-step failure path propagates to result.
-		var (ops, history, migrationHistory, inspection, aliasManager, options, logger) = CreateSeamFakes();
+		var (ops, history, migrationHistory, inspection, aliasManager, _, logger) = CreateSeamFakes();
+
+		// AutoBackup off: this arm's subject is the CreateIndex failure, and a backup step ahead of
+		// it would short-circuit the plan before CreateIndex ran. SchemaEvolutionHandlerAutoBackupShould
+		// owns the backup arms.
+		var options = Options.Create(new ElasticSearchProjectionManagementOptions
+		{
+			IndexPrefix = IndexPrefix,
+			SchemaEvolution = new SchemaEvolutionOptions { AllowBreakingChanges = false, AutoBackup = false },
+		});
 		A.CallTo(() => ops.EnsureMigrationIndexAsync(A<string>._, A<object?>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(new MigrationStepOutcome(Success: false, ErrorDetails: "cluster red")));
 		A.CallTo(() => history.EnsureHistoryIndexAsync(A<string>._, A<CancellationToken>._))
@@ -400,6 +409,88 @@ public sealed class SchemaEvolutionHandlerBehaviorShould
 		// Act + Assert
 		_ = await Should.ThrowAsync<ArgumentNullException>(
 			() => handler.PlanMigrationAsync(null!, CancellationToken.None));
+	}
+
+	/// <summary>
+	/// Every declared <see cref="StepOperationType"/> names an operation the handler performs. A member
+	/// the handler cannot honour reaches the <c>default</c> arm, throws
+	/// <see cref="NotSupportedException"/>, and lands in <see cref="SchemaMigrationResult.Errors"/>.
+	/// </summary>
+	/// <remarks>
+	/// RED-detects re-adding an advertised-but-unperformable member: declare one on the enum without a
+	/// handler arm and this fails naming it. Verified by adding a member and observing the failure.
+	/// </remarks>
+	[Fact]
+	public async Task ExecuteMigrationAsync_PerformsEveryDeclaredOperationType()
+	{
+		// Arrange
+		var operationTypes = Enum.GetValues<StepOperationType>();
+		operationTypes.ShouldNotBeEmpty();
+
+		var unperformed = new List<string>();
+
+		foreach (var operationType in operationTypes)
+		{
+			var (ops, history, migrationHistory, inspection, aliasManager, options, logger) = CreateSeamFakes();
+			A.CallTo(() => ops.EnsureMigrationIndexAsync(A<string>._, A<object?>._, A<CancellationToken>._))
+				.Returns(Task.FromResult(new MigrationStepOutcome(Success: true, ErrorDetails: null)));
+			A.CallTo(() => ops.MigrateAsync(A<string>._, A<string>._, A<object?>._, A<CancellationToken>._))
+				.Returns(Task.FromResult(new MigrationStepOutcome(Success: true, ErrorDetails: null)));
+			A.CallTo(() => aliasManager.GetAliasesAsync(A<string?>._, A<CancellationToken>._))
+				.Returns(Task.FromResult<IEnumerable<AliasDefinition>>([]));
+			A.CallTo(() => aliasManager.CreateAliasAsync(
+					A<string>._, A<IEnumerable<string>>._, A<System.Text.Json.JsonElement?>._, A<CancellationToken>._))
+				.Returns(Task.FromResult(true));
+			A.CallTo(() => aliasManager.UpdateAliasesAsync(A<IEnumerable<AliasOperation>>._, A<CancellationToken>._))
+				.Returns(Task.FromResult(true));
+			A.CallTo(() => inspection.CountDocumentsAsync(A<string>._, A<CancellationToken>._))
+				.Returns(Task.FromResult<long?>(0));
+			A.CallTo(() => migrationHistory.EnsureHistoryIndexAsync(A<string>._, A<CancellationToken>._))
+				.Returns(Task.FromResult(true));
+			A.CallTo(() => migrationHistory.WriteMigrationResultAsync(
+					A<string>._, A<string>._, A<MigrationHistoryRecord>._, A<CancellationToken>._))
+				.Returns(Task.FromResult(true));
+
+			using var handler = new SchemaEvolutionHandler(
+				ops, history, migrationHistory, inspection, aliasManager, options, logger);
+
+			// Every parameter any arm reads, so a failure can only be an absent arm.
+			var plan = new SchemaMigrationPlan
+			{
+				PlanId = $"plan-{operationType}",
+				ProjectionType = ProjectionType,
+				Strategy = MigrationStrategy.Reindex,
+				Steps =
+				[
+					new MigrationStep
+					{
+						StepNumber = 1,
+						Name = operationType.ToString(),
+						Description = $"Perform {operationType}",
+						OperationType = operationType,
+						Parameters = new Dictionary<string, object>(StringComparer.Ordinal)
+						{
+							["SourceIndex"] = SourceIndex,
+							["TargetIndex"] = TargetIndex,
+							["BackupIndex"] = "orders-backup",
+							["AliasName"] = "orders",
+						},
+					},
+				],
+			};
+
+			// Act
+			var result = await handler.ExecuteMigrationAsync(plan, CancellationToken.None);
+
+			if (result.Errors is not null || result.CompletedSteps.Any(step => !step.Success))
+			{
+				unperformed.Add($"{operationType}: {string.Join("; ", result.Errors ?? [])}");
+			}
+		}
+
+		// Assert
+		unperformed.ShouldBeEmpty(
+			"every declared StepOperationType must name an operation the handler performs");
 	}
 
 	private static (

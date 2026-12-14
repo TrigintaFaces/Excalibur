@@ -35,6 +35,12 @@ namespace Excalibur.Dispatch.Tests.ErrorHandling;
 [Trait("Component", "ErrorHandling")]
 public sealed class TypedExceptionHandlerWiringShould
 {
+	public TypedExceptionHandlerWiringShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, ProbeHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, ThrowingHandler>();
+	}
+
 	private const string RecoveredMarker = "recovered-by-typed-handler";
 
 	private sealed record ProbeAction : IDispatchAction;

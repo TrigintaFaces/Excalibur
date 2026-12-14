@@ -61,6 +61,12 @@ internal static class SagaEventId
 	/// <summary>Saga step skipped.</summary>
 	public const int SagaStepSkipped = 120105;
 
+	/// <summary>Saga step can be neither resumed nor undone, so the saga has stopped at it.</summary>
+	public const int SagaStepUnresumable = 120106;
+
+	/// <summary>An operator established what an unresumable step did, releasing the saga to be completed.</summary>
+	public const int SagaStepEffectEstablished = 120107;
+
 	// ========================================
 	// 121000-121099: Saga State Management
 	// ========================================

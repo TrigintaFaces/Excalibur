@@ -60,6 +60,7 @@ dotnet run
 ### 1. Event Sourcing (OrderAggregate)
 
 ```csharp
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
     // State derived from events

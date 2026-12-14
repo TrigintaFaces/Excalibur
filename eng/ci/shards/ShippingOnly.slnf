@@ -6,6 +6,7 @@
       "src\\Dispatch\\Excalibur.Dispatch.Analyzers\\Excalibur.Dispatch.Analyzers.csproj",
       "src\\Dispatch\\Excalibur.Dispatch.Caching\\Excalibur.Dispatch.Caching.csproj",
       "src\\Dispatch\\Excalibur.Dispatch.ClaimCheck.AwsS3\\Excalibur.Dispatch.ClaimCheck.AwsS3.csproj",
+      "src\\Dispatch\\Excalibur.Dispatch.CloudEvents\\Excalibur.Dispatch.CloudEvents.csproj",
       "src\\Dispatch\\Excalibur.Dispatch.ClaimCheck.GoogleCloudStorage\\Excalibur.Dispatch.ClaimCheck.GoogleCloudStorage.csproj",
       "src\\Dispatch\\Excalibur.Dispatch.Compat.MassTransit\\Excalibur.Dispatch.Compat.MassTransit.csproj",
       "src\\Dispatch\\Excalibur.Dispatch.Compat.MediatR\\Excalibur.Dispatch.Compat.MediatR.csproj",

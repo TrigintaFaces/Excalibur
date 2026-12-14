@@ -1,1 +1,2 @@
 #nullable enable
+*REMOVED*Excalibur.Data.DynamoDb.DynamoDbPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

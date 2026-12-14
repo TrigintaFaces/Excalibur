@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <WarningsNotAsErrors></WarningsNotAsErrors>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Testing.Conformance/Excalibur.Testing.Conformance.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.A3.Core/Excalibur.A3.Core.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.SqlServer/Excalibur.Data.SqlServer.csproj" />
+    <ProjectReference Include="../../../src/Excalibur/Excalibur.Data.Postgres/Excalibur.Data.Postgres.csproj" />
+    <Compile Include="../../integration/Excalibur.Dispatch.Integration.Tests/Authorization/ShippedActivityGroupSchema.cs" Link="ShippedActivityGroupSchema.cs" />
+    <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Data.SqlServer/Scripts/002_CreateActivityGroupSchema.sql" LogicalName="SqlServer.002_CreateActivityGroupSchema.sql" />
+    <EmbeddedResource Include="../../../src/Excalibur/Excalibur.Data.Postgres/Scripts/002_CreateActivityGroupSchema.sql" LogicalName="Postgres.002_CreateActivityGroupSchema.sql" />
+  </ItemGroup>
+</Project>

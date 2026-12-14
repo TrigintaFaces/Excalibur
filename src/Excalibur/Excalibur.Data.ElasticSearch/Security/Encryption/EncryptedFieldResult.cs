@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-
+using Excalibur.Compliance;
 
 namespace Excalibur.Data.ElasticSearch.Security;
 
@@ -81,6 +81,36 @@ public sealed class EncryptedFieldResult(
 	/// rejects any version it does not recognize, providing a safe forward-migration path for future envelope changes.
 	/// </value>
 	public string FormatVersion { get; } = formatVersion ?? throw new ArgumentNullException(nameof(formatVersion));
+
+	/// <summary>
+	/// Gets the data encryption key for this field, wrapped by the key service that holds the key named by
+	/// <see cref="KeyVersion"/>. Null when the field was encrypted directly with exported key material.
+	/// </summary>
+	/// <value>
+	/// The wrapped data encryption key, or <see langword="null"/> when <see cref="EncryptedValue"/> was
+	/// encrypted directly under key material the key service exported.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// <b>A caller that persists this result MUST persist this member with it.</b> A key service that only
+	/// wraps -- which is what a cloud KMS or an HSM offers, because it never exports key bytes -- holds no
+	/// material a reader can ask for a second time, so after the write the data encryption key exists in
+	/// exactly one place, and that place is this member. A stored field without it cannot be decrypted by
+	/// anything, including the process that wrote it.
+	/// </para>
+	/// <para>
+	/// Null is a legitimate value and is how the two key paths are told apart from the stored data rather
+	/// than from how the reader happens to be configured: a key service that exports material records no
+	/// wrapped key. Data written under either path therefore stays readable after the configuration changes.
+	/// </para>
+	/// <para>
+	/// All three of <see cref="WrappedDataKey.CiphertextBlob"/>, <see cref="WrappedDataKey.WrappingKeyId"/>
+	/// and <see cref="WrappedDataKey.Algorithm"/> are load-bearing. The identity resolves the key version
+	/// that performed the wrap rather than whichever is current at read time, so persisting the blob alone
+	/// unwraps against the wrong version once the key has rotated.
+	/// </para>
+	/// </remarks>
+	public WrappedDataKey? WrappedKey { get; init; }
 
 	/// <summary>
 	/// Gets the timestamp when the field was encrypted.

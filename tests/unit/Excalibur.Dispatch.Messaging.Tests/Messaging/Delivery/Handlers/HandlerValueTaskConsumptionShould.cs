@@ -15,6 +15,13 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 [Trait("Pattern", "Regression")]
 public sealed class HandlerValueTaskConsumptionShould
 {
+	public HandlerValueTaskConsumptionShould()
+	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<PrecompiledMessage, SourceBackedHandler>();
+		HandlerInvokerRegistry.RegisterInvoker<Handler, Message>(static (handler, message, _, token) => handler.HandleAsync(message, token));
+		HandlerInvokerRegistry.RegisterInvoker<GenericHandler, Message, object?>(static (handler, message, _, token) => handler.HandleAsync(message, token));
+	}
+
 	[Theory]
 	[InlineData(true, false, false)]
 	[InlineData(false, false, false)]
@@ -34,7 +41,7 @@ public sealed class HandlerValueTaskConsumptionShould
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddTransient<IActionHandler<PrecompiledMessage>, SourceBackedHandler>();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = (Dispatcher)provider.GetRequiredService<IDispatcher>();
 		var source = new ObservedSource();
@@ -81,7 +88,7 @@ public sealed class HandlerValueTaskConsumptionShould
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddTransient<IActionHandler<PrecompiledMessage>, SourceBackedHandler>();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = (Dispatcher)provider.GetRequiredService<IDispatcher>();
 		var source = new ObservedSource();

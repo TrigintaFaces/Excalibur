@@ -171,7 +171,7 @@ public sealed class MqttTransportConformanceTests
         // The condition under test: both really do carry the same correlation, and yet their delivery
         // identities differ. Equal ids here would mean the collision is back.
         Assert.All(received, m => Assert.Equal(SharedCorrelation, m.CorrelationId));
-        Assert.NotEqual(received[0].Id, received[1].Id);
+        Assert.NotEqual(received[0].DeliveryId, received[1].DeliveryId);
 
         // LIVENESS as well as safety: BOTH settle. With the defect the second acknowledgement had no handle
         // left to find, so an arm that acknowledged only one would pass against it.
@@ -268,7 +268,7 @@ public sealed class MqttTransportConformanceTests
         // The condition under test: both really do carry the same correlation, and yet their delivery
         // identities differ. Equal ids here would mean the collision is back.
         Assert.All(received, m => Assert.Equal(SharedCorrelation, m.CorrelationId));
-        Assert.NotEqual(received[0].Id, received[1].Id);
+        Assert.NotEqual(received[0].DeliveryId, received[1].DeliveryId);
 
         // LIVENESS as well as safety: BOTH settle, each completing its own PUBREL/PUBCOMP exchange. With the
         // defect the second acknowledgement had no handle left to find, so an arm that settled only one

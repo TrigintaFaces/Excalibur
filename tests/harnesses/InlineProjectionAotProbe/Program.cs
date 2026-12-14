@@ -242,7 +242,7 @@ internal sealed class ProbeSnapshotManager : ISnapshotManager
 [MessageName("InlineProbe.Added")]
 public sealed record Added(int Amount) : DomainEvent;
 public sealed class ReadModel { public int Count { get; set; } }
-[MessageName("Counter")]
+[StreamName("Counter")]
 public sealed class Counter(Guid id) : AggregateRoot<Guid>(id)
 {
     public int Total { get; private set; }

@@ -111,7 +111,7 @@ public sealed class DynamoDbOutboxStreamsSubscriptionShardRotationShould
 	[Fact]
 	public async Task OpenALaterDiscoveredShardAtTrimHorizon_EvenWhenStartingFromNow()
 	{
-		var harness = new Harness { StartPosition = ChangeFeedStartPosition.Now };
+		var harness = new Harness { Position = ChangeFeedPosition.Now };
 		harness.AddShard(First);
 
 		await using var subscription = harness.Build();
@@ -252,7 +252,7 @@ public sealed class DynamoDbOutboxStreamsSubscriptionShardRotationShould
 
 		public StreamStatus StreamStatus { get; init; } = StreamStatus.ENABLED;
 
-		public ChangeFeedStartPosition StartPosition { get; init; } = ChangeFeedStartPosition.Beginning;
+		public ChangeFeedPosition Position { get; init; } = ChangeFeedPosition.Beginning;
 
 		public void AddShard(string shardId)
 		{
@@ -312,7 +312,7 @@ public sealed class DynamoDbOutboxStreamsSubscriptionShardRotationShould
 			var options = A.Fake<IChangeFeedOptions>();
 			A.CallTo(() => options.PollingInterval).Returns(TimeSpan.FromMilliseconds(1));
 			A.CallTo(() => options.MaxBatchSize).Returns(100);
-			A.CallTo(() => options.StartPosition).Returns(StartPosition);
+			A.CallTo(() => options.Position).Returns(Position);
 
 			return new DynamoDbOutboxStreamsSubscription(
 				_client, _streams, new DynamoDbOutboxOptions(), options, NullLogger.Instance);

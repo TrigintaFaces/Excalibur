@@ -12,8 +12,9 @@ namespace EventUpcasting.Upgraders;
 // ============================================================
 // Event Upgraders (V1 -> V2 -> V3)
 // ============================================================
-// These upgraders transform old event versions to new ones.
-// The EventVersionManager finds optimal upgrade paths automatically.
+// These upcasters transform old event versions to new ones.
+// Register them with AddUpcastingPipeline; the pipeline resolves the
+// shortest chain of upcasters between two versions automatically.
 //
 // Upgrade chain:
 // UserCreatedV1 -> UserCreatedV2 -> UserCreatedV3
@@ -225,8 +226,9 @@ public sealed partial class UserAddressChangedV2ToV3Upgrader : IMessageUpcaster<
 /// Direct upgrade from V1 to V3 (skipping V2).
 /// </summary>
 /// <remarks>
-/// The EventVersionManager uses BFS to find the shortest path.
-/// This upgrader provides a direct V1->V3 path, avoiding the V1->V2->V3 chain.
+/// The upcasting pipeline resolves the shortest chain between two versions.
+/// This upcaster provides a direct V1->V3 path, so it is preferred over the
+/// two-step V1->V2->V3 chain.
 /// Benefits:
 /// - Fewer transformations (1 instead of 2)
 /// - Better performance for old events

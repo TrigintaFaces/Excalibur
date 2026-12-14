@@ -82,6 +82,7 @@ public class PipelineComparisonBenchmarks
 				options.UseLightMode = true;
 			});
 		});
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<PipelineTestCommand, PipelineTestCommandHandler>();
 		_ = dispatchServices.AddTransient<IActionHandler<PipelineTestCommand>, PipelineTestCommandHandler>();
 
 		// Register 3 middleware behaviors (logging, validation, timing)

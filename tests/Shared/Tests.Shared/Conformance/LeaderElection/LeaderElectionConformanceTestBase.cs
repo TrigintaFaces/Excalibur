@@ -453,6 +453,133 @@ public abstract class LeaderElectionConformanceTestBase : IAsyncLifetime
 
 	#endregion ConcurrentContention Tests
 
+	#region Health Reporting Tests
+
+	// These arms exist because this base contained NO occurrence of "health" while
+	// IHealthBasedLeaderElection had five implementations, three of which had diverged
+	// behaviourally without anything noticing. The substitution property had no mechanism here.
+	//
+	// WHAT THESE ARMS CAN AND CANNOT ASSERT. The providers legitimately differ on what a health
+	// report DOES: a candidate that never started gets a durable row on the relational providers
+	// (health is keyed by candidate, not by leadership) and has nowhere to put one in memory. So the
+	// base cannot assert a single outcome per state without forcing one provider to lie. What it
+	// asserts instead are the properties that hold for EVERY implementation, which is exactly what a
+	// conformance base is for.
+	//
+	// The gate on each arm is a TYPE TEST against the real object, never a declared bool. A provider
+	// that genuinely implements IHealthBasedLeaderElection therefore cannot opt out, and a provider
+	// that does not implement it cannot be mis-declared as supporting health. That removes the
+	// mis-declaration failure a `SupportsHealth => true/false` override would reintroduce.
+
+	/// <summary>
+	/// A health report never reports <see cref="HealthUpdateOutcome.Unknown"/>, in any lifecycle state.
+	/// </summary>
+	/// <remarks>
+	/// Unknown is the zero value and exists so that a default-constructed or lazily-mocked result cannot
+	/// read as success. No real provider may ever produce it: doing so means a code path returned without
+	/// deciding what it did. This is the arm that catches a refusal path added later with no outcome
+	/// assigned, which is the defect the enum was introduced to make impossible to ship silently.
+	/// </remarks>
+	[Fact]
+	public async Task UpdateHealth_NeverReportsUnknown_InAnyLifecycleState()
+	{
+		if (Election is not IHealthBasedLeaderElection health) { return; }
+
+		// Never started.
+		var beforeStart = await health.UpdateHealthAsync(true, null, CancellationToken.None).ConfigureAwait(false);
+		beforeStart.ShouldNotBe(HealthUpdateOutcome.Unknown,
+			"a never-started candidate must still report what the call did, not the default");
+
+		// Started.
+		await Election.StartAsync(CancellationToken.None).ConfigureAwait(false);
+		var afterStart = await health.UpdateHealthAsync(true, null, CancellationToken.None).ConfigureAwait(false);
+		afterStart.ShouldNotBe(HealthUpdateOutcome.Unknown, "a running candidate must report what the call did");
+
+		// Stopped.
+		await Election.StopAsync(CancellationToken.None).ConfigureAwait(false);
+		var afterStop = await health.UpdateHealthAsync(true, null, CancellationToken.None).ConfigureAwait(false);
+		afterStop.ShouldNotBe(HealthUpdateOutcome.Unknown, "a stopped candidate must report what the call did");
+	}
+
+	/// <summary>
+	/// When a provider reports <see cref="HealthUpdateOutcome.Applied"/>, the report is observable.
+	/// </summary>
+	/// <remarks>
+	/// The LIVENESS half of the outcome contract, and the arm that fails when a provider returns Applied
+	/// without publishing anything. Asserting only that refusals are reported would be satisfied by a
+	/// provider that refuses everything; this is what makes Applied mean something. Scoped to the
+	/// candidates a provider can observe, which is what GetCandidateHealthAsync promises — so a provider
+	/// that answers NotLeader is not held to it, because on that provider the report genuinely was not
+	/// published.
+	/// </para>
+	/// <para>
+	/// IT ASSERTS THE REPORT'S OWN METADATA, not that the candidate is present, and the first version of
+	/// this arm got that wrong. Asserting presence is a PROXY: a candidate is already in the health map
+	/// after StartAsync on at least one provider, so "this candidate is observable" is true whether or not
+	/// the report published anything. Measured — a mutant returning Applied while skipping the write
+	/// PASSED that version. A value only this call could have produced is the requirement; presence is
+	/// merely correlated with it.
+	/// </para>
+	/// <para>
+	/// The mutant that reddens this arm: return Applied from the publishing path without performing the
+	/// write. Re-run it before trusting this comment.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task UpdateHealth_AppliedMeansTheReportIsObservable()
+	{
+		if (Election is not IHealthBasedLeaderElection health) { return; }
+
+		// A value only THIS call could have produced, so presence-from-StartAsync cannot satisfy the arm.
+		var probe = $"probe-{Guid.NewGuid():N}";
+		var metadata = new Dictionary<string, string>(StringComparer.Ordinal) { ["conformance_probe"] = probe };
+
+		await Election.StartAsync(CancellationToken.None).ConfigureAwait(false);
+		var outcome = await health.UpdateHealthAsync(true, metadata, CancellationToken.None).ConfigureAwait(false);
+
+		if (outcome != HealthUpdateOutcome.Applied) { return; }
+
+		var candidates = await health.GetCandidateHealthAsync(CancellationToken.None).ConfigureAwait(false);
+		var mine = candidates.SingleOrDefault(
+			candidate => string.Equals(candidate.CandidateId, Election.CandidateId, StringComparison.Ordinal));
+		mine.ShouldNotBeNull("Applied means the report was published, so this candidate must be observable");
+		mine.Metadata.ShouldNotBeNull("a published report carries the metadata it was given");
+		mine.Metadata!.ShouldContainKeyAndValue("conformance_probe", probe,
+			"Applied must mean THIS report was published, not merely that the candidate is known");
+	}
+
+	/// <summary>
+	/// A disposed election throws <see cref="ObjectDisposedException"/> from a health report.
+	/// </summary>
+	/// <remarks>
+	/// Every implementation must agree here, and one did not: the in-memory provider returned success
+	/// after disposal because its disposed check sat below a producer gate that disposal itself seals, so
+	/// the call never reached a disposed check at all. That provider is the one a consumer reaches for to
+	/// test their own probe loop, so a loop written as <c>catch (ObjectDisposedException) { break; }</c>
+	/// had an unreachable exit arm and spun after disposal while their own test passed. The arm runs
+	/// against a second instance so the fixture's own disposal is unaffected.
+	/// </remarks>
+	[Fact]
+	public async Task UpdateHealth_ThrowsObjectDisposed_AfterDisposal()
+	{
+		if (Election is not IHealthBasedLeaderElection) { return; }
+
+		var competitor = await CreateCompetingElectionAsync().ConfigureAwait(false);
+		if (competitor is not IHealthBasedLeaderElection competingHealth)
+		{
+			await competitor.DisposeAsync().ConfigureAwait(false);
+			return;
+		}
+
+		await competitor.DisposeAsync().ConfigureAwait(false);
+
+		_ = await Should.ThrowAsync<ObjectDisposedException>(
+			async () => await competingHealth.UpdateHealthAsync(true, null, CancellationToken.None).ConfigureAwait(false))
+			.ConfigureAwait(false);
+	}
+
+	#endregion Health Reporting Tests
+
 	#region Helper Methods
 
 	/// <summary>

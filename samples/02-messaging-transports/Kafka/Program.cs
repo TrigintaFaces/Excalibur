@@ -126,7 +126,9 @@ builder.Services.AddCloudEventsForKafka();
 
 // Deliver received records to the handlers. The pump refuses to start without a dead-letter destination,
 // because a record that fails for good would otherwise be lost.
-builder.Services.AddKafkaDeadLetterQueue("kafka");
+// MapTopic routes messages; the matching named Topic selects the DLQ's administrative source.
+builder.Services.Configure<KafkaOptions>("kafka", options => options.Topic = "sensor-readings");
+builder.Services.AddKafkaDeadLetterQueue("kafka", options => options.ConsumerGroupId = "dispatch-sensor-dlq");
 builder.Services.AddTransportInboundPump("kafka", consumer => consumer.MaxConcurrentMessages = 4);
 
 // ============================================================

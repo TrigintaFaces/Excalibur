@@ -135,7 +135,7 @@ public sealed class GetCustomerOrdersQuery : QueryBase<IReadOnlyList<OrderSummar
 |---------|-------------|
 | **Correlation ID** | Tracks a command across services via `CorrelationId` |
 | **Tenant isolation** | `TenantId` scopes data access in multi-tenant systems |
-| **Transaction control** | Configure `TransactionBehavior`, `TransactionIsolation`, `TransactionTimeout` per command |
+| **Transaction control** | Declare `[Transaction(IsolationLevel = …, TimeoutSeconds = …, ScopeOption = …)]` on the command type |
 | **Activity tracing** | Auto-generates `ActivityName`, `ActivityDisplayName` for OpenTelemetry |
 | **Message identity** | Every command gets a unique `Id` (UUID) and typed `MessageType` |
 
@@ -376,9 +376,15 @@ var builder = WebApplication.CreateBuilder(args);
 var connectionString = builder.Configuration.GetConnectionString("OrderDb")
     ?? "Server=(localdb)\\MSSQLLocalDB;Database=OrderSystem;Trusted_Connection=true;";
 
-// 1. Dispatch (handlers auto-discovered + A3 authorization middleware)
+// 1. Dispatch — name your handlers, then add the A3 authorization middleware.
+//
+// AddDispatch(Action) registers exactly what the block names and scans nothing on its own, so
+// omitting the handler call here would start the app with nothing to handle your commands and
+// every request in Step 7 would fail. AddDiscoveredHandlers() is source-generated at compile
+// time — no reflection, and it keeps this composition publishable with trimming and Native AOT.
 builder.Services.AddDispatch(dispatch =>
 {
+    dispatch.AddDiscoveredHandlers();
     dispatch.AddExcaliburAuthorization();
 });
 

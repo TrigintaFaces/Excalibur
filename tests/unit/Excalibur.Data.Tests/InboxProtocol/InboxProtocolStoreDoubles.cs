@@ -67,6 +67,22 @@ internal sealed class ClaimOnlyStore : ProtocolRecordingStore, IClaimableInboxSt
 internal sealed class LeaseDeclaringStore(bool effectivelyLeased)
 	: ProtocolRecordingStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreCapabilities
 {
+	public ValueTask<InboxRetryLease?> TryAcquireRecoveryLeaseAsync(string messageId, string handlerType,
+		TimeSpan leaseDuration, DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+		throw new NotSupportedException("This fixture tests ordinary admission, not background recovery.");
+
+	public ValueTask<bool> RecordRecoveryDispositionAsync(string messageId, string handlerType, InboxRetryLease lease,
+		InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken) =>
+		throw new NotSupportedException("This fixture tests ordinary admission, not background recovery.");
+
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(string messageId, string handlerType,
+		TimeSpan leaseDuration, int maxAttempts, DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+		throw new NotSupportedException("This fixture models ordinary lease operations only; retry arms must use a retry-capable fixture.");
+
+	public ValueTask<bool> FailRetryAsync(string messageId, string handlerType, InboxRetryLease lease,
+		string errorMessage, DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken) =>
+		throw new NotSupportedException("This fixture models ordinary lease operations only; retry arms must use a retry-capable fixture.");
+
 	public bool SupportsClaim => true;
 
 	public bool SupportsLeasedClaim { get; } = effectivelyLeased;

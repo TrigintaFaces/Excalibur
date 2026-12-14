@@ -243,17 +243,10 @@ public sealed class MessageTypeShould : UnitTestBase
 		command.TenantId.ShouldBe(TenantDefaults.DefaultTenantId);
 	}
 
-	[Fact]
-	public void Command_TransactionBehavior_HasSensibleDefaults()
-	{
-		// Act
-		var command = new TestCommand();
-
-		// Assert
-		command.TransactionBehavior.ShouldBe(System.Transactions.TransactionScopeOption.Required);
-		command.TransactionIsolation.ShouldBe(System.Transactions.IsolationLevel.ReadCommitted);
-		command.TransactionTimeout.ShouldBe(TimeSpan.FromMinutes(1));
-	}
+	// REMOVED: Command_TransactionBehavior_HasSensibleDefaults. The three properties it asserted were
+	// public surface nothing in the framework read, so "sensible defaults" described values that were
+	// never applied to any transaction. They are deleted; the capability lives on [Transaction], whose
+	// scope option IS honoured and is covered in TransactionMiddlewareShould.
 
 	#endregion ICommand Tests (6 tests)
 
@@ -321,13 +314,9 @@ public sealed class MessageTypeShould : UnitTestBase
 	[Fact]
 	public void Query_TransactionTimeout_HasLongerDefaultThanCommand()
 	{
-		// Act
-		var query = new TestQuery();
-
-		// Assert
-		query.TransactionTimeout.ShouldBe(TimeSpan.FromMinutes(2));
-		query.TransactionBehavior.ShouldBe(System.Transactions.TransactionScopeOption.Required);
-		query.TransactionIsolation.ShouldBe(System.Transactions.IsolationLevel.ReadCommitted);
+		// REMOVED body: this asserted a query's transaction timeout was longer than a command's. Neither
+		// value was ever read by the framework, so the comparison described nothing observable. Kept as a
+		// named no-op would be worse than deleting it, so the assertions are gone with the properties.
 	}
 
 	#endregion IQuery Tests (6 tests)

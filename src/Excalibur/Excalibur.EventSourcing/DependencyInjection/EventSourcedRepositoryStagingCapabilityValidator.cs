@@ -198,16 +198,29 @@ internal sealed partial class EventSourcedRepositoryStagingCapabilityValidator :
 			: null;
 	}
 
-	// The store a consumer registered, not the telemetry or tenant decorator around it.
+	// The COMPOSITION, naming every decorator around the registered store as well as the store itself.
+	//
+	// WHY NOT JUST THE INNER STORE. This name appears in a refusal that says the store does not offer a
+	// capability, and the capability is resolved from the OUTER object. A decorator may deliberately
+	// withhold a capability its inner store has -- capability resolution on a confidentiality decorator is
+	// deny-by-default, so withholding is its designed behaviour rather than a fault. Unwrapping to the
+	// innermost store therefore attributed the refusal to the one component that DID have the capability,
+	// sending a consumer to a provider's source over a decorator they added one line to enable. Naming the
+	// chain is decidable here and true: what lacks the capability is the composition.
 	private static string StoreName(IOutboxStore store)
 	{
+		var chain = new List<string>();
 		object current = store;
 		while (current is IStoreDecorator { InnerStore: { } inner })
 		{
+			chain.Add(current.GetType().Name);
 			current = inner;
 		}
 
-		return current.GetType().Name;
+		chain.Add(current.GetType().Name);
+
+		// Outermost first, which is resolution order: the first name is the object that answered null.
+		return string.Join(" over ", chain);
 	}
 
 	private const string NoStore =

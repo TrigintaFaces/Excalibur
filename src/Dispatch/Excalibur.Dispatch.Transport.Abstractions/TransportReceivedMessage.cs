@@ -15,31 +15,35 @@ namespace Excalibur.Dispatch.Transport;
 public sealed class TransportReceivedMessage
 {
 	/// <summary>
-	/// Gets or sets an identifier for this received message, for correlation and diagnostics.
+	/// Gets or sets an identifier for THIS DELIVERY, for correlating a log line or a trace with it.
 	/// </summary>
 	/// <value>
 	/// The producer's own identifier when the message carried one, otherwise a provider-supplied value
-	/// that is distinct per broker record.
+	/// that is distinct per delivery.
 	/// </value>
 	/// <remarks>
 	/// <para>
-	/// <b>Guarantee:</b> two distinct messages never receive the same value <b>within one receiver
-	/// instance</b>. A provider populates it from the producer's identifier where the wire carries one, and
-	/// otherwise from something distinct per broker record — an append position, a receipt, a delivery tag.
+	/// <b>It names a delivery, not a message, and it is NOT a deduplication key.</b> Two redeliveries of
+	/// one message have two distinct values here, and two concurrent receivers of one queue may report the
+	/// same value for two distinct messages. So it is neither stable across redeliveries nor injective
+	/// across receivers, and keying an idempotency store on it admits <b>both</b> duplicate execution
+	/// <b>and</b> suppression of a message that was never seen. The deduplication key is
+	/// <see cref="MessageId"/>, and it is the only member of this type that may be used as one.
+	/// </para>
+	/// <para>
+	/// <b>Distinctness is the MINTER's obligation, not the receiver's.</b> Where the wire carries no
+	/// identifier a provider mints one and distinct deliveries get distinct values. Where the producer
+	/// supplied one, this is that value — so two messages published with the same identifier arrive with
+	/// the same value here, and no receiver can prevent that. Do not read this member as a uniqueness
+	/// guarantee the framework enforces.
 	/// </para>
 	/// <para>
 	/// <b>It is not unique across receiver instances or processes.</b> A RabbitMQ delivery tag is
 	/// per-channel and starts at 1, so two consumers of one queue in two processes can each report 1 for two
 	/// distinct messages. A value unique only within a process cannot key a store shared across processes.
 	/// </para>
-	/// <para>
-	/// <b>It is not promised to be the same across redeliveries of one message.</b> A provider falling
-	/// back to a per-record value gives a redelivery a different identifier, because the record is
-	/// different. Use it to correlate a log line or a trace with a delivery, not as a deduplication key;
-	/// the deduplication key is <see cref="MessageId"/>.
-	/// </para>
 	/// </remarks>
-	public string Id { get; set; } = string.Empty;
+	public string DeliveryId { get; set; } = string.Empty;
 
 	/// <summary>
 	/// Gets or sets the identity of the message, stable across every redelivery of it: the key an inbox
@@ -51,9 +55,37 @@ public sealed class TransportReceivedMessage
 	/// <see langword="null"/>.
 	/// </value>
 	/// <remarks>
-	/// A <see langword="null"/> value means the message has no identity that survives redelivery, so no
-	/// deduplication can apply to it. A delivery-scoped value, such as a RabbitMQ delivery tag, is never
-	/// reported here.
+	/// <para>
+	/// <b>A PROVIDER MUST NEVER POPULATE THIS WITH A PER-DELIVERY VALUE.</b> A provider that cannot obtain
+	/// an identifier the producer supplied, or one the broker repeats across redeliveries, leaves this
+	/// <see langword="null"/>. It does not fall back to <see cref="DeliveryId"/>, to a delivery tag, to a
+	/// receipt handle, or to a freshly generated value. This is stated as a prohibition rather than as a
+	/// preference because the wrong fix looks helpful: a contributor seeing a null value here beside a
+	/// populated <see cref="DeliveryId"/> may wire the two together and believe a gap was closed. Doing so
+	/// makes every redelivery present a new key, so an inbox keyed on this deduplicates nothing while
+	/// appearing to — the failure is silent and nothing downstream ever learns of it.
+	/// </para>
+	/// <para>
+	/// <b>Null is the honest answer and it is safe.</b> It means the message has no identity that survives
+	/// redelivery, so <b>no deduplication can apply to it at all</b> — the message is delivered
+	/// at-least-once with no duplicate suppression available, and a handler for it must be idempotent by
+	/// some key of its own or by none. The framework does not substitute a value: the receive path assigns
+	/// the dispatch identity only when this member is present and otherwise records an unkeyed delivery, so
+	/// the weaker guarantee is visible on a counter rather than hidden behind a key nobody can trust.
+	/// </para>
+	/// <para>
+	/// <b>A broker-derived identifier is stable only within one topic incarnation on one cluster.</b> A
+	/// Kafka <c>topic:partition:offset</c> names a record's position in its partition, so it survives a
+	/// rebalance, a consumer-group reset and compaction — but a topic deleted and re-created under the same
+	/// name restarts its offsets, and a copy of a topic on another cluster does not preserve them. Across
+	/// either boundary a value here can name a different message than it did before. Deduplicating across
+	/// a cluster migration or a topic re-creation requires a producer-supplied identifier.
+	/// </para>
+	/// <para>
+	/// <b>Where the producer supplied the identifier, distinctness is the PRODUCER's obligation.</b> Two
+	/// distinct messages published with one identifier are indistinguishable here, and an inbox will
+	/// suppress the second as a duplicate.
+	/// </para>
 	/// </remarks>
 	public string? MessageId { get; set; }
 
@@ -142,9 +174,24 @@ public sealed class TransportReceivedMessage
 	/// Gets provider-specific data: lock tokens, receipt handles, consumer offsets, delivery tags.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// Transport implementations store their native acknowledgment tokens here.
 	/// For example, AWS SQS stores <c>ReceiptHandle</c>, Azure Service Bus stores <c>LockToken</c>,
 	/// Kafka stores <c>Offset</c> and <c>Partition</c>.
+	/// </para>
+	/// <para>
+	/// <b>Key names, their presence and their value types belong to the transport, not to this contract.</b>
+	/// Every lookup is miss-possible and a reader must not fail on an absent key. The names a consumer may
+	/// rely on are published as constants — see <see cref="TransportOrderingMetadata"/>; anything else is
+	/// an implementation detail of one provider and may change.
+	/// </para>
+	/// <para>
+	/// <b>It carries the live settlement token, and it is valid only for the duration of the dispatch.</b>
+	/// Nothing outside the owning provider may mutate it: overwriting or clearing an entry here can make
+	/// every subsequent acknowledgement fail permanently, so the message is never settled and the broker
+	/// redelivers it. Capturing it beyond the receive callback's return is undefined — after settlement the
+	/// entries may name a reused or released broker resource.
+	/// </para>
 	/// </remarks>
 	/// <value>The provider-specific data dictionary.</value>
 	public Dictionary<string, object> ProviderData { get; init; } = [];

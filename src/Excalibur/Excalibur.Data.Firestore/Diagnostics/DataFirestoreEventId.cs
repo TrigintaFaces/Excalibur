@@ -243,6 +243,9 @@ internal static class DataFirestoreEventId
 	/// <summary>CDC checkpoint save could not complete because of concurrent activity on the same key.</summary>
 	public const int CdcSavePositionContended = 105917;
 
+	/// <summary>CDC checkpoint store did not advance the offered position, so the processor left its published position where it was.</summary>
+	public const int CdcCheckpointNotAdvanced = 105918;
+
 	// ========================================
 	// 106000-106099: Snapshot Store
 	// ========================================

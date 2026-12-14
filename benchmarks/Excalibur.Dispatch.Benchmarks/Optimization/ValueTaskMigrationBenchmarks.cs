@@ -6,6 +6,7 @@ using BenchmarkDotNet.Jobs;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -43,9 +44,11 @@ public class ValueTaskMigrationBenchmarks
 
 		// Register handlers BEFORE AddDispatch
 		_ = services.AddTransient<FastSyncHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<TestCommand, FastSyncHandler>();
 		_ = services.AddTransient<IActionHandler<TestCommand>, FastSyncHandler>();
 
-		_ = services.AddDispatch();
+		// Keep the params overload while excluding unrelated benchmark assemblies from discovery.
+		_ = services.AddDispatch(typeof(IDispatcher).Assembly);
 
 		// Add minimal middleware to test ValueTask pass-through
 		_ = services.AddScoped<IDispatchMiddleware, PassthroughMiddleware>();

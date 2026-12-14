@@ -78,10 +78,12 @@ public sealed class HandlerSlotTableShould
 
 	private static ServiceProvider Build()
 	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<Ping, PingHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<Next, NextHandler, int>();
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddSingleton<Counter>();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		_ = services.AddActionHandler<Ping, PingHandler>(ServiceLifetime.Singleton);
 		_ = services.AddActionHandler<Next, int, NextHandler>(ServiceLifetime.Singleton);
 		return services.BuildServiceProvider();

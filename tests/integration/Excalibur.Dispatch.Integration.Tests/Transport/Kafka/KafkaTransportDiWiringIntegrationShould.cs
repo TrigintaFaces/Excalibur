@@ -46,15 +46,18 @@ namespace Excalibur.Dispatch.Integration.Tests.Transport.Kafka;
 [Trait(TraitNames.Category, TestCategories.Integration)]
 [Trait("Database", "Kafka")]
 [Trait(TraitNames.Component, TestComponents.Transport)]
+[Trait(TraitNames.Pattern, "Regression")]
 public sealed class KafkaTransportDiWiringIntegrationShould
 {
 	private static readonly TimeSpan SubscriptionTimeout = TimeSpan.FromSeconds(30);
 
 	private readonly KafkaContainerFixture _fixture;
+	private readonly ITestOutputHelper _output;
 
-	public KafkaTransportDiWiringIntegrationShould(KafkaContainerFixture fixture)
+	public KafkaTransportDiWiringIntegrationShould(KafkaContainerFixture fixture, ITestOutputHelper output)
 	{
 		_fixture = fixture;
+		_output = output;
 	}
 
 	[Fact]
@@ -100,10 +103,9 @@ public sealed class KafkaTransportDiWiringIntegrationShould
 		_fixture.DockerAvailable.ShouldBeTrue(
 			_fixture.InitializationError ?? "Kafka container must be available — this lock is never skipped.");
 
-		// Arrange — the DI-wired subscriber's Source is the configured GroupId (see RegisterSubscriber:
-		// source = ConsumerOptions?.GroupId ?? name), and SubscribeAsync subscribes to that Source as the
-		// topic. Use one name for both so the message we publish lands on the topic the subscriber reads.
+		// The subscription topic and consumer group are independent configuration values.
 		var topic = $"kafka-di-e2e-{Guid.NewGuid():N}";
+		var groupId = $"kafka-di-group-{Guid.NewGuid():N}";
 		var transportName = $"kafka-di-{Guid.NewGuid():N}";
 
 		var services = new ServiceCollection();
@@ -113,9 +115,10 @@ public sealed class KafkaTransportDiWiringIntegrationShould
 				// The test container has no TLS listener; opt out explicitly.
 				.RequireTls(false)
 				.ConfigureConsumer(consumer => consumer
-					.GroupId(topic)
+					.GroupId(groupId)
 					.AutoOffsetReset(KafkaOffsetReset.Earliest)
 					.EnableAutoCommit(false)));
+		_ = services.Configure<KafkaOptions>(transportName, options => options.Topic = topic);
 
 		await using var provider = services.BuildServiceProvider();
 
@@ -145,8 +148,59 @@ public sealed class KafkaTransportDiWiringIntegrationShould
 		// Assert — the message produced to the topic was delivered through the DI-wired consumer.
 		received.ShouldNotBeNull();
 		received.Source.ShouldBe(topic);
-		received.Id.ShouldBe("di-msg-1");
+		received.DeliveryId.ShouldBe("di-msg-1");
 		received.Body.ToArray().ShouldBe(expectedBody);
+	}
+
+	[Fact]
+	public async Task ShareThePrefixAndRedeliverInterruptedWork_WithoutReplacingTheConsumer()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue(
+			_fixture.InitializationError ?? "Kafka container must be available — this lock is never skipped.");
+		var checks = await KafkaSharedConsumerExercise.RunAsync(_fixture.BootstrapServers, TestContext.Current.CancellationToken)
+			.ConfigureAwait(false);
+		checks.ShouldBe(59);
+	}
+
+	[Fact]
+	public async Task ExecuteThePublishedNativeProbe_AgainstTheActualBroker()
+	{
+		var path = Environment.GetEnvironmentVariable("EXCALIBUR_KAFKA_NATIVE_PROBE");
+		Assert.SkipWhen(string.IsNullOrWhiteSpace(path), "Set EXCALIBUR_KAFKA_NATIVE_PROBE to the published native executable to run this explicit gate.");
+		File.Exists(path).ShouldBeTrue("The explicitly configured native executable must exist.");
+		_fixture.DockerAvailable.ShouldBeTrue(
+			_fixture.InitializationError ?? "Kafka container must be available for the configured native gate.");
+		var start = new ProcessStartInfo(path!)
+		{
+			UseShellExecute = false,
+			CreateNoWindow = true,
+			RedirectStandardOutput = true,
+			RedirectStandardError = true,
+		};
+		start.ArgumentList.Add(_fixture.BootstrapServers);
+		using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the native Kafka probe.");
+		var output = process.StandardOutput.ReadToEndAsync();
+		var error = process.StandardError.ReadToEndAsync();
+		using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		deadline.CancelAfter(TimeSpan.FromMinutes(4));
+		try
+		{
+			await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+		}
+		finally
+		{
+			if (!process.HasExited)
+			{
+				process.Kill(entireProcessTree: true);
+				await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+			}
+		}
+		var stdout = await output.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+		var stderr = await error.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+		_output.WriteLine(stdout);
+		_output.WriteLine(stderr);
+		process.ExitCode.ShouldBe(0, $"Native stdout: {stdout}{Environment.NewLine}Native stderr: {stderr}");
+		stdout.ShouldContain("PASS Kafka shared consumer NativeAOT: checks=59, dynamicCodeSupported=False");
 	}
 
 	private async Task ProduceMessageAsync(string topic, string key, string messageId, byte[] body)

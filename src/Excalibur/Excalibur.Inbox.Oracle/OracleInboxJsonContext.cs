@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 namespace Excalibur.Inbox.Oracle;
 
 /// <summary>
-/// Source-generated JSON metadata for the inbox entry metadata dictionary, so it can be written without
+/// Source-generated JSON metadata for the inbox entry metadata dictionary, so it can be read and written without
 /// runtime reflection under trimming and ahead-of-time compilation.
 /// </summary>
 /// <remarks>

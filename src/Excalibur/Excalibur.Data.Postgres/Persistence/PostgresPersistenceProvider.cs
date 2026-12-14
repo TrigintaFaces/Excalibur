@@ -834,7 +834,7 @@ public class PostgresPersistenceProvider : ISqlPersistenceProvider, IPersistence
 	/// provider outside a host, as a serverless entry point does, had no supported way to run it at all.
 	/// </para>
 	/// </remarks>
-	public async Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	public async Task InitializeAsync(CancellationToken cancellationToken)
 	{
 		ThrowIfDisposed();
 
@@ -849,7 +849,7 @@ public class PostgresPersistenceProvider : ISqlPersistenceProvider, IPersistence
 		await _initializationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			await InitializeCoreAsync(options, cancellationToken).ConfigureAwait(false);
+			await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
 		}
 		finally
 		{
@@ -857,7 +857,7 @@ public class PostgresPersistenceProvider : ISqlPersistenceProvider, IPersistence
 		}
 	}
 
-	private async Task InitializeCoreAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	private async Task InitializeCoreAsync(CancellationToken cancellationToken)
 	{
 		if (_initialized)
 		{
@@ -865,17 +865,13 @@ public class PostgresPersistenceProvider : ISqlPersistenceProvider, IPersistence
 			return;
 		}
 
-		if (options is PostgresPersistenceOptions postgresOptions)
-		{
-			// Update options if different instance provided
-			if (!ReferenceEquals(_options, postgresOptions))
-			{
-				postgresOptions.Validate();
-
-				// Copy properties to existing options instance This maintains the reference used in DI container
-				CopyOptions(postgresOptions, _options);
-			}
-		}
+		// Configuration is whatever the constructor was given. This method used to accept an
+		// IPersistenceOptions and copy it over _options when it was a DIFFERENT PostgresPersistenceOptions
+		// instance — guarded by ReferenceEquals, so it did nothing when the instance matched. The only
+		// caller in the repository, PostgresPersistenceInitializer, resolved the options from DI and
+		// therefore passed the SAME instance the constructor got, so the copy never ran. It was reachable
+		// only by a consumer calling this themselves with a second options object.
+		_options.Validate();
 
 		// Test the connection
 		var isConnected = await TestConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -1102,7 +1098,7 @@ public class PostgresPersistenceProvider : ISqlPersistenceProvider, IPersistence
 	private sealed record IndexInfoDto(string index_name, bool is_unique, bool is_primary, Array column_names)
 	{
 		/// <summary>The index's column names, in index order.</summary>
-		public string[] ColumnNames => column_names.Cast<object>().Select(value => value.ToString() ?? string.Empty).ToArray();
+		public string[] ColumnNames => [.. column_names.Cast<object>().Select(value => value.ToString() ?? string.Empty)];
 	}
 
 	/// <summary>

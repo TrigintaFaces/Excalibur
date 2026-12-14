@@ -115,7 +115,7 @@ public sealed class AggregateHandlerIsReachableByDispatchShould
 
 	#region Real test aggregate + message
 
-	[MessageName("Gadget")]
+	[StreamName("Gadget")]
 	internal sealed class Gadget : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public Gadget()

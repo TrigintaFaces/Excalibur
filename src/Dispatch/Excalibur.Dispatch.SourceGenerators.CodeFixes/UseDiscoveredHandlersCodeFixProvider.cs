@@ -21,8 +21,8 @@ namespace Excalibur.Dispatch.SourceGenerators.CodeFixes;
 /// </summary>
 /// <remarks>
 /// The scan's arguments are dropped, because the generated registration takes none: it registers every
-/// handler the generator found in the compilation. <c>using Excalibur.Dispatch.Configuration;</c>, the
-/// namespace the generated method is emitted in, is added when the file does not already import it.
+/// handler the generator found in the compilation. No <c>using</c> is added — the generated method lives
+/// in the global namespace, so it is in scope wherever the dispatch builder is.
 /// </remarks>
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(UseDiscoveredHandlersCodeFixProvider))]
 [Shared]
@@ -30,11 +30,10 @@ public sealed class UseDiscoveredHandlersCodeFixProvider : CodeFixProvider
 {
 	private const string DiagnosticId = "DISP007";
 	private const string GeneratedMethodName = "AddDiscoveredHandlers";
-	private const string GeneratedNamespace = "Excalibur.Dispatch.Configuration";
 	private const string Title = "Use the generated AddDiscoveredHandlers() registration";
 
 	/// <inheritdoc />
-	public override ImmutableArray<string> FixableDiagnosticIds { get; } = ImmutableArray.Create(DiagnosticId);
+	public override ImmutableArray<string> FixableDiagnosticIds { get; } = [DiagnosticId];
 
 	/// <inheritdoc />
 	public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;
@@ -80,25 +79,10 @@ public sealed class UseDiscoveredHandlersCodeFixProvider : CodeFixProvider
 				SyntaxFactory.IdentifierName(GeneratedMethodName).WithTriviaFrom(memberAccess.Name)))
 			.WithArgumentList(SyntaxFactory.ArgumentList().WithTriviaFrom(invocation.ArgumentList));
 
-		var newRoot = root.ReplaceNode(invocation, replacement);
-
-		if (newRoot is CompilationUnitSyntax unit
-			&& !unit.Usings.Any(u => u.Name?.ToString() == GeneratedNamespace)
-			&& !IsInsideNamespace(invocation, GeneratedNamespace))
-		{
-			// Reuse the file's own line ending so the fix does not mix CRLF into an LF file or the reverse.
-			var endOfLine = unit.Usings.LastOrDefault()?.GetTrailingTrivia()
-				.FirstOrDefault(t => t.IsKind(SyntaxKind.EndOfLineTrivia)) is { } existing && existing != default
-				? existing
-				: SyntaxFactory.ElasticCarriageReturnLineFeed;
-			newRoot = unit.AddUsings(SyntaxFactory.UsingDirective(SyntaxFactory.ParseName(GeneratedNamespace))
-				.WithTrailingTrivia(endOfLine));
-		}
-
-		return Task.FromResult(document.WithSyntaxRoot(newRoot));
+		// No using is added. The generated registration is emitted into the global namespace, so it is
+		// already in scope wherever the dispatch builder is. Adding one would insert an import the
+		// consumer does not need into a file the code fix touched, and leave an unused-using warning
+		// behind in a project that treats warnings as errors.
+		return Task.FromResult(document.WithSyntaxRoot(root.ReplaceNode(invocation, replacement)));
 	}
-
-	private static bool IsInsideNamespace(SyntaxNode node, string name) =>
-		node.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Any(n =>
-			n.Name.ToString() == name || n.Name.ToString().StartsWith(name + ".", System.StringComparison.Ordinal));
 }

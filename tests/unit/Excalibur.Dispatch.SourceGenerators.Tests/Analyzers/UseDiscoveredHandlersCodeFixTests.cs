@@ -30,20 +30,30 @@ public sealed class UseDiscoveredHandlersCodeFixTests
 		    }
 		}
 
-		namespace Excalibur.Dispatch.Configuration
+		// NO namespace, mirroring what HandlerRegistrySourceGenerator actually emits. The stub has to
+		// match the generator here or this whole file measures a shape that does not ship: while the
+		// stub declared a namespace, the fix was verified against an import the real generated method
+		// does not need.
+		public static class GeneratedHandlerRegistrationExtensions
 		{
-		    using Microsoft.Extensions.DependencyInjection;
-
-		    public static class GeneratedHandlerRegistrationExtensions
-		    {
-		        public static IDispatchBuilder AddDiscoveredHandlers(this IDispatchBuilder b) => b;
-		    }
+		    public static global::Microsoft.Extensions.DependencyInjection.IDispatchBuilder AddDiscoveredHandlers(
+		        this global::Microsoft.Extensions.DependencyInjection.IDispatchBuilder b) => b;
 		}
 		""";
 
 	[Fact]
-	public async Task ReplaceTheScanWithTheGeneratedRegistrationAndAddTheUsing()
+	public async Task ReplaceTheScanWithTheGeneratedRegistrationAndAddNoUsing()
 	{
+		// The fix adds NO using, and the file's imports come out unchanged. The generated registration
+		// is emitted into the global namespace, so it is in scope wherever the dispatch builder is;
+		// inserting an import the consumer does not need would leave an unused-using behind, which is a
+		// build error in a project that treats warnings as errors.
+		//
+		// Superseded expectation, quoted so anyone who absorbed it recognises it: this arm was named
+		// ...AndAddTheUsing and asserted "using Excalibur.Dispatch.Configuration;" was inserted. That
+		// was correct while the method was emitted into that namespace, which is also what made it
+		// invisible to a consumer composing through a lambda -- they never name IDispatchBuilder, so they
+		// had no import for its namespace and the method did not exist for them.
 		const string before = """
 			using Microsoft.Extensions.DependencyInjection;
 
@@ -58,7 +68,6 @@ public sealed class UseDiscoveredHandlersCodeFixTests
 
 		const string after = """
 			using Microsoft.Extensions.DependencyInjection;
-			using Excalibur.Dispatch.Configuration;
 
 			public static class Composition
 			{
@@ -73,10 +82,17 @@ public sealed class UseDiscoveredHandlersCodeFixTests
 	}
 
 	[Fact]
-	public async Task NotDuplicateTheUsingWhenItIsAlreadyPresent()
+	public async Task FixAnExpressionBodiedRegistrationAndLeaveTheExistingImportsAlone()
 	{
+		// Covers the expression-bodied shape, and asserts the import list is untouched -- which is now
+		// the whole of the fix's using behaviour.
+		//
+		// Superseded arm, quoted so anyone who absorbed it recognises it: this was
+		// NotDuplicateTheUsingWhenItIsAlreadyPresent, and it opened with
+		// "using Excalibur.Dispatch.Configuration;" to prove the fix did not add a second copy. The fix
+		// adds none at all now, and that namespace no longer holds the generated method, so the property
+		// it asserted no longer exists.
 		const string before = """
-			using Excalibur.Dispatch.Configuration;
 			using Microsoft.Extensions.DependencyInjection;
 
 			public static class Composition
@@ -86,7 +102,6 @@ public sealed class UseDiscoveredHandlersCodeFixTests
 			""";
 
 		const string after = """
-			using Excalibur.Dispatch.Configuration;
 			using Microsoft.Extensions.DependencyInjection;
 
 			public static class Composition

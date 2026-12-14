@@ -31,7 +31,7 @@ public sealed class DelegatingTransportReceiverShould
 	{
 		var expected = new List<TransportReceivedMessage>
 		{
-			new() { Id = "msg-1", Body = new byte[] { 1 } },
+			new() { DeliveryId = "msg-1", Body = new byte[] { 1 } },
 		};
 		A.CallTo(() => _innerReceiver.ReceiveAsync(10, A<CancellationToken>._))
 			.Returns((IReadOnlyList<TransportReceivedMessage>)expected);
@@ -45,7 +45,7 @@ public sealed class DelegatingTransportReceiverShould
 	[Fact]
 	public async Task Forward_AcknowledgeAsync_To_InnerReceiver()
 	{
-		var message = new TransportReceivedMessage { Id = "msg-1" };
+		var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
 		var sut = new TestDelegatingReceiver(_innerReceiver);
 		await sut.AcknowledgeAsync(message, CancellationToken.None);
 
@@ -56,7 +56,7 @@ public sealed class DelegatingTransportReceiverShould
 	[Fact]
 	public async Task Forward_RejectAsync_To_InnerReceiver()
 	{
-		var message = new TransportReceivedMessage { Id = "msg-1" };
+		var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
 		var sut = new TestDelegatingReceiver(_innerReceiver);
 		await sut.RejectAsync(message, "bad data", true, CancellationToken.None);
 

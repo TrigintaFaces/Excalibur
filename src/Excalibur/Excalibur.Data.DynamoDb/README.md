@@ -165,7 +165,7 @@ var subscription = await _provider.CreateChangeFeedSubscriptionAsync<Order>(
     "Orders",
     new ChangeFeedOptions
     {
-        StartPosition = ChangeFeedStartPosition.Beginning,
+        Position = ChangeFeedPosition.Beginning,
         MaxBatchSize = 100
     });
 

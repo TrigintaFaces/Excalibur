@@ -3072,7 +3072,8 @@ public abstract class InboxStoreConformanceTestKit : ConformanceTestKit
 	}
 
 	/// <summary>
-	/// Verifies that a Failed entry is re-admitted for retry by the lease path.
+	/// Verifies that the lease path re-admits a Failed entry while preserving its persisted message data
+	/// through acquisition, failure and re-admission.
 	/// </summary>
 	/// <returns>A task representing the arm.</returns>
 	/// <remarks>
@@ -3111,6 +3112,35 @@ public abstract class InboxStoreConformanceTestKit : ConformanceTestKit
 			return;
 		}
 
+		const string MessageType = "LeasePreservationMessage";
+		var payload = CreatePayload("A failed handler must still have this message to retry.");
+		var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
+		{
+			["PreservationKey"] = "preserved-value",
+			["CorrelationId"] = "preserved-correlation",
+			["CausationId"] = "preserved-causation",
+		};
+		var expectedPayload = payload.ToArray();
+		var expectedMetadata = metadata.ToDictionary(pair => pair.Key, pair => (string)pair.Value, StringComparer.Ordinal);
+		_ = await store.CreateEntryAsync(messageId, handlerType, MessageType, payload, metadata, CancellationToken.None)
+			.ConfigureAwait(false);
+		var baseline = await store.GetEntryAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("The newly staged lease-preservation message could not be read.");
+		if (baseline.MessageId != messageId || baseline.HandlerType != handlerType || baseline.MessageType != MessageType
+			|| !baseline.Payload.AsSpan().SequenceEqual(expectedPayload)
+			|| expectedMetadata.Any(pair => !baseline.Metadata.TryGetValue(pair.Key, out var value) || value?.ToString() != pair.Value))
+		{
+			throw new TestFixtureAssertionException("The initial persisted message did not preserve the staged identity, type, payload or metadata.");
+		}
+
+		// InMemory exposes a mutable backing entry. Capture independent values before any transition;
+		// otherwise an in-place corruption would alter both the actual value and this arm's expectation.
+		var originalPayload = expectedPayload;
+		var originalMetadata = baseline.Metadata.ToDictionary(pair => pair.Key, pair => pair.Value?.ToString(), StringComparer.Ordinal);
+		var original = (baseline.ReceivedAt, baseline.ProcessedAt, baseline.TenantId,
+			baseline.CorrelationId, baseline.CausationId, baseline.Source);
+		var initialRetryCount = baseline.RetryCount;
+
 		var firstTerm = await leased
 			.TryAcquireLeaseAsync(messageId, handlerType, LiveLease, CancellationToken.None)
 			.ConfigureAwait(false);
@@ -3118,10 +3148,12 @@ public abstract class InboxStoreConformanceTestKit : ConformanceTestKit
 		if (firstTerm is null)
 		{
 			throw new TestFixtureAssertionException(
-				$"The lease path refused message '{messageId}' for handler '{handlerType}' on a key the store "
-				+ "had never seen, with no competing caller, so this arm never established the term it goes on "
+				$"The lease path refused the staged Received message '{messageId}' for handler '{handlerType}', "
+				+ "with no competing caller, so this arm never established the term it goes on "
 				+ "to fail.");
 		}
+
+		await AssertMessagePreservedAsync("first acquisition", InboxStatus.Processing, initialRetryCount).ConfigureAwait(false);
 
 		var recorded = await leased
 			.FailAsync(messageId, handlerType, firstTerm.Value, "conformance: handler failed", CancellationToken.None)
@@ -3135,6 +3167,8 @@ public abstract class InboxStoreConformanceTestKit : ConformanceTestKit
 				+ "could have reclaimed it. The entry is not in the Failed state this arm exists to re-admit.");
 		}
 
+		await AssertMessagePreservedAsync("failure", InboxStatus.Failed, checked(initialRetryCount + 1)).ConfigureAwait(false);
+
 		var retryTerm = await leased
 			.TryAcquireLeaseAsync(messageId, handlerType, LiveLease, CancellationToken.None)
 			.ConfigureAwait(false);
@@ -3146,6 +3180,993 @@ public abstract class InboxStoreConformanceTestKit : ConformanceTestKit
 				+ "refused to re-admit it. Acquisition is specified to succeed on a Failed entry so a "
 				+ "redelivery retries it; a store that refuses has not deferred the message, it has dropped "
 				+ "it -- the handler failed once and nothing will ever run it again.");
+		}
+
+		await AssertMessagePreservedAsync("re-admission", InboxStatus.Processing, checked(initialRetryCount + 1)).ConfigureAwait(false);
+
+		async Task AssertMessagePreservedAsync(string transition, InboxStatus expectedStatus, int expectedRetryCount)
+		{
+			var current = await store.GetEntryAsync(messageId, handlerType, CancellationToken.None).ConfigureAwait(false)
+				?? throw new TestFixtureAssertionException($"The message disappeared after lease {transition}.");
+			if (current.Status != expectedStatus || current.RetryCount != expectedRetryCount)
+			{
+				throw new TestFixtureAssertionException(
+					$"Lease {transition} reported success but persisted {current.Status}/{current.RetryCount}; "
+					+ $"expected {expectedStatus}/{expectedRetryCount}.");
+			}
+
+			if (current.MessageId != messageId || current.HandlerType != handlerType || current.MessageType != MessageType
+				|| !current.Payload.AsSpan().SequenceEqual(originalPayload)
+				|| current.ReceivedAt != original.ReceivedAt || current.ProcessedAt != original.ProcessedAt
+				|| current.TenantId != original.TenantId || current.CorrelationId != original.CorrelationId
+				|| current.CausationId != original.CausationId || current.Source != original.Source)
+			{
+				throw new TestFixtureAssertionException($"Lease {transition} changed the persisted message content or identity.");
+			}
+
+			var currentMetadata = current.Metadata.ToDictionary(pair => pair.Key, pair => pair.Value?.ToString(), StringComparer.Ordinal);
+			if (currentMetadata.Count != originalMetadata.Count
+				|| originalMetadata.Any(pair => !currentMetadata.TryGetValue(pair.Key, out var value) || value != pair.Value))
+			{
+				throw new TestFixtureAssertionException($"Lease {transition} changed the persisted message metadata.");
+			}
+		}
+	}
+
+	/// <summary>
+	/// Drives an entry to <see cref="InboxStatus.Failed"/> <b>without</b> clearing the lease term, or
+	/// reports that this store has no writer able to do so.
+	/// </summary>
+	/// <param name="store">The store under test.</param>
+	/// <param name="messageId">The entry's message id.</param>
+	/// <param name="handlerType">The entry's second key term.</param>
+	/// <param name="cancellationToken">Cancellation token.</param>
+	/// <returns><see langword="true"/> if the entry is now Failed and its lease term still stands.</returns>
+	/// <remarks>
+	/// <para>
+	/// The state this builds is the one <see cref="FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath"/>
+	/// exists to refuse, and it cannot be built by the ordinary failure path: every store's lease-fenced
+	/// <see cref="ILeasedInboxStore.FailAsync"/> clears the term, which is why an arm staged through it
+	/// only ever reaches the state where a hardened and an unhardened admit statement agree.
+	/// </para>
+	/// <para>
+	/// The default implementation uses <see cref="IBackoffSchedulableInboxStore.MarkFailedWithBackoffAsync"/>,
+	/// which deliberately leaves the lease column untouched. A store that preserves the term through some
+	/// other member overrides this; a store with no such writer inherits <see langword="false"/> and the
+	/// arm reports itself unverified rather than passing over a state it never built.
+	/// </para>
+	/// <para>
+	/// <b>An over-claiming override reddens rather than passes</b>, which is what makes the declaration
+	/// safe to trust. If this returns <see langword="true"/> having actually cleared the term, the entry
+	/// carries no term, the acquire admits it, and the safety assertion fails. The dangerous direction is
+	/// not expressible.
+	/// </para>
+	/// <para>
+	/// <c>nextAttemptAt</c> is deliberately in the PAST. A future schedule would give the acquire a second
+	/// reason to refuse, and the arm would then pass whether or not the lease term was consulted.
+	/// </para>
+	/// </remarks>
+	protected virtual async Task<bool> TryMarkFailedPreservingTheLeaseAsync(
+		IInboxStore store, string messageId, string handlerType, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(store);
+
+		var schedules = store is IInboxStoreCapabilities capabilities
+			? capabilities.SupportsBackoffScheduling
+			: store is IBackoffSchedulableInboxStore;
+
+		if (!schedules || store is not IBackoffSchedulableInboxStore schedulable)
+		{
+			return false;
+		}
+
+		_ = await schedulable.MarkFailedWithBackoffAsync(
+				messageId,
+				handlerType,
+				"a backoff was scheduled while this entry's lease was still live",
+				1,
+				DateTimeOffset.UtcNow.AddMinutes(-5),
+				cancellationToken)
+			.ConfigureAwait(false);
+
+		return true;
+	}
+
+	/// <summary>
+	/// Verifies that an entry which is <see cref="InboxStatus.Failed"/> while still carrying a LIVE lease
+	/// term is refused by the lease path, and that one carrying no term is still admitted.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	/// <remarks>
+	/// <para>
+	/// <b>Safety.</b> A single write of Failed must not re-admit an entry whose lease has not elapsed. The
+	/// admit statement's Failed disjunct historically tested no term at all, so one such write was enough
+	/// to put a second processor inside the handler while the holder was still running — and no fence
+	/// closes that, because the two callers never contend for anything.
+	/// </para>
+	/// <para>
+	/// <b>Liveness, and the pair is the point.</b> The second half admits a Failed entry whose term was
+	/// cleared, which is the ordinary retry path. A store that refused every Failed entry would satisfy
+	/// the safety half perfectly and strand every failure; only the pair separates the two.
+	/// </para>
+	/// <para>
+	/// <b>Both halves are built, not assumed.</b> The safety half stages its entry through
+	/// <see cref="TryMarkFailedPreservingTheLeaseAsync"/> and the liveness half through the lease-fenced
+	/// <see cref="ILeasedInboxStore.FailAsync"/>, so the two differ in exactly one property: whether a
+	/// term still stands. The mutation that reddens the safety half is dropping the lease test from the
+	/// Failed disjunct of the admit statement; the mutation that reddens the liveness half is dropping
+	/// the <c>IS NULL</c> half of that same test.
+	/// </para>
+	/// </remarks>
+	public virtual async Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+
+		if (AsLeasedStore(store) is not { } leased)
+		{
+			SkipArm(
+				nameof(FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath),
+				typeof(ILeasedInboxStore),
+				"the store does not implement the optional lease protocol, so it has no lease term for a "
+				+ "Failed entry to carry. Nothing here was verified about admission over a live term.");
+			AssertLeaseProtocolIsNotAdvertised(store);
+			return;
+		}
+
+		// ---- SAFETY: Failed while the term is still live must NOT be admitted ----
+		var heldId = GenerateMessageId();
+		var heldHandler = GenerateHandlerType();
+		_ = await store.CreateEntryAsync(
+				heldId, heldHandler, "FailedHoldingALiveTermMessage",
+				CreatePayload("This entry failed while its lease was still live."),
+				CreateDefaultMetadata(), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		_ = await leased.TryAcquireLeaseAsync(heldId, heldHandler, LiveLease, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException(
+				"Could not acquire the initial lease, so the live-term state was never established.");
+
+		if (!await TryMarkFailedPreservingTheLeaseAsync(store, heldId, heldHandler, CancellationToken.None).ConfigureAwait(false))
+		{
+			SkipArm(
+				nameof(FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath),
+				typeof(IBackoffSchedulableInboxStore),
+				"this store has no writer that reaches Failed while leaving the lease term standing, so the "
+				+ "state under test is not constructible here and admission over a live term was NOT verified. "
+				+ "This is an absence of a code path rather than a passing assertion.");
+			return;
+		}
+
+		var heldEntry = await store.GetEntryAsync(heldId, heldHandler, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("The staged live-term entry disappeared.");
+		if (heldEntry.Status != InboxStatus.Failed)
+		{
+			throw new TestFixtureAssertionException(
+				$"Staging did not reach Failed (read {heldEntry.Status}), so the safety assertion below would "
+				+ "not be about the state this arm exists to refuse.");
+		}
+
+		if (await leased.TryAcquireLeaseAsync(heldId, heldHandler, LiveLease, CancellationToken.None).ConfigureAwait(false) is not null)
+		{
+			throw new TestFixtureAssertionException(
+				"A Failed entry still carrying a LIVE lease term was admitted to a second processor. The "
+				+ "holder may still be inside its handler, so this admits two handlers to one message and "
+				+ "no fence can close it — the two callers never contend. The admit statement's Failed "
+				+ "disjunct must test the lease term, not only the status.");
+		}
+
+		// ---- LIVENESS: Failed with the term cleared must STILL be admitted ----
+		var clearedId = GenerateMessageId();
+		var clearedHandler = GenerateHandlerType();
+		_ = await store.CreateEntryAsync(
+				clearedId, clearedHandler, "FailedWithNoTermMessage",
+				CreatePayload("This entry failed through the lease-fenced path, which clears the term."),
+				CreateDefaultMetadata(), CancellationToken.None)
+			.ConfigureAwait(false);
+
+		var clearedTerm = await leased.TryAcquireLeaseAsync(clearedId, clearedHandler, LiveLease, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not acquire the lease for the cleared-term entry.");
+
+		if (!await leased.FailAsync(clearedId, clearedHandler, clearedTerm, "an ordinary failure", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("The lease-fenced failure did not apply, so the liveness half was never set up.");
+		}
+
+		if (await leased.TryAcquireLeaseAsync(clearedId, clearedHandler, LiveLease, CancellationToken.None).ConfigureAwait(false) is null)
+		{
+			throw new TestFixtureAssertionException(
+				"A Failed entry whose lease term was cleared was REFUSED, which strands every ordinary "
+				+ "failure instead of retrying it. The Failed disjunct must still admit an entry carrying "
+				+ "no term — a store that refuses every Failed entry satisfies the safety half above and "
+				+ "is useless.");
+		}
+	}
+
+	/// <summary>
+	/// Verifies that retry admission refuses absent, Received, live Processing and terminal entries.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RetryAdmission_MustNotRecreateAnAbsentEntry()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		if (RequireRetryStore(store, nameof(RetryAdmission_MustNotRecreateAnAbsentEntry)) is not { } leased)
+		{
+			return;
+		}
+
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		var cutoff = DateTimeOffset.UtcNow.AddDays(1);
+		if (await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 3, cutoff, CancellationToken.None).ConfigureAwait(false) is not null
+			|| await store.GetEntryAsync(id, handler, CancellationToken.None).ConfigureAwait(false) is not null)
+		{
+			throw new TestFixtureAssertionException("Retry admission recreated an absent inventory candidate.");
+		}
+
+		_ = await store.CreateEntryAsync(id, handler, "RetryAdmissionMessage", CreatePayload("received"),
+			new Dictionary<string, object>(StringComparer.Ordinal), CancellationToken.None).ConfigureAwait(false);
+		await AssertDeniedWithoutMutationAsync().ConfigureAwait(false);
+		var term = await leased.TryAcquireLeaseAsync(id, handler, LiveLease, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not establish the ordinary live lease.");
+		await AssertDeniedWithoutMutationAsync().ConfigureAwait(false);
+		if (!await leased.CompleteAsync(id, handler, term, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("Could not establish the terminal entry.");
+		}
+
+		await AssertDeniedWithoutMutationAsync().ConfigureAwait(false);
+
+		async Task AssertDeniedWithoutMutationAsync()
+		{
+			var before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			if (await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 3, cutoff, CancellationToken.None).ConfigureAwait(false) is not null)
+			{
+				throw new TestFixtureAssertionException($"Retry admission granted the ineligible {before.Status} entry.");
+			}
+
+			AssertRetryEntryUnchanged(before, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		}
+	}
+
+	/// <summary>
+	/// Verifies atomic retry admission uses the current count, strict retry floor and current budget,
+	/// and can recover an expired Processing entry.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RetryAdmission_MustUseCurrentRetryState()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		if (RequireRetryStore(store, nameof(RetryAdmission_MustUseCurrentRetryState)) is not { } leased)
+		{
+			return;
+		}
+
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		_ = await store.CreateEntryAsync(id, handler, "RetryCountMessage", CreatePayload("retry state"),
+			new Dictionary<string, object>(StringComparer.Ordinal), CancellationToken.None).ConfigureAwait(false);
+		_ = await leased.TryAcquireLeaseAsync(id, handler, ReclaimableLease, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not establish the expiring lease.");
+		await ExpireLeaseAsync(ReclaimableLease, CancellationToken.None).ConfigureAwait(false);
+		var cutoff = DateTimeOffset.UtcNow.AddDays(1);
+		var elapsed = Excalibur.Dispatch.Diagnostics.ValueStopwatch.StartNew();
+		InboxRetryLease? reclaimed;
+		while ((reclaimed = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 3, cutoff, CancellationToken.None).ConfigureAwait(false)) is null)
+		{
+			if (elapsed.Elapsed >= LeaseReclaimDeadline)
+			{
+				throw new TestFixtureAssertionException("Retry admission stranded an expired Processing entry.");
+			}
+
+			await Task.Delay(ReclaimPollInterval, CancellationToken.None).ConfigureAwait(false);
+		}
+
+		var receipt = reclaimed.Value;
+		if (receipt.RetryCount != 0)
+		{
+			throw new TestFixtureAssertionException("Retry admission did not return the persisted zero count for the crashed first attempt.");
+		}
+
+		await RecordFailureAsync(receipt).ConfigureAwait(false);
+		var failed = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		if (failed.Status != InboxStatus.Failed || failed.RetryCount != 1 || failed.LastAttemptAt is null)
+		{
+			throw new TestFixtureAssertionException("Retry failure did not persist exactly one attempt and its timestamp.");
+		}
+
+		await AssertDeniedAsync(3, failed.LastAttemptAt.Value).ConfigureAwait(false);
+		cutoff = failed.LastAttemptAt.Value.AddMilliseconds(1);
+		await AssertDeniedAsync(1, cutoff).ConfigureAwait(false);
+		receipt = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 3, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Retry admission refused a due Failed entry with budget remaining.");
+		if (receipt.RetryCount != 1)
+		{
+			throw new TestFixtureAssertionException("The receipt used an old count instead of the count at admission.");
+		}
+
+		await RecordFailureAsync(receipt).ConfigureAwait(false);
+		failed = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		cutoff = (failed.LastAttemptAt ?? throw new TestFixtureAssertionException("The second failure lost its attempt timestamp.")).AddMilliseconds(1);
+		await AssertDeniedAsync(2, cutoff).ConfigureAwait(false);
+		var next = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 3, cutoff, CancellationToken.None).ConfigureAwait(false);
+		if (next is not { RetryCount: 2 })
+		{
+			throw new TestFixtureAssertionException("A larger current budget did not admit the persisted second failure with its authoritative count.");
+		}
+
+		async Task RecordFailureAsync(InboxRetryLease lease)
+		{
+			if (!await leased.FailRetryAsync(id, handler, lease, "retry state failure", null, CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("The current retry owner could not record its failure.");
+			}
+		}
+
+		async Task AssertDeniedAsync(int budget, DateTimeOffset floor)
+		{
+			if (await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, budget, floor, CancellationToken.None).ConfigureAwait(false) is not null)
+			{
+				throw new TestFixtureAssertionException("Retry admission ignored the current budget or strict LastAttemptAt floor.");
+			}
+
+			AssertRetryEntryUnchanged(failed, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		}
+	}
+
+	/// <summary>
+	/// Verifies retry failure changes only the current owner's retry state, exactly once, and preserves
+	/// message data while rejecting obsolete terms, mismatched counts and terminal entries.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		if (RequireRetryStore(store, nameof(RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts)) is not { } leased)
+		{
+			return;
+		}
+
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		var original = await StageFailedRetryEntryAsync(store, leased, id, handler).ConfigureAwait(false);
+		var cutoff = DateTimeOffset.UtcNow.AddDays(1);
+		var first = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 4, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not acquire the first retry receipt.");
+		await AssertRejectedAsync(new InboxRetryLease(first.Token, first.RetryCount + 1)).ConfigureAwait(false);
+		await AssertRejectedAsync(new InboxRetryLease(new LeaseToken("not-the-current-retry-term"), first.RetryCount)).ConfigureAwait(false);
+		if (!await leased.FailRetryAsync(id, handler, first, "current retry failure", null, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("The current retry receipt could not record its failure.");
+		}
+
+		var failed = await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false);
+		AssertRetryMessagePreserved(original, failed);
+		if (failed.Status != InboxStatus.Failed || failed.RetryCount != first.RetryCount + 1
+			|| failed.LastError != "current retry failure" || failed.LastAttemptAt is null)
+		{
+			throw new TestFixtureAssertionException("Retry failure did not persist status, error, time and exactly one increment.");
+		}
+
+		await AssertRejectedAsync(first).ConfigureAwait(false);
+		var second = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 4, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not acquire the successor retry receipt.");
+		if (second.Token == first.Token)
+		{
+			throw new TestFixtureAssertionException("Distinct retry acquisitions reused an ownership term.");
+		}
+
+		await AssertRejectedAsync(first).ConfigureAwait(false);
+		await AssertRejectedAsync(new InboxRetryLease(first.Token, second.RetryCount)).ConfigureAwait(false);
+		if (!await leased.CompleteAsync(id, handler, first.Token, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("A completed handler could not establish the monotone terminal mark.");
+		}
+
+		await AssertRejectedAsync(second).ConfigureAwait(false);
+
+		async Task AssertRejectedAsync(InboxRetryLease rejected)
+		{
+			var before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			// Terminal retention may replace message content with a deduplication stub. Once completed,
+			// the refusal must preserve that retained state rather than restore the original payload.
+			if (before.Status != InboxStatus.Processed)
+			{
+				AssertRetryMessagePreserved(original, before);
+			}
+			if (await leased.FailRetryAsync(id, handler, rejected, "rejected retry failure", null, CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("An obsolete retry term, mismatched count or terminal entry accepted retry failure.");
+			}
+
+			AssertRetryEntryUnchanged(before, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		}
+	}
+
+	/// <summary>
+	/// Verifies retry schedules are persisted atomically where supported and rejected before mutation otherwise.
+	/// </summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RetryFailure_MustRespectBackoffCapability()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		if (RequireRetryStore(store, nameof(RetryFailure_MustRespectBackoffCapability)) is not { } leased)
+		{
+			return;
+		}
+
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		_ = await StageFailedRetryEntryAsync(store, leased, id, handler).ConfigureAwait(false);
+		var cutoff = DateTimeOffset.UtcNow.AddDays(1);
+		var receipt = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 6, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not establish the scheduled retry receipt.");
+		var before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		var nextAttemptAt = DateTimeOffset.UtcNow.AddHours(1);
+		var supportsBackoff = store is IInboxStoreCapabilities capabilities
+			? capabilities.SupportsBackoffScheduling : store is IBackoffSchedulableInboxStore;
+		if (!supportsBackoff)
+		{
+			try
+			{
+				_ = await leased.FailRetryAsync(id, handler, receipt, "unsupported schedule", nextAttemptAt, CancellationToken.None).ConfigureAwait(false);
+				throw new TestFixtureAssertionException("A store without durable retry scheduling accepted a non-null schedule.");
+			}
+			catch (NotSupportedException)
+			{
+				AssertRetryEntryUnchanged(before, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			}
+
+			if (!await leased.FailRetryAsync(id, handler, receipt, "unscheduled retry", null, CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("Rejecting an unsupported schedule consumed the retry receipt.");
+			}
+
+			return;
+		}
+
+		// A due persisted schedule must survive acquisition so the next failure can explicitly clear it.
+		foreach (var schedule in new DateTimeOffset?[] { DateTimeOffset.UtcNow.AddHours(-1), null })
+		{
+			if (!await leased.FailRetryAsync(id, handler, receipt, "replace retry schedule", schedule, CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("The current owner could not replace its retry schedule.");
+			}
+
+			var replaced = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			AssertRetryMessagePreserved(before, replaced);
+			if (replaced.Status != InboxStatus.Failed || replaced.RetryCount != receipt.RetryCount + 1
+				|| replaced.NextAttemptAt.HasValue != schedule.HasValue
+				|| (schedule.HasValue && (replaced.NextAttemptAt!.Value - schedule.Value).Duration() > TimeSpan.FromMilliseconds(1)))
+			{
+				throw new TestFixtureAssertionException("Retry failure did not atomically replace the schedule; null must clear a previous value.");
+			}
+
+			cutoff = (replaced.LastAttemptAt ?? throw new TestFixtureAssertionException("Scheduled retry failure lost its attempt timestamp.")).AddMilliseconds(1);
+			receipt = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 6, cutoff, CancellationToken.None).ConfigureAwait(false)
+				?? throw new TestFixtureAssertionException("Retry admission refused an entry with a due or cleared schedule.");
+			before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			if (before.NextAttemptAt != replaced.NextAttemptAt)
+			{
+				throw new TestFixtureAssertionException("Retry admission altered the persisted schedule before failure could replace it.");
+			}
+		}
+
+		if (!await leased.FailRetryAsync(id, handler, receipt, "scheduled retry", nextAttemptAt, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("The current owner could not record a supported retry schedule.");
+		}
+
+		var scheduled = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		AssertRetryMessagePreserved(before, scheduled);
+		if (scheduled.Status != InboxStatus.Failed || scheduled.RetryCount != receipt.RetryCount + 1
+			|| scheduled.NextAttemptAt is not { } persisted || (persisted - nextAttemptAt).Duration() > TimeSpan.FromMilliseconds(1))
+		{
+			throw new TestFixtureAssertionException("Retry failure did not persist the increment and schedule together.");
+		}
+
+		cutoff = (scheduled.LastAttemptAt ?? throw new TestFixtureAssertionException("Scheduled failure lost its attempt timestamp.")).AddMilliseconds(1);
+		if (await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 6, cutoff, CancellationToken.None).ConfigureAwait(false) is not null)
+		{
+			throw new TestFixtureAssertionException("Retry admission ignored a persisted future NextAttemptAt.");
+		}
+
+		AssertRetryEntryUnchanged(scheduled, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+	}
+
+	/// <summary>Verifies recovery inventories include exhausted entries across tenants until explicit acknowledgement.</summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var admin = CreateAdminStore(store);
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		foreach (var tenant in new[] { IsolationTenantA, IsolationTenantB })
+		{
+			using var scope = TenantContextHolder.BeginScope(tenant);
+			_ = await StageRecoveryEntryAsync(store, id, handler, int.MaxValue).ConfigureAwait(false);
+		}
+
+		var inventory = (await admin.GetAllTenantsRecoveryEntriesAsync(null, 20, CancellationToken.None).ConfigureAwait(false))
+			.Where(entry => entry.MessageId == id && entry.HandlerType == handler).Select(CaptureRetryEntry).ToArray();
+		if (inventory.Length != 2 || !inventory.Any(entry => entry.TenantId == IsolationTenantA)
+			|| !inventory.Any(entry => entry.TenantId == IsolationTenantB) || inventory.Any(entry => entry.RetryCount != int.MaxValue))
+		{
+			throw new TestFixtureAssertionException("Recovery inventory excluded exhausted failures or lost a tenant partition.");
+		}
+
+		using var ambient = TenantContextHolder.BeginScope(IsolationTenantA);
+		foreach (var tenant in new[] { IsolationTenantA, IsolationTenantB })
+		{
+			var disposition = tenant == IsolationTenantA ? InboxRecoveryDisposition.DeadLetterAcknowledged : InboxRecoveryDisposition.Discarded;
+			if (!await admin.RecordRecoveryDispositionAsync(KeyedTenantPartition.Scoped(tenant), id, handler,
+				int.MaxValue, disposition, false, "acknowledged recovery", CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("An exhausted recovery could not record its disposition without incrementing the counter.");
+			}
+
+			using var selected = TenantContextHolder.BeginScope(tenant);
+			var before = inventory.Single(entry => entry.TenantId == tenant);
+			var after = await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false);
+			AssertRetryMessagePreserved(before, after);
+			if (after.Status != InboxStatus.Failed || after.RecoveryDisposition != disposition
+				|| after.RetryCount != int.MaxValue || after.LastAttemptAt != before.LastAttemptAt || after.NextAttemptAt is not null)
+			{
+				throw new TestFixtureAssertionException("DLQ-only recovery changed the count/time, failed to clear scheduling, or lost its explicit disposition.");
+			}
+		}
+
+		if ((await admin.GetAllTenantsRecoveryEntriesAsync(null, 20, CancellationToken.None).ConfigureAwait(false))
+			.Any(entry => entry.MessageId == id && entry.HandlerType == handler))
+		{
+			throw new TestFixtureAssertionException("Acknowledged or discarded recovery remained in the new recovery inventory.");
+		}
+	}
+
+	/// <summary>Verifies administrative recovery binds the explicit tenant, expected count and failure-accounting choice.</summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RecoveryDisposition_MustBindAdministrativeTenantAndCount()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var admin = CreateAdminStore(store);
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		using var scope = TenantContextHolder.BeginScope(IsolationTenantA);
+		var original = await StageRecoveryEntryAsync(store, id, handler, 2).ConfigureAwait(false);
+		foreach (var (tenant, count) in new[] { (IsolationTenantB, 2), (IsolationTenantA, 3) })
+		{
+			if (await admin.RecordRecoveryDispositionAsync(KeyedTenantPartition.Scoped(tenant), id, handler, count,
+				InboxRecoveryDisposition.DeadLetterAcknowledged, true, "must not land", CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("Administrative recovery ignored the caller's tenant or expected count.");
+			}
+
+			AssertRetryEntryUnchanged(original, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		}
+
+		using (TenantContextHolder.BeginScope(IsolationTenantB))
+		{
+			if (!await admin.RecordRecoveryDispositionAsync(KeyedTenantPartition.Scoped(IsolationTenantA), id, handler, 2,
+				InboxRecoveryDisposition.Discarded, true, "final failure discarded", CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("Administrative recovery followed ambient tenancy instead of its explicit partition.");
+			}
+		}
+
+		var completed = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		AssertRetryMessagePreserved(original, completed);
+		if (completed.Status != InboxStatus.Failed || completed.RecoveryDisposition != InboxRecoveryDisposition.Discarded
+			|| completed.RetryCount != 3 || completed.LastAttemptAt is null || completed.LastError != "final failure discarded")
+		{
+			throw new TestFixtureAssertionException("A just-failed recovery did not persist exactly one failure and the selected disposition.");
+		}
+
+		if (await admin.RecordRecoveryDispositionAsync(KeyedTenantPartition.Scoped(IsolationTenantA), id, handler, 3,
+			InboxRecoveryDisposition.DeadLetterAcknowledged, true, "replayed", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("An already acknowledged recovery accepted another terminal mutation.");
+		}
+
+		AssertRetryEntryUnchanged(completed, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		var oldInventory = await admin.GetAllTenantsFailedEntriesAsync(4, null, 20, CancellationToken.None).ConfigureAwait(false);
+		if (!oldInventory.Any(entry => entry.MessageId == id && entry.HandlerType == handler))
+		{
+			throw new TestFixtureAssertionException("The old maximum-filtered inventory acquired an incompatible disposition filter.");
+		}
+
+		_ = await store.MarkFailedAsync(id, handler, "new ordinary failure", CancellationToken.None).ConfigureAwait(false);
+		var restarted = await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false);
+		if (restarted.RecoveryDisposition != InboxRecoveryDisposition.None || restarted.RetryCount != 4)
+		{
+			throw new TestFixtureAssertionException("Ordinary failure did not clear the previous lifecycle's recovery disposition.");
+		}
+
+		await store.MarkProcessedAsync(id, handler, CancellationToken.None).ConfigureAwait(false);
+		var processed = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		if (await admin.RecordRecoveryDispositionAsync(KeyedTenantPartition.Scoped(IsolationTenantA), id, handler, processed.RetryCount,
+			InboxRecoveryDisposition.Discarded, false, "too late", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("Administrative recovery demoted a successfully processed message.");
+		}
+
+		AssertRetryEntryUnchanged(processed, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+	}
+
+	/// <summary>Verifies recovery admission rejects missing/live work, enforces the floor and reclaims expired ownership without a count ceiling.</summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		if (RequireRetryStore(store, nameof(RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership)) is not { } leased)
+		{
+			return;
+		}
+
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		var cutoff = DateTimeOffset.UtcNow.AddDays(1);
+		if (await leased.TryAcquireRecoveryLeaseAsync(id, handler, LiveLease, cutoff, CancellationToken.None).ConfigureAwait(false) is not null
+			|| await store.GetEntryAsync(id, handler, CancellationToken.None).ConfigureAwait(false) is not null)
+		{
+			throw new TestFixtureAssertionException("Recovery admission recreated a missing entry.");
+		}
+
+		_ = await store.CreateEntryAsync(id, handler, "RecoveryAdmission", CreatePayload("recovery admission"), CreateDefaultMetadata(), CancellationToken.None).ConfigureAwait(false);
+		await AssertDeniedAsync(cutoff).ConfigureAwait(false);
+		var live = await leased.TryAcquireLeaseAsync(id, handler, LiveLease, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not establish the live recovery predecessor.");
+		await AssertDeniedAsync(cutoff).ConfigureAwait(false);
+		if (!await leased.FailAsync(id, handler, live, "release live control", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("Could not release the live recovery control.");
+		}
+
+		_ = await leased.TryAcquireRetryLeaseAsync(id, handler, ReclaimableLease, 3, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not establish the expiring recovery predecessor.");
+		await ExpireLeaseAsync(ReclaimableLease, CancellationToken.None).ConfigureAwait(false);
+		var elapsed = Excalibur.Dispatch.Diagnostics.ValueStopwatch.StartNew();
+		InboxRetryLease? reclaimed;
+		while ((reclaimed = await leased.TryAcquireRecoveryLeaseAsync(id, handler, LiveLease, cutoff, CancellationToken.None).ConfigureAwait(false)) is null)
+		{
+			if (elapsed.Elapsed >= LeaseReclaimDeadline)
+			{
+				throw new TestFixtureAssertionException("Recovery admission stranded an expired Processing lease.");
+			}
+
+			await Task.Delay(ReclaimPollInterval, CancellationToken.None).ConfigureAwait(false);
+		}
+
+		if (!await leased.FailRetryAsync(id, handler, reclaimed.Value, "failure before recovery", null, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("The current recovery owner could not record an ordinary failure.");
+		}
+
+		var failed = await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false);
+		await AssertDeniedAsync(failed.LastAttemptAt ?? throw new TestFixtureAssertionException("Failure lost its retry floor.")).ConfigureAwait(false);
+		_ = await CreateAdminStore(store).MarkFailedAsync(KeyedTenantPartition.FromStoredValue(failed.TenantId), id, handler,
+			"exhausted counter", int.MaxValue, CancellationToken.None).ConfigureAwait(false);
+		var receipt = await leased.TryAcquireRecoveryLeaseAsync(id, handler, LiveLease, cutoff, CancellationToken.None).ConfigureAwait(false);
+		if (receipt is not { RetryCount: int.MaxValue })
+		{
+			throw new TestFixtureAssertionException("Recovery admission imposed a retry ceiling or returned a non-authoritative count.");
+		}
+
+		var before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		if (!await leased.RecordRecoveryDispositionAsync(id, handler, receipt.Value, InboxRecoveryDisposition.DeadLetterAcknowledged,
+			false, "exhausted acknowledged", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("DLQ-only recovery overflowed or failed to settle the maximum counter.");
+		}
+
+		var after = await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false);
+		AssertRetryMessagePreserved(before, after);
+		if (after.RetryCount != int.MaxValue || after.LastAttemptAt != before.LastAttemptAt)
+		{
+			throw new TestFixtureAssertionException("DLQ-only settlement consumed another failure or changed its timestamp.");
+		}
+
+		await AssertDeniedAsync(cutoff).ConfigureAwait(false);
+		await AssertRecoverySchedulingAsync(store, leased).ConfigureAwait(false);
+
+		async Task AssertDeniedAsync(DateTimeOffset floor)
+		{
+			var snapshot = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			if (await leased.TryAcquireRecoveryLeaseAsync(id, handler, LiveLease, floor, CancellationToken.None).ConfigureAwait(false) is not null)
+			{
+				throw new TestFixtureAssertionException("Recovery admission ignored status, live ownership, floor or completed recovery disposition.");
+			}
+
+			AssertRetryEntryUnchanged(snapshot, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		}
+	}
+
+	/// <summary>Verifies recovery settlement fences ownership/count, accepts expired unreplaced ownership and permits ordinary lifecycle restart.</summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		if (RequireRetryStore(store, nameof(RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart)) is not { } leased)
+		{
+			return;
+		}
+
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		var original = await StageFailedRetryEntryAsync(store, leased, id, handler).ConfigureAwait(false);
+		var cutoff = DateTimeOffset.UtcNow.AddDays(1);
+		var first = await leased.TryAcquireRecoveryLeaseAsync(id, handler, ReclaimableLease, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not acquire the recovery receipt.");
+		await AssertRejectedAsync(new InboxRetryLease(first.Token, first.RetryCount + 1)).ConfigureAwait(false);
+		await AssertRejectedAsync(new InboxRetryLease(new LeaseToken("foreign-recovery-owner"), first.RetryCount)).ConfigureAwait(false);
+
+		await ExpireLeaseAsync(ReclaimableLease, CancellationToken.None).ConfigureAwait(false);
+		var elapsed = Excalibur.Dispatch.Diagnostics.ValueStopwatch.StartNew();
+		while (!(await CreateAdminStore(store).GetAllTenantsRecoveryEntriesAsync(cutoff, 20, CancellationToken.None).ConfigureAwait(false))
+			.Any(entry => entry.MessageId == id && entry.HandlerType == handler && entry.TenantId == original.TenantId
+				&& entry.Status == InboxStatus.Processing && entry.RecoveryDisposition == InboxRecoveryDisposition.None
+				&& entry.RetryCount == first.RetryCount))
+		{
+			if (elapsed.Elapsed >= LeaseReclaimDeadline)
+			{
+				throw new TestFixtureAssertionException("Recovery inventory did not witness expiry of the original Processing receipt.");
+			}
+
+			await Task.Delay(ReclaimPollInterval, CancellationToken.None).ConfigureAwait(false);
+		}
+
+		// Inventory observes expiry without acquiring a successor. Deadline expiry alone cannot revoke
+		// this unchanged receipt's authority to record the acknowledged outcome.
+		if (!await leased.RecordRecoveryDispositionAsync(id, handler, first, InboxRecoveryDisposition.DeadLetterAcknowledged,
+			true, "last handler failure acknowledged", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("The expired but unreplaced recovery receipt could not record its acknowledged failure.");
+		}
+
+		var recorded = await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false);
+		AssertRetryMessagePreserved(original, recorded);
+		if (recorded.RetryCount != first.RetryCount + 1 || recorded.LastAttemptAt is null
+			|| recorded.Status != InboxStatus.Failed || recorded.RecoveryDisposition != InboxRecoveryDisposition.DeadLetterAcknowledged)
+		{
+			throw new TestFixtureAssertionException("Recovery settlement lost its disposition or did not charge exactly one failure.");
+		}
+
+		await AssertRejectedAsync(first).ConfigureAwait(false);
+		var ordinary = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 10, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("The old retry admission incorrectly excluded an acknowledged recovery.");
+		if ((await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false)).RecoveryDisposition != InboxRecoveryDisposition.None)
+		{
+			throw new TestFixtureAssertionException("Successful old retry admission did not clear the previous recovery disposition.");
+		}
+
+		await AssertRejectedAsync(new InboxRetryLease(first.Token, ordinary.RetryCount)).ConfigureAwait(false);
+		if (!await leased.RecordRecoveryDispositionAsync(id, handler, ordinary, InboxRecoveryDisposition.Discarded,
+			false, "operator discarded", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("The restarted lifecycle could not record its own disposition.");
+		}
+
+		var fresh = await leased.TryAcquireLeaseAsync(id, handler, LiveLease, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Ordinary admission incorrectly excluded a discarded recovery.");
+		if ((await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false)).RecoveryDisposition != InboxRecoveryDisposition.None)
+		{
+			throw new TestFixtureAssertionException("Ordinary admission retained the old recovery marker.");
+		}
+
+		if (!await leased.CompleteAsync(id, handler, first.Token, CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("Late unfenced success failed to dominate the recovery lifecycle.");
+		}
+
+		await AssertRejectedAsync(new InboxRetryLease(fresh, ordinary.RetryCount)).ConfigureAwait(false);
+
+		async Task AssertRejectedAsync(InboxRetryLease receipt)
+		{
+			var before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			if (await leased.RecordRecoveryDispositionAsync(id, handler, receipt, InboxRecoveryDisposition.Discarded,
+				true, "stale recovery", CancellationToken.None).ConfigureAwait(false))
+			{
+				throw new TestFixtureAssertionException("Recovery settlement accepted an obsolete term, mismatched count or completed entry.");
+			}
+
+			AssertRetryEntryUnchanged(before, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		}
+	}
+
+	/// <summary>Verifies invalid disposition/count and pre-cancellation cannot mutate recovery state.</summary>
+	/// <returns>A task representing the arm.</returns>
+	public virtual async Task RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation()
+	{
+		var store = await CreateStoreForArmAsync().ConfigureAwait(false);
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		var before = await StageRecoveryEntryAsync(store, id, handler, 1).ConfigureAwait(false);
+		var tenant = KeyedTenantPartition.FromStoredValue(before.TenantId);
+		var admin = CreateAdminStore(store);
+		foreach (var (count, disposition, recordFailure) in new[]
+		{
+			(-1, InboxRecoveryDisposition.Discarded, false),
+			(1, InboxRecoveryDisposition.None, false),
+			(1, (InboxRecoveryDisposition)999, false),
+			(int.MaxValue, InboxRecoveryDisposition.Discarded, true),
+		})
+		{
+			await AssertArgumentRejectedAsync(() => admin.RecordRecoveryDispositionAsync(tenant, id, handler, count,
+				disposition, recordFailure, "invalid recovery", CancellationToken.None)).ConfigureAwait(false);
+		}
+
+		using var cancelled = new CancellationTokenSource();
+		await cancelled.CancelAsync().ConfigureAwait(false);
+		await AssertCancellationAsync(() => admin.RecordRecoveryDispositionAsync(tenant, id, handler, 1,
+			InboxRecoveryDisposition.Discarded, false, "cancelled recovery", cancelled.Token)).ConfigureAwait(false);
+		if (AsLeasedStore(store) is { } leased)
+		{
+			var receipt = await leased.TryAcquireRecoveryLeaseAsync(id, handler, LiveLease, DateTimeOffset.UtcNow.AddDays(1), CancellationToken.None).ConfigureAwait(false)
+				?? throw new TestFixtureAssertionException("Could not establish the recovery validation receipt.");
+			before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			foreach (var (count, disposition, recordFailure) in new[]
+			{
+				(-1, InboxRecoveryDisposition.Discarded, false),
+				(1, InboxRecoveryDisposition.None, false),
+				(1, (InboxRecoveryDisposition)999, false),
+				(int.MaxValue, InboxRecoveryDisposition.Discarded, true),
+			})
+			{
+				await AssertArgumentRejectedAsync(() => leased.RecordRecoveryDispositionAsync(id, handler,
+					new InboxRetryLease(receipt.Token, count), disposition, recordFailure, "invalid recovery", CancellationToken.None)).ConfigureAwait(false);
+			}
+
+			await AssertCancellationAsync(() => leased.RecordRecoveryDispositionAsync(id, handler, receipt,
+				InboxRecoveryDisposition.Discarded, false, "cancelled recovery", cancelled.Token)).ConfigureAwait(false);
+		}
+
+		async Task AssertArgumentRejectedAsync(Func<ValueTask<bool>> action)
+		{
+			try
+			{
+				_ = await action().ConfigureAwait(false);
+				throw new TestFixtureAssertionException("Invalid recovery disposition/count was not rejected before mutation.");
+			}
+			catch (ArgumentOutOfRangeException)
+			{
+				AssertRetryEntryUnchanged(before, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			}
+		}
+
+		async Task AssertCancellationAsync(Func<ValueTask<bool>> action)
+		{
+			try
+			{
+				_ = await action().ConfigureAwait(false);
+				throw new TestFixtureAssertionException("Pre-cancelled recovery settlement did not observe cancellation.");
+			}
+			catch (OperationCanceledException)
+			{
+				AssertRetryEntryUnchanged(before, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+			}
+		}
+	}
+
+	private async Task AssertRecoverySchedulingAsync(IInboxStore store, ILeasedInboxStore leased)
+	{
+		var supportsBackoff = store is IInboxStoreCapabilities capabilities
+			? capabilities.SupportsBackoffScheduling : store is IBackoffSchedulableInboxStore;
+		if (!supportsBackoff)
+		{
+			return;
+		}
+
+		var id = GenerateMessageId();
+		var handler = GenerateHandlerType();
+		_ = await StageFailedRetryEntryAsync(store, leased, id, handler).ConfigureAwait(false);
+		var cutoff = DateTimeOffset.UtcNow.AddDays(1);
+		var receipt = await leased.TryAcquireRetryLeaseAsync(id, handler, LiveLease, 4, cutoff, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not establish the scheduled recovery control.");
+		if (!await leased.FailRetryAsync(id, handler, receipt, "future recovery schedule", DateTimeOffset.UtcNow.AddHours(1), CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("Could not persist the future recovery schedule.");
+		}
+
+		var before = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		if (await leased.TryAcquireRecoveryLeaseAsync(id, handler, LiveLease, cutoff, CancellationToken.None).ConfigureAwait(false) is not null
+			|| (await CreateAdminStore(store).GetAllTenantsRecoveryEntriesAsync(null, 20, CancellationToken.None).ConfigureAwait(false))
+				.Any(entry => entry.MessageId == id && entry.HandlerType == handler))
+		{
+			throw new TestFixtureAssertionException("Recovery ignored the provider's persisted future retry schedule.");
+		}
+
+		AssertRetryEntryUnchanged(before, await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		if (!await CreateAdminStore(store).RecordRecoveryDispositionAsync(KeyedTenantPartition.FromStoredValue(before.TenantId),
+			id, handler, before.RetryCount, InboxRecoveryDisposition.Discarded, false, "operator discarded scheduled work", CancellationToken.None).ConfigureAwait(false)
+			|| (await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false)).NextAttemptAt is not null)
+		{
+			throw new TestFixtureAssertionException("Recovery disposition did not clear the persisted retry schedule.");
+		}
+	}
+
+	private async Task<InboxEntry> StageRecoveryEntryAsync(IInboxStore store, string id, string handler, int count)
+	{
+		_ = await store.CreateEntryAsync(id, handler, "RecoveryMessage", CreatePayload("recovery preserves this message"),
+			new Dictionary<string, object>(StringComparer.Ordinal) { ["RecoveryMetadata"] = "preserved" }, CancellationToken.None).ConfigureAwait(false);
+		var created = await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false);
+		if (await CreateAdminStore(store).MarkFailedAsync(KeyedTenantPartition.FromStoredValue(created.TenantId), id, handler,
+			"staged failure history", count, CancellationToken.None).ConfigureAwait(false) != InboxMarkFailedOutcome.Applied)
+		{
+			throw new TestFixtureAssertionException("Could not stage the administrative failure history.");
+		}
+
+		return CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+	}
+
+	private ILeasedInboxStore? RequireRetryStore(IInboxStore store, string arm)
+	{
+		if (AsLeasedStore(store) is { } leased)
+		{
+			return leased;
+		}
+
+		SkipArm(arm, typeof(ILeasedInboxStore), "the store does not implement the optional lease protocol; atomic retry admission and failure were not verified.");
+		AssertLeaseProtocolIsNotAdvertised(store);
+		return null;
+	}
+
+	private async Task<InboxEntry> StageFailedRetryEntryAsync(IInboxStore store, ILeasedInboxStore leased, string id, string handler)
+	{
+		var payload = CreatePayload("The retry owns this payload and all of its message metadata.");
+		var expectedPayload = payload.ToArray();
+		var metadata = new Dictionary<string, object>(StringComparer.Ordinal) { ["RetryPreservationKey"] = "retry-preserved-value" };
+		_ = await store.CreateEntryAsync(id, handler, "RetryPreservationMessage", payload, metadata, CancellationToken.None).ConfigureAwait(false);
+		var original = CaptureRetryEntry(await ReadRetryEntryAsync(store, id, handler).ConfigureAwait(false));
+		if (!original.Payload.AsSpan().SequenceEqual(expectedPayload)
+			|| !original.Metadata.TryGetValue("RetryPreservationKey", out var value) || value?.ToString() != "retry-preserved-value")
+		{
+			throw new TestFixtureAssertionException("The initial retry message did not preserve the staged payload or metadata.");
+		}
+
+		var term = await leased.TryAcquireLeaseAsync(id, handler, LiveLease, CancellationToken.None).ConfigureAwait(false)
+			?? throw new TestFixtureAssertionException("Could not establish the initial failure's lease.");
+		if (!await leased.FailAsync(id, handler, term, "initial failure", CancellationToken.None).ConfigureAwait(false))
+		{
+			throw new TestFixtureAssertionException("Could not establish the initial Failed entry.");
+		}
+
+		return original;
+	}
+
+	private static async Task<InboxEntry> ReadRetryEntryAsync(IInboxStore store, string id, string handler) =>
+		await store.GetEntryAsync(id, handler, CancellationToken.None).ConfigureAwait(false)
+		?? throw new TestFixtureAssertionException("The persisted retry entry disappeared.");
+
+	private static InboxEntry CaptureRetryEntry(InboxEntry entry) => new()
+	{
+		MessageId = entry.MessageId, HandlerType = entry.HandlerType, MessageType = entry.MessageType,
+		Payload = entry.Payload.ToArray(), Metadata = entry.Metadata.ToDictionary(pair => pair.Key, pair => (object)(pair.Value?.ToString() ?? string.Empty), StringComparer.Ordinal),
+		ReceivedAt = entry.ReceivedAt, ProcessedAt = entry.ProcessedAt, TenantId = entry.TenantId,
+		CorrelationId = entry.CorrelationId, CausationId = entry.CausationId, Source = entry.Source,
+		Status = entry.Status, RetryCount = entry.RetryCount, LastError = entry.LastError,
+		LastAttemptAt = entry.LastAttemptAt, NextAttemptAt = entry.NextAttemptAt, RecoveryDisposition = entry.RecoveryDisposition,
+	};
+
+	private static void AssertRetryEntryUnchanged(InboxEntry before, InboxEntry after)
+	{
+		AssertRetryMessagePreserved(before, after);
+		if (before.Status != after.Status || before.RetryCount != after.RetryCount || before.LastError != after.LastError
+			|| before.LastAttemptAt != after.LastAttemptAt || before.NextAttemptAt != after.NextAttemptAt
+			|| before.RecoveryDisposition != after.RecoveryDisposition)
+		{
+			throw new TestFixtureAssertionException("A rejected retry transition mutated persisted retry state.");
+		}
+	}
+
+	private static void AssertRetryMessagePreserved(InboxEntry before, InboxEntry after)
+	{
+		if (before.MessageId != after.MessageId || before.HandlerType != after.HandlerType || before.MessageType != after.MessageType
+			|| !before.Payload.AsSpan().SequenceEqual(after.Payload) || before.ReceivedAt != after.ReceivedAt
+			|| before.ProcessedAt != after.ProcessedAt || before.TenantId != after.TenantId
+			|| before.CorrelationId != after.CorrelationId || before.CausationId != after.CausationId || before.Source != after.Source
+			|| before.Metadata.Count != after.Metadata.Count
+			|| before.Metadata.Any(pair => !after.Metadata.TryGetValue(pair.Key, out var value) || value?.ToString() != pair.Value?.ToString()))
+		{
+			throw new TestFixtureAssertionException("A retry transition changed persisted message content or identity.");
 		}
 	}
 

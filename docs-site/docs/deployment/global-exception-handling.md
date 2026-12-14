@@ -175,10 +175,14 @@ public sealed class MyExceptionHandler : GlobalExceptionHandler
     }
 }
 
-// Replace the registered handler with your subclass.
+// Register your subclass before the framework fallback.
+builder.Services.AddExceptionHandler<MyExceptionHandler>();
 builder.Services.AddDispatchExceptionHandler();
-builder.Services.AddSingleton<IExceptionHandler, MyExceptionHandler>();
 ```
+
+Handlers run in registration order until one returns `true`. Register the custom handler first;
+appending it after the framework handler leaves it unreachable because the framework handler handles
+every exception. Enable both registrations with `app.UseExceptionHandler()`.
 
 :::danger `GetValidationErrors` output reaches production responses unsanitized
 The `errors` member is written whenever this method returns anything, in **every** environment — it is

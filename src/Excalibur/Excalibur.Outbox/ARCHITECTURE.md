@@ -33,6 +33,7 @@ transaction has not committed — learns the message was not accepted.
 |---|---|---|
 | **D1** | Lease before dispatch | A shipped drain hands a message to a transport only from a claim it won in one atomic action at the store. **UNVERIFIED**: true by reading the three publisher loops and the processor (each reaches the transport only through a claimed batch), but no test fails if a drain path dispatches without claiming. A consumer that selects rows with its own query and dispatches them is outside D1; a store cannot see a dispatch it was never asked to authorise. |
 | **S1** | Disjoint claims | Two concurrent claims never return the same message. |
+| **L1** | Nomination is not head-blocked | An eligible staged message is nominated regardless of how many **ineligible** messages precede it in drain order. A drain's batch cap is applied **after** the eligibility predicate, never before it. This is the liveness counterpart of S1, and it has to be stated separately because S1 is satisfied perfectly by a drain that hands out nothing: eligibility (a live lease, a retry floor) is decided by the claim statement on the store, so a candidate read that caps itself first can fill its whole batch with messages the claim will refuse, win none of them, and return empty while claimable messages wait behind them — on every poll, with nothing reporting it, because an empty drain is indistinguishable from an empty outbox. Bound per provider below; it is a bound rather than elimination on every provider that reads candidates and claims them in two steps. |
 | **R1** | Retry floor | A message whose failure is recorded by a shipped drain is not re-claimable before the floor **F** has elapsed, and is re-claimable after it. A caller-computed backoff longer than F is kept; a shorter one is raised to F. |
 | **R2** | Claim-scoped completion | A shipped drain records a failure, a backoff or a dead-letter transition only through the store's claim-scoped member, which applies the write only while the caller's own claim is current: the stored claim identity equals the one the claim returned, byte for byte, and its lease has not expired on the store's clock. Every polling store mints a fresh identity on every claim, so two claim cycles of one process are distinguished. A refusal is returned as `ClaimLost`. |
 | **R2′** | Mark-sent is not claim-scoped | A transport acceptance is recorded as Sent whoever holds the claim now. A drain asks the claim-scoped mark-sent first and, only when it returns `ClaimLost`, records the send through the member that carries no claim term — `IFencedOutboxStore.MarkSentAsync(id, token)` when fencing is active, `IOutboxStore.MarkSentAsync(id)` otherwise. A publish that outlasted its lease is therefore not republished because the row was re-claimed; it is republished only if the second claimant also published it before the mark landed. |
@@ -83,6 +84,36 @@ next, and `OutboxBackgroundService` logs it, records a processing error, waits o
 again. An outbox that cannot read its index therefore logs an error every interval instead of looking idle.
 Whether every other store's claim tells a failed read from an empty one is not bound by an arm —
 **UNVERIFIED** outside Elasticsearch.
+
+**A Marten drain reaches a claimable message behind ineligible ones, bounded (L1).** This provider keeps its
+claims in a table of its own, separate from Marten's document table, so the candidate read cannot see
+eligibility at all — a live lease and a retry floor are both terms in the claim statement that runs
+afterwards (`MartenOutboxClaims.ClaimInTransactionAsync`). Capping the candidate read at the requested batch
+size therefore put the cap on the wrong side of that predicate: a batch's worth of leased or backed-off
+messages at the head consumed every candidate slot and the claim won none of them.
+`MartenOutboxStore.GetUnsentMessagesAsync` now **over-offers** candidates — four per requested message, to a
+ceiling of 1,000 — issues **one** claim over all of them, keeps the first `batchSize` winners in drain order
+and releases the surplus immediately, so the surplus is claimable again at once rather than held by a
+dispatcher that will never send it.
+
+The cap is applied after the claim rather than by paging the claim, and that is a safety requirement, not a
+preference: `ON CONFLICT DO UPDATE` locks every row it is presented, **won or lost**, until the transaction
+commits. One claim statement over an ordinally-sorted array of ids is an ascending chain in one global lock
+order for *any* subset of ids, so two claimants can block but can never form a cycle. A sequence of claim
+statements inside one transaction restarts that chain at each page, partitioned by priority and creation
+time — a different order — and two claimants with different strides deadlock. Note that the existing
+lock-order arm exercises a single statement, so it binds the invariant per statement and would not detect a
+per-transaction violation.
+
+Drain order is now total: priority, then creation time, then message id. Without the id, equally-ranked
+messages were unordered and which of them a drain saw was unspecified.
+
+**Limit, stated rather than hidden:** L1 is *bounded* here, not eliminated. More simultaneously-ineligible
+messages at the head than the candidate ceiling and the drain is blocked again until some of them become
+eligible. Evidence: `MartenOutboxClaimHeadBlockingShould` — a healthy message behind a full batch leased by
+another dispatcher is claimed and the leased ones are not, and a drain returns no more than its batch while
+the surplus it offered is immediately claimable by a second dispatcher. Both mutant-proven. Whether the other
+polling stores bound L1 is **UNVERIFIED**: no arm points this property at them.
 
 **One message's headers never decide whether another can be staged (Elasticsearch).** The store creates its
 index with headers stored and not indexed, and with only the fields its own queries filter and sort on
@@ -405,8 +436,22 @@ messages.**
 **Ordering.** `GetPendingAsync` and `ClaimPendingAsync` return messages in staging order: Cosmos DB and
 Firestore order the query by `createdAt`; DynamoDB reads a global secondary index keyed on partition and
 creation time. That index is eventually consistent, so a just-staged message can be absent from the next
-read (a latency property; the row is durable on the base table). **UNVERIFIED**: no test locks this
-ordering.
+read (a latency property; the row is durable on the base table).
+
+**The DynamoDB index key is normalised to UTC, and that is what makes its ordering true across hosts.**
+The index's range key is a string and the service orders it lexicographically, while a `DateTimeOffset`
+renders whatever offset it carries. An instant staged by a host running at +05:00 and a *later* instant
+staged at +00:00 therefore produce strings whose text order is the reverse of their chronology, so a
+deployment whose hosts do not all run in UTC read its outbox out of creation order — and every message
+was still delivered, so nothing reported it. Every instant this store writes or compares passes through
+one normalising helper (`DynamoDbOutboxStore.FormatInstant`), which converts to UTC before formatting; all
+values are then fixed-width and `Z`-suffixed, so lexicographic order *is* chronological order. The same
+helper is used for the lease instant and the lease cutoff, which are compared against each other as
+strings, and for the retention cutoff, which is compared against the stored publish instant.
+Evidence: `DynamoDbOutboxStoreSilentFailureShould.OrderThePendingReadByTrueCreationInstant_WhenStagingHostsUseDifferentOffsets`,
+mutant-proven. The arm constructs two messages whose offsets differ, which is the only fixture state that
+can detect this — an arm staging with `UtcNow` passes whether or not the instant is normalised.
+Rows written by an earlier version keep their original offset and are not rewritten.
 
 **A DynamoDB pending read finds an unsent message whatever sits ahead of it, and reads in proportion to
 what is pending.** A DynamoDB query's `Limit` caps the entries it reads, before its filter runs, so a page can
@@ -425,10 +470,41 @@ published ones than a batch is read and claimed; a published message is absent f
 an unleased message behind 1,001 leased ones is claimed; publishing twice succeeds. The second and third are
 each mutant-proven. Not run against the AWS service.
 
+**A DynamoDB mark-published refuses an id that names no stored message, on both the single and the batch
+path.** A DynamoDB `Update` is an upsert, so an id naming nothing would *create* a row carrying only the
+key, `isPublished` and a publish instant — no payload, no message type — and report that as success. The
+caller would be told its message was delivered, the store would hold a row that was never staged, and the
+real message, if it exists under another partition, would never be marked. Both paths therefore carry
+`attribute_exists` on the partition key (`MarkAsPublishedAsync`, `BuildMarkPublishedTransactItem`). The
+batch is a `TransactWriteItems` and so is atomic: one unknown id rejects the whole chunk and leaves every
+message in it unpublished, and the per-message error names the offending id so an unknown message is
+distinguishable from a throughput rejection. Evidence:
+`DynamoDbOutboxStoreSilentFailureShould.RefuseABatchMarkPublished_NamingAMessageThatWasNeverStaged`
+(mutant-proven, and it asserts the absence of the fabricated row rather than the return value) with
+`MarkAnEntireBatchPublished_WhenEveryMessageInItWasStaged` as the liveness arm a condition that rejected
+everything would fail.
+
+**A DynamoDB pending read reports a service fault rather than an empty partition, and a table without the
+pending index is refused at initialisation.** These are one defect seen at two points. The index is
+declared in exactly one place — the branch that creates the table — so a table the consumer provisioned
+themselves took the other branch, where nothing checked the index existed; the pending read then failed
+against the missing index, caught the service exception and returned an empty result. A misprovisioned
+table therefore reported a healthy outbox with nothing pending, forever, while holding unsent messages.
+`GetPendingAsync` now propagates the fault, as `ClaimPendingAsync` already did, so **an empty result from
+either read means the partition has nothing pending and nothing else**; and initialisation verifies the
+index on both branches, throwing and naming the table, the index and the key schema to create. The
+wait-for-active loop throws on its deadline instead of falling through to report success. Evidence:
+`RefuseToInitialise_AgainstATableWithNoPendingIndex` and
+`SurfaceAServiceFaultOnThePendingRead_RatherThanReportingAnEmptyPartition`, both mutant-proven, with
+`InitialiseNormally_AgainstATableItProvisionsItself` as the liveness arm. This check is in the store's own
+initialisation and is unrelated to the opt-in relational *Start-up schema check* below, which document
+stores do not answer.
+
 Limits: messages published by an earlier version keep `createdAt` and stay in the index until their TTL
 removes them, so reads cost more until then; with the TTL disabled they never leave, and such a table needs
-`createdAt` removed from its published items once. A message that can never be published has no terminal
-state in this store and stays at the head of its partition.
+`createdAt` removed from its published items once. Only the pending index is verified at initialisation —
+not the TTL attribute, not widths, not the stream specification. **A message that can never be published
+has no terminal state in this store and stays at the head of its partition**; see *Known gaps*.
 
 **A Firestore claim reaches an unleased message behind leased ones.** The lease is not part of the Firestore
 query (an inequality on the lease field would drop every message that was never claimed), so a page of
@@ -497,9 +573,10 @@ only. There is no sweep. The claim described above is a primitive for a poller t
 
 | | Cosmos DB change feed | DynamoDB Streams | Firestore listener |
 |---|---|---|---|
-| Position after a restart | the checkpoint, if an `IChangeFeedCheckpointStore` was given to the store; otherwise `StartPosition`, default now | `StartPosition`, default `LATEST`; nothing is persisted | none needed: the first snapshot carries every unpublished message |
-| Stored while no subscriber ran, default options | **not delivered** (0 of 5) | **not delivered** (0 of 5) | delivered (5 of 5) |
-| Same, `StartPosition.Beginning` | delivered (5 of 5) | delivered while the stream retains it (5 of 5); a message published since is delivered again, because its insert record is replayed (`KnownGap_RedeliverAPublishedRow_WhenStartedFromTheBeginning`) | n/a |
+| Position after a restart | the checkpoint, if an `IChangeFeedCheckpointStore` was given to the store; otherwise `Position`, default `Beginning` | `Position`, default `TRIM_HORIZON`; nothing is persisted | none needed: the first snapshot carries every unpublished message |
+| Stored while no subscriber ran, default options | delivered (5 of 5) | delivered while the stream retains it (5 of 5); a message published since is delivered again, because its insert record is replayed (`KnownGap_RedeliverAPublishedRow_WhenStartedFromTheBeginning`) | delivered (5 of 5) |
+| Same, `ChangeFeedPosition.Now` | **not delivered** (0 of 5) | **not delivered** (0 of 5) | n/a |
+| Same, a position the provider cannot honour (a timestamp on DynamoDB) | n/a — all four kinds are honoured | **refused** by `NotSupportedException` naming the provider and the position, before any message is yielded; the stream is not opened | n/a — the listener takes no position |
 | Failed send, recorded with `IncrementRetryCountAsync` | delivered again (2 deliveries) | delivered again (2 deliveries) | delivered again (2 deliveries) |
 | Failed send, not recorded | **not delivered again** (1 delivery) | **not delivered again** (1 delivery) | **not delivered again while the listener runs** (1 delivery) |
 | Marked published | not delivered again | not delivered again | not delivered again |
@@ -695,6 +772,52 @@ batch removes fewer rows than its size. A dry run, or `RetentionDays <= 0`, dele
 zero. Without `AddOutboxRetention()`, enforcement logs a warning and reports zero for the outbox. Deletion
 is by age only, not by subject.
 
+## Start-up schema check
+
+**A host that opts in, and whose relational outbox table is missing a column the store's statements bind,
+does not start.** The check is opt-in — `AddOutboxSchemaValidation()` — and a host that does not call it is
+unchanged: nothing is registered and no round trip to the database is taken.
+
+A missing column is quietest here, which is why the check earns a start-up round trip. A column missing from
+the stage statement fails loudly, inside the caller's transaction. A column missing from the **completion**
+statement does not: the message is delivered and its row is never marked, so it is delivered again on the
+next drain, indefinitely, and nothing downstream reports anything. That is the silent-redelivery shape the
+delivery guarantee above depends on not happening for a reason other than a crash.
+
+Opting in costs one catalog query at start-up and nothing per message. A schema is a deployment fact settled
+once; re-establishing it per enqueue or per drain would be a worse design and is refused.
+
+| the catalog says | the host |
+|---|---|
+| table present, every required column present | starts |
+| table present, a required column absent | throws `InvalidOperationException` from start-up, naming the table, **every** missing column and the script that declares them |
+| cannot be determined: the table is absent, or the catalog query fails for any reason other than the host's own start being cancelled | starts, and logs one error naming the table, the cause and the script |
+
+Only a definite answer refuses. The undetermined row starts on purpose: no store creates its own outbox
+table, so a table a later start-up step creates is indistinguishable here from one never provisioned, and an
+unreachable database says nothing about the schema. The logged cause is the exception's type and message,
+never a connection string.
+
+**What it verifies and what it does not.** Presence of the message table and of every column in the
+provider's own exported list. Not widths, not nullability, not collations, not indexes. **Only the message
+table**: the dead-letter, fence, transport and submission tables the same scripts provision are reached by
+capabilities a consumer may not have enabled, so requiring them would refuse a deployment that is correct
+for what it uses.
+
+Seam: `OutboxSchemaValidationHostedService` decides; the store answers the probe through `IOutboxSchemaProbe`,
+resolved via `GetService` on the configured store so a decorator that forwards capabilities is probed and a
+store that cannot verify its own schema answers `null`. Providers that answer: SQL Server and PostgreSQL.
+Every document-store and in-memory provider answers `null`, which skips the check rather than refusing the
+store.
+
+Evidence. The decision, over a faked catalog answer: `OutboxSchemaValidationHostedServiceShould` — seven
+arms, including the liveness arm that a guard refusing every schema would fail. That the probe is reached
+through the real container: `OutboxSchemaValidationWiringShould`. That each provider's exported column list
+agrees with the DDL the package ships, in both directions: `SqlServerOutboxSchemaShould`,
+`PostgresOutboxSchemaShould`. **The catalog queries themselves are UNVERIFIED against a real engine** — no
+arm points either probe at a real database with a column dropped, so that each query reports the delta it is
+written to report rests on inspection rather than on a run.
+
 ## Consumer obligations
 
 - **Handlers MUST be idempotent.**
@@ -734,8 +857,9 @@ is by age only, not by subject.
   publisher must be idempotent.
 - **On the change-feed providers, delivery is your code.** A publisher that must deliver every staged
   message MUST run `GetPendingAsync` (or its own `ClaimPendingAsync` poller) on a schedule; the push
-  subscription alone loses messages stored while it was not running (Cosmos DB and DynamoDB on default
-  options) and messages whose failed send was not recorded. Record every failed send with
+  subscription alone loses messages whose failed send was not recorded, messages a DynamoDB stream no
+  longer retains, and — if you set `Position` to `ChangeFeedPosition.Now`, which the default options do
+  not — every message stored while the subscription was not running. Record every failed send with
   `IncrementRetryCountAsync` and stop at your own `RetryCount` limit. Run one subscriber per outbox or make
   receivers idempotent on the message id.
 - **The outbox table's primary key MUST be the message-id column alone.** A composite key lets one id
@@ -779,7 +903,28 @@ is by age only, not by subject.
   (`OutboxReconciliationServiceShould`, mutations named in each arm):
 
   - a `Conflict` answer counts as ACCEPTED, because the receipt and the message row are written in one
-    conditional write, so a receipt existing means the message is there;
+    `Serializable` transaction — the receipt second — so a receipt existing means the message is there.
+    The converse does **not** hold, and that asymmetry is a known gap rather than a design: receipt
+    cleanup is expiry-driven, while a row is purged only once `Status` is sent, so **an unsent row
+    outlives its own receipt**. A row with no receipt makes the reconciler's insert hit the primary key
+    and answer `Unknown`, which it treats as a refusal — so the walk halts there and the checkpoint
+    never advances past that event, blocking every later one;
+
+  - **AND THE TWO PREPARING PROVIDERS CURRENTLY DIVERGE ON THAT STATE. Known gap, disclosed rather than
+    discovered.** The ruled fix is *rollback-and-probe*: on a duplicate key, read the surviving row's
+    tenant and answer from what was read — absent is `Unknown` (the identity is free, so the next attempt
+    inserts: transient, not a stall), this tenant is `Conflict`, another tenant is the new
+    `IdentityNotAvailable`, which is terminal and obliges the caller to stop and surface the message
+    rather than retry.
+
+    | provider | behaviour on a row whose receipt was removed |
+    |---|---|
+    | in-memory | **resolved** — probes the row and answers `Conflict` or `IdentityNotAvailable`, both terminal and retry-invariant |
+    | SQL Server | **still answers `Unknown`, permanently.** The fix is specified in the comment at the duplicate-key catch and is not implemented, because `Conflict` is accepted by the reconciler and advances its checkpoint: a probe that reported it on evidence it had not really established would turn this liveness gap into a lost obligation. That needs a real server to verify |
+
+    So a host on SQL Server still has the stall, and the liveness property stated below is **not** yet
+    established for it. A host on the in-memory store does not. Consumers deriving the conformance kit
+    should expect that difference until the SQL Server probe lands with an arm against a real server;
   - the admission deadline comes from the reconciler's own clock, never from the event — a deadline
     derived from an old event can arrive already expired and is then refused on every retry;
   - the checkpoint advances only to the last accepted event and stops at the first refusal. Advancing
@@ -794,14 +939,30 @@ is by age only, not by subject.
   those answers for those inputs, which is the store's own conformance. No arm kills a process, and its
   subscription binding and lease renewal are not covered by an arm. Ordering is unchanged: a recovered
   message is staged whenever the reconciler reaches it, which may be long after messages staged live.
-- **On default configuration no outbox store stages an event-sourced aggregate's integration events. A host
-  that can save one is refused at start-up, and the save itself never stages nowhere.** The event-sourced
-  repository stages through `IOutboxPreparer`. Measured per store, through each store's public registration,
-  with one integration event type registered:
+- **Only the SQL Server and in-memory outbox stores can stage an event-sourced aggregate's integration
+  events, and doing so needs one registration the framework cannot supply. A host that cannot stage is
+  refused at start-up, and the save itself never stages nowhere.** The event-sourced repository stages
+  through `IOutboxPreparer`, and frames each event with an `IPayloadSerializer`. The two requirements have
+  different characters, and only one of them is the host's to meet:
+
+  - **Header metadata is the framework's.** A store offers `IOutboxPreparer` only when it can write header
+    values by their runtime type, so the framework supplies default metadata (`DefaultOutboxHeaderMetadata`
+    — the scalar types, a nested object and `JsonElement`) to any store whose host registered no
+    `OutboxMetadataSerialization`. Nothing needs registering for the headers the framework itself writes. A
+    host whose headers carry its own object types registers `OutboxMetadataSerialization` and replaces the
+    default; a header value whose type is in neither throws `NotSupportedException` naming that type rather
+    than selecting a reflection fallback.
+  - **The payload serializer is irreducibly the host's**, and is not a gap. The payload is the consumer's own
+    integration event type, so no metadata for it can exist in this assembly, and inferring one at run time
+    is the reflection this framework exists to avoid. A host that would stage with none registered is
+    refused at start-up, naming the aggregate, the event type and the line to add; if start-up validation
+    does not run, the save throws before appending anything and says nothing was saved.
+
+  Measured per store, through each store's public registration, with one integration event type registered:
 
   | Store | What it offers the repository | Default configuration | To stage |
   |---|---|---|---|
-  | SQL Server, in-memory | `IOutboxPreparer`, only when generated `OutboxMetadataSerialization` is registered | refused at start-up, naming the line to add | register `OutboxMetadataSerialization` and an `IPayloadSerializer` (in-memory: read back from the store; SQL Server: not run here) |
+  | SQL Server, in-memory | `IOutboxPreparer`, with no serialization registration | refused at start-up, naming the payload serializer to add | register an `IPayloadSerializer`. In-memory preparation is verified by an arm that prepares a message carrying scalar headers; on SQL Server the capability is verified to be offered on default configuration, and a stage against a real server is that provider's own conformance rather than an arm here |
   | PostgreSQL, Oracle, MongoDB, Redis, Elasticsearch, Marten | no `IOutboxPreparer` | refused at start-up | not possible; use the transactional strategy where the event store supports it, or deferred publication |
   | Cosmos DB, DynamoDB, Firestore | no `IOutboxStore` at all, so the default strategy resolves to deferred publication beside them | refused at start-up | not possible; deferred publication |
 
@@ -848,9 +1009,13 @@ is by age only, not by subject.
 - **D1, S-c, L1 and L2 are UNVERIFIED**, and S-c has no repair.
 - **The change-feed claim's lease depends on claimant clocks**, and its ordering is untested.
 - **Nothing in the framework delivers a Cosmos DB, DynamoDB or Firestore outbox.** There is no drain and no
-  sweep for these stores; the push subscription is at-most-once for a message stored while it was not
-  running (Cosmos DB and DynamoDB on default options) and for a message whose failed send was not recorded,
-  and two subscribers both deliver every message. A recorded failure is redelivered with no backoff or
+  sweep for these stores; the push subscription is at-most-once for a message whose failed send was not
+  recorded, for a message a DynamoDB stream no longer retains, and for a message stored while the
+  subscription was not running **if** `Position` is set to `ChangeFeedPosition.Now` — the default options read the feed
+  from its start and do deliver that message — and two subscribers both deliver every message. Because
+  DynamoDB persists nothing between runs, the default start also replays the retained window on every
+  start, so a published message is handed to the caller again and the caller must be idempotent on the
+  message id. A recorded failure is redelivered with no backoff or
   ceiling, so a message that can never be sent has no terminal state. Resuming a DynamoDB subscription from
   a continuation token fails, and the Firestore subscription ignores the options it is given.
 - **The SQL Server outbox tenant column's totality is UNVERIFIED**: the schema declares it, and no test
@@ -865,16 +1030,37 @@ is by age only, not by subject.
 
 ## Provider maturity
 
-| store | fencing | conformance |
-|---|---|---|
-| InMemory | in-process high-water | full kit, unit suite |
-| SQL Server | durable, `OutboxFence` table | full kit against a container |
-| PostgreSQL | durable, co-atomic with the claim | full kit against a container |
-| Oracle | durable, co-atomic with the claim | full kit against a container, except full-field durability (skipped) |
-| MongoDB | none; `AsSingleWriter()` under an election | kit against a container; retry-floor and ownership arms not confirmed green — **UNVERIFIED** |
-| Redis | none; `AsSingleWriter()` under an election | full kit against a container |
-| Marten | none; `AsSingleWriter()` under an election | kit against a container, not confirmed green — **UNVERIFIED** |
-| Elasticsearch | none; `AsSingleWriter()` under an election | dedicated claim lock against a container; full kit not confirmed green — **UNVERIFIED** |
+| store | fencing | conformance | trimming / Native AOT |
+|---|---|---|---|
+| InMemory | in-process high-water | full kit, unit suite | payload reflective; metadata has a source-generated route |
+| SQL Server | durable, `OutboxFence` table | full kit against a container | payload reflective; metadata has a source-generated route |
+| PostgreSQL | durable, co-atomic with the claim | full kit against a container | payload reflective; metadata unaffected |
+| Oracle | durable, co-atomic with the claim | full kit against a container, except full-field durability (skipped) | payload reflective; metadata unaffected |
+| MongoDB | none; `AsSingleWriter()` under an election | kit against a container; retry-floor and ownership arms not confirmed green — **UNVERIFIED** | payload reflective; metadata unaffected (stored natively) |
+| Redis | none; `AsSingleWriter()` under an election | full kit against a container | payload reflective; **metadata also reflective** |
+| Marten | none; `AsSingleWriter()` under an election | kit against a container, not confirmed green — **UNVERIFIED** | payload reflective; metadata unaffected (stored natively) |
+| Elasticsearch | none; `AsSingleWriter()` under an election | dedicated claim lock against a container; full kit not confirmed green — **UNVERIFIED** | payload reflective; metadata unaffected (stored natively) |
+
+**What the trimming column means, stated plainly because the consequence falls on the consumer's build and
+not on ours.** Every store in this family serializes the message payload from the message's **runtime
+type** on the enqueue path, so **none of them has an ahead-of-time-safe route for the payload**: a host
+that publishes trimmed or Native-AOT gets a diagnostic on `EnqueueAsync`, and there is currently no
+overload or configured resolver to move to. The affected call is one per store
+(`JsonSerializer.SerializeToUtf8Bytes(message, message.GetType(), …)`); the diagnostics on each store's
+enqueue members say so and name no remedy, because none exists yet.
+
+*Metadata* is a separate axis and mostly not affected: message headers are read through a
+source-generated context (`OutboxHeaderJson`), the document stores keep headers natively rather than as
+JSON, and SQL Server and InMemory additionally accept an explicit `OutboxMetadataSerialization` for the
+legacy metadata path they own. **Redis is the one exception in either direction** — it serializes headers
+reflectively as well as the payload, so for that store the metadata half of the hazard is real.
+
+Consumers choosing a store for an edge or serverless deployment should read this column rather than the
+source. **Known gap:** the payload route is the same on all eight, so this column does not yet
+discriminate between them on the axis that matters most for an AOT publish — closing it is a change to
+the shared serialization seam rather than to any one provider. No AOT publish has been run against any of
+these stores, so the column describes the annotated call sites and the serializer each one reaches, not an
+observed publish result.
 
 ## Evidence
 

@@ -18,7 +18,6 @@ Excalibur.Data.InMemory.InMemoryPersistenceProvider.GetMetadata() -> System.Coll
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.InMemoryPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.InMemory.InMemoryProviderOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.InMemory.InMemoryPersistenceProvider!>! logger) -> void
-Excalibur.Data.InMemory.InMemoryPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.IsReadOnly.get -> bool
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.Name.get -> string!

@@ -33,7 +33,7 @@ public sealed class NoTenantTermJustificationAnalyzer : DiagnosticAnalyzer
 
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DataDiagnosticDescriptors.NoTenantTermJustificationIsEmpty);
+		[DataDiagnosticDescriptors.NoTenantTermJustificationIsEmpty];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

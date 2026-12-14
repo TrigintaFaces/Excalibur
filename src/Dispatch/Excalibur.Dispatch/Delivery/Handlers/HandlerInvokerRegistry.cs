@@ -5,10 +5,9 @@
 namespace Excalibur.Dispatch.Delivery.Handlers;
 
 /// <summary>
-/// Partial class for the handler invoker registry.
+/// Canonical authority for complete compiled invocation registrations.
 /// </summary>
-/// <remarks> This partial class is completed by the source generator with the invoker mappings. </remarks>
+/// <remarks>Generated bridges and explicit registrations share the same stable publication cells.</remarks>
 public static partial class HandlerInvokerRegistry
 {
-	// Generated registry will be added by HandlerInvokerSourceGenerator
 }

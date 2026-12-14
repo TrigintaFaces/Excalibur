@@ -79,13 +79,15 @@ public sealed class TenantPartitionParameterAnalyzer : DiagnosticAnalyzer
 	internal const string DataRequestBaseMetadataName = "Excalibur.Data.DataRequestBase`2";
 
 	/// <summary>The partition-valued types whose only purpose is to name a tenant.</summary>
-	internal static readonly ImmutableArray<string> TenantPartitionMetadataNames = ImmutableArray.Create(
+	internal static readonly ImmutableArray<string> TenantPartitionMetadataNames =
+	[
 		"Excalibur.Dispatch.TenantScope",
-		"Excalibur.Dispatch.KeyedTenantPartition");
+		"Excalibur.Dispatch.KeyedTenantPartition",
+	];
 
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DataDiagnosticDescriptors.TenantPartitionParameterIsDiscarded);
+		[DataDiagnosticDescriptors.TenantPartitionParameterIsDiscarded];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

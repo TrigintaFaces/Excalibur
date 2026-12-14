@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json.Serialization;
 
 using Excalibur.Dispatch.Configuration;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -31,6 +32,52 @@ namespace Excalibur.Dispatch.Hosting.AspNetCore.Tests;
 [SuppressMessage("Design", "CA1034", Justification = "Public DTOs and handlers are discovered by ASP.NET and Dispatch.")]
 public sealed partial class MetadataEndpointRegistrationShould : UnitTestBase
 {
+	/// <summary>
+	/// Registers the compiled invoker for this fixture's handler/message pair.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <see cref="Excalibur.Dispatch.Messaging.LocalMessageBus"/> validates its invocation metadata in its
+	/// CONSTRUCTOR and throws when a registered handler has no compiled invoker — a deliberate fail-fast
+	/// for the ahead-of-time path, because a reflective fallback is the deficiency this framework exists
+	/// to remove. Production satisfies it through the source generator; this test project does not
+	/// reference the generator, so the pair is registered by hand.
+	/// </para>
+	/// <para>
+	/// <b>This single missing registration failed 25 tests across SEVEN other fixtures</b>, because the
+	/// registry is static and the throw happens when the bus is CONSTRUCTED — so any fixture that built a
+	/// bus died on a pair declared over here, and the error named a type the failing test had never heard
+	/// of. That is why it read as unrelated flakiness rather than one missing line.
+	/// </para>
+	/// </remarks>
+	/// <remarks>
+	/// <para>
+	/// A MODULE INITIALIZER, not a static constructor, and the difference is the whole fix. A static
+	/// constructor runs when ITS OWN class is first touched, so registering here fixed only this
+	/// fixture's arms and left the others failing on pairs declared elsewhere. A module initializer runs
+	/// once at assembly load, before any test, which is the only timing that works when the registry is
+	/// static and the throw happens in the bus CONSTRUCTOR.
+	/// </para>
+	/// <para>
+	/// It lives inside the class rather than in one shared file because several fixtures declare their
+	/// handlers <c>private</c>, which no external initializer can name.
+	/// </para>
+	/// </remarks>
+	[System.Runtime.CompilerServices.ModuleInitializer]
+	internal static void RegisterInvokers()
+	{
+		HandlerInvokerRegistry.RegisterInvoker<PlaceOrderHandler, PlaceOrder, Receipt>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+		HandlerInvokerRegistry.RegisterInvoker<UndescribedHandler, UndescribedQuery, Undescribed>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+
+		// The void-returning overload: an action with no response, and an event.
+		HandlerInvokerRegistry.RegisterInvoker<TouchHandler, Touch>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+		HandlerInvokerRegistry.RegisterInvoker<SeenHandler, Seen>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+	}
+
 	[Fact]
 	public async Task BindAJsonBodyThroughRegisteredMetadataAndDispatchOnce()
 	{

@@ -1,1 +1,74 @@
 #nullable enable
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultPriority.get -> int
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultPriority.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultRefreshInterval.get -> System.TimeSpan
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultRefreshInterval.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultReplicas.get -> int
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultReplicas.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultShards.get -> int
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultShards.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.DefaultTemplateOptions() -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.Environment.get -> Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions!
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions.Environment.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.EnvironmentOptions() -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.Name.get -> string!
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.Name.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.RefreshInterval.get -> System.TimeSpan
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.RefreshInterval.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.ReplicaCount.get -> int
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.ReplicaCount.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.UseDevelopmentSettings.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions.UseDevelopmentSettings.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.DefaultTemplate.get -> Excalibur.Data.ElasticSearch.IndexManagement.DefaultTemplateOptions!
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.DefaultTemplate.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.Enabled.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.Enabled.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.IndexManagementOptions() -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.Lifecycle.get -> Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions!
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.Lifecycle.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.Optimization.get -> Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions!
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexManagementOptions.Optimization.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.ColdPhaseDuration.get -> System.TimeSpan
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.ColdPhaseDuration.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.DeleteAfterColdPhase.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.DeleteAfterColdPhase.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.Enabled.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.Enabled.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.HotPhaseDuration.get -> System.TimeSpan
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.HotPhaseDuration.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.LifecycleManagementOptions() -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.WarmPhaseDuration.get -> System.TimeSpan
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions.WarmPhaseDuration.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.AutoOptimize.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.AutoOptimize.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.CompressionLevel.get -> string!
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.CompressionLevel.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.ForceMergeOnRollover.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.ForceMergeOnRollover.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.MaxSegmentsPerTier.get -> int
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.MaxSegmentsPerTier.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.MergePolicy.get -> string!
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.MergePolicy.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions.OptimizationOptions() -> void
+*REMOVED*static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddElasticsearchIndexManagement(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Microsoft.Extensions.DependencyInjection.ElasticSearchServiceCollectionExtensions.AddElasticsearchIndexManagement(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+*REMOVED*Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.ElasticsearchMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory, string! meterName = "Excalibur.Data.ElasticSearch", string? version = null, double[]? durationHistogramBuckets = null) -> void
+Excalibur.Data.ElasticSearch.Monitoring.ElasticsearchMetrics.ElasticsearchMetrics(System.Diagnostics.Metrics.IMeterFactory! meterFactory, string! meterName = "Excalibur.Data.ElasticSearch", string? version = null, Excalibur.Data.ElasticSearch.Monitoring.MetricsOptions? metrics = null) -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexOptimizationOptions.OptimizeRefreshInterval.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexOptimizationOptions.OptimizeRefreshInterval.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexOptimizationOptions.OptimizeReplicaCount.get -> bool
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.IndexOptimizationOptions.OptimizeReplicaCount.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.TemplateMigrationOptions.MigrationTimeout.get -> System.TimeSpan
+*REMOVED*Excalibur.Data.ElasticSearch.IndexManagement.TemplateMigrationOptions.MigrationTimeout.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.Persistence.ElasticsearchPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.ElasticSearch.Persistence.ElasticsearchPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.ElasticSearch.Security.EncryptedFieldResult.WrappedKey.get -> Excalibur.Compliance.WrappedDataKey?
+Excalibur.Data.ElasticSearch.Security.EncryptedFieldResult.WrappedKey.init -> void
+*REMOVED*Excalibur.Data.ElasticSearch.Projections.StepOperationType.DeleteIndex = 6 -> Excalibur.Data.ElasticSearch.Projections.StepOperationType
+*REMOVED*Excalibur.Data.ElasticSearch.Projections.StepOperationType.Transform = 3 -> Excalibur.Data.ElasticSearch.Projections.StepOperationType
+*REMOVED*Excalibur.Data.ElasticSearch.Projections.StepOperationType.Validate = 4 -> Excalibur.Data.ElasticSearch.Projections.StepOperationType

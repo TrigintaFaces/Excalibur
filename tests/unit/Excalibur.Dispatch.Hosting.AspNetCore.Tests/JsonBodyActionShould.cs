@@ -24,6 +24,25 @@ namespace Excalibur.Dispatch.Hosting.AspNetCore.Tests;
 [SuppressMessage("Design", "CA1034", Justification = "Public DTOs and handlers are discovered by ASP.NET and Dispatch.")]
 public sealed class JsonBodyActionShould : UnitTestBase
 {
+	/// <summary>
+	/// Registers this fixture's compiled invokers at assembly load.
+	/// </summary>
+	/// <remarks>
+	/// See the note on <c>ValueTypeResponseActionShould.RegisterInvokers</c>: LocalMessageBus validates
+	/// invocation metadata in its constructor, this project does not reference the source generator, and
+	/// the registry is static — so an unregistered pair here failed tests in other fixtures entirely.
+	/// </remarks>
+	[System.Runtime.CompilerServices.ModuleInitializer]
+	internal static void RegisterInvokers()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<Handler, Action, int>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<NullableHandler, NullableQuery, Payload?>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+	}
+
 	[Theory]
 	[InlineData("/body", false)]
 	[InlineData("/mapped", true)]

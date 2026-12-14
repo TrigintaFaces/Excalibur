@@ -252,8 +252,19 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentNullException.ThrowIfNull(position);
 
-		await _stateStore.SavePositionAsync(_options.ProcessorName, position, cancellationToken)
+		var outcome = await _stateStore.SavePositionAsync(_options.ProcessorName, position, cancellationToken)
 			.ConfigureAwait(false);
+
+		// Advanced BY NAME, never "not a refusal": the published position means "the store holds exactly this".
+		// Unknown -- the value a default or an unset result produces -- must therefore leave the position alone,
+		// which costs a redelivery the handler is already required to tolerate, instead of asserting a write
+		// that never landed. RefusedAsStale is excluded too: the store holds a LATER position than this one, so
+		// publishing this one would name a checkpoint that is not in the store.
+		if (outcome != CdcPositionSaveOutcome.Advanced)
+		{
+			LogCheckpointNotAdvanced(_options.ProcessorName, position.ShardPositions.Count, outcome.ToString());
+			return;
+		}
 
 		_currentPosition = position;
 		LogPositionConfirmed(_options.ProcessorName, position.ShardPositions.Count);
@@ -861,6 +872,12 @@ public sealed partial class DynamoDbCdcProcessor : IDynamoDbCdcProcessor
 	[LoggerMessage(DataDynamoDbEventId.CdcPositionConfirmed, LogLevel.Debug,
 		"Position confirmed for processor '{ProcessorName}' with {ShardCount} shards")]
 	private partial void LogPositionConfirmed(string processorName, int shardCount);
+
+	[LoggerMessage(DataDynamoDbEventId.CdcCheckpointNotAdvanced, LogLevel.Warning,
+		"The checkpoint store did not advance processor '{ProcessorName}' to the offered position across "
+		+ "{ShardCount} shard(s) (outcome {Outcome}), so the published position was left where it was and "
+		+ "these records will be redelivered.")]
+	private partial void LogCheckpointNotAdvanced(string processorName, int shardCount, string outcome);
 
 	[LoggerMessage(DataDynamoDbEventId.CdcShardsDiscovered, LogLevel.Information, "Discovered {NewCount} new shards (total: {TotalCount})")]
 	private partial void LogShardsDiscovered(int newCount, int totalCount);

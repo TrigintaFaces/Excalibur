@@ -2,6 +2,11 @@
 
 This sample demonstrates how to use **Azure Cosmos DB** as an event store with **Excalibur.EventSourcing**.
 
+Each new domain event needs its own stable `EventId`. A batch that repeats an identity
+is rejected before Cosmos DB access, including when the two payloads differ. For a retry
+of the same append, retain its original ordered events and identities; generating new
+IDs does not reconcile an uncertain commit. The repository handles event encoding.
+
 ## Features
 
 - **Cosmos DB Event Store** - Persistent event storage with global distribution

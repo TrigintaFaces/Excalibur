@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Delivery.Registry;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -128,8 +129,11 @@ public sealed partial class TransportInboundPumpShould
 		MessageTypeRegistry.RegisterType<OrderPaidV1>();
 		MessageTypeRegistry.RegisterType<OrderPaidV2>();
 		_ = services.AddSingleton(probe);
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<OrderShippedV2, OrderShippedV2Handler>();
 		_ = services.AddScoped<IEventHandler<OrderShippedV2>, OrderShippedV2Handler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ReserveStockV2, ReserveStockV2Handler>();
 		_ = services.AddScoped<IActionHandler<ReserveStockV2>, ReserveStockV2Handler>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<OrderPaidV2, OrderPaidV2Handler>();
 		_ = services.AddScoped<IEventHandler<OrderPaidV2>, OrderPaidV2Handler>();
 		_ = services.AddMessageUpcasting(b => b
 			.RegisterUpcaster(new OrderShippedUpcaster { Throw = throwingUpcaster })

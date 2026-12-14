@@ -158,6 +158,20 @@ public sealed class InboxProcessorCompositeInFlightKeyShould
 
 			// Both entries are recognised as already-handled duplicates: the one success path that does not
 			// depend on payload deserialization, so this arm isolates the producer's in-flight key.
+			//
+			// WHAT THIS STUB MAKES THE ARM BLIND TO, stated because an adversarial review read it as a
+			// vacuous arm and the honest answer is narrower than that. Returning true for ANY string means
+			// the arm cannot distinguish a deduplication identity composed from (TenantId, MessageId,
+			// HandlerType) from one that is the bare message id. It is sound for the property it asserts --
+			// every (MessageId, HandlerType) entry is queued in a single run -- and blind to the identity.
+			//
+			// DO NOT "FIX" IT BY ASSERTING THE HANDLERS RAN. They deliberately do not: the duplicate path
+			// finalizes an entry WITHOUT invoking, which is the whole reason this fixture can avoid payload
+			// deserialization. An invocation assertion here would contradict the arrangement the arm needs.
+			//
+			// The identity property is covered instead by InboxProcessorCrossTenantDeduplicationShould,
+			// which seeds a real recording store and whose mutant is two-part -- both the write and the read
+			// must be pre-fix, because the defect is a COLLISION rather than a mismatch.
 			var deduplicationStore = A.Fake<IDeduplicationStore>();
 			_ = A.CallTo(() => deduplicationStore.ContainsAsync(A<string>._, A<CancellationToken>._))
 				.Returns(true);

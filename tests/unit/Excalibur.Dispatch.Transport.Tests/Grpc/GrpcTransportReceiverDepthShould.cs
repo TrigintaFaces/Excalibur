@@ -114,7 +114,7 @@ public sealed class GrpcTransportReceiverDepthShould : IAsyncDisposable
 		var result = (TransportReceivedMessage)mapMethod.Invoke(NewReceiver(), [grpcMsg])!;
 
 		// Assert
-		result.Id.ShouldBe("recv-123");
+		result.DeliveryId.ShouldBe("recv-123");
 		result.Body.ToArray().ShouldBe(new byte[] { 10, 20, 30 });
 		result.ContentType.ShouldBe("application/octet-stream");
 		result.MessageType.ShouldBe("OrderEvent");

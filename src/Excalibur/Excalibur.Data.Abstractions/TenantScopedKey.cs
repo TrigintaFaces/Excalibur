@@ -118,6 +118,6 @@ public static class TenantScopedKey
 		Excalibur.Dispatch.TenantId.ThrowIfSurroundingWhitespace(tenantId, nameof(tenantId));
 		ArgumentNullException.ThrowIfNull(segments);
 
-		return Prefix + SegmentedKey.Compose(segments.Prepend(tenantId).ToArray());
+		return Prefix + SegmentedKey.Compose([.. segments.Prepend(tenantId)]);
 	}
 }
