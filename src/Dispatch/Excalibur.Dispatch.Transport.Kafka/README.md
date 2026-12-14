@@ -93,7 +93,8 @@ The consumer group identifies group membership; it is not a topic fallback. Conf
 at least one topic before receiving or subscribing. Each received message's `Source`
 identifies its actual Kafka topic.
 
-The receiver and subscriber for a registration share the consumer and its offset progress.
+The receiver and subscriber for each transport name share one consumer and its offset progress.
+Different names have independent receive sessions, subscriptions, and settlement authority.
 If both run, they compete for records; they do not each receive a copy. Stopping or disposing
 the subscriber drains its own work without closing the consumer used by the receiver.
 Service-provider disposal drains entered receive operations and subscriptions before closing
@@ -104,6 +105,12 @@ If you register your own native consumer, the framework drains its receive opera
 calling `Close()` on that supplied handle. DI still disposes results of your service factories;
 preconstructed singleton instances remain caller-owned. Your native consumer's graceful close
 behavior is your responsibility.
+
+The first registered transport uses the unkeyed `IConsumer<string, byte[]>` service for
+compatibility. Later transports use that service keyed by their exact, case-sensitive name.
+Register native overrides in those slots. Within one provider, a native handle can belong to
+only one transport name; resolving a second name with the same handle fails before it receives.
+Topic and receive-limit settings are captured before an application-supplied native factory runs.
 
 Subscription cancellation lets an active handler finish its decision. Explicit asynchronous
 disposal also signals cancellation to active handler and dead-letter work, then waits for them

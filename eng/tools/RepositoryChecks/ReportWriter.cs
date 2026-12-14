@@ -28,6 +28,8 @@ internal static class ReportWriter
             concreteTypes = evidence.ConcreteTypes,
             publishedDerivations = evidence.PublishedDerivations,
             armSuites = evidence.ArmSuites.OrderBy(suite => suite.Identity, StringComparer.Ordinal).ToArray(),
+            nonTestExecutableProjects = evidence.NonTestExecutableProjects.Order(StringComparer.Ordinal).ToArray(),
+            nonTestExecutableKits = evidence.NonTestExecutableKits.OrderBy(suite => suite.Identity, StringComparer.Ordinal).ToArray(),
             armWiringFailures = verdict.ArmFailures,
             conformanceGuards = verdict.Guards,
             publishedKits = evidence.PublishedKits.Order(StringComparer.Ordinal).ToArray(),

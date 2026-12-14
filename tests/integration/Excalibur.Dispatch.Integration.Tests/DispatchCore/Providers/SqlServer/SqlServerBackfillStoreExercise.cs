@@ -352,7 +352,7 @@ internal static class SqlServerBackfillStoreExercise
             {
                 throw new InvalidOperationException($"Expected {expected} independently blocked SQL operations; concurrency was not established.");
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromMilliseconds(20), cancellationToken).ConfigureAwait(false); // delay-ok: Poll the blocked-session witness; the 15s retry budget refuses continued absence.
         }
     }
 

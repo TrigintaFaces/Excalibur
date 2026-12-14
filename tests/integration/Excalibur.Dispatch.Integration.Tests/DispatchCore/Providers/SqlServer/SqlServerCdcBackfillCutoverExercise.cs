@@ -102,7 +102,7 @@ internal static partial class SqlServerCdcBackfillCutoverExercise
             catch (SqlException exception) when (DateTimeOffset.UtcNow < deadline &&
                 (exception.Message.Contains("SQLServerAgent is starting", StringComparison.OrdinalIgnoreCase) || exception.Message.Contains("14258", StringComparison.Ordinal)))
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromMilliseconds(250), cancellationToken).ConfigureAwait(false); // delay-ok: Retry SQL Agent startup (14258); the 60s retry deadline refuses continued failure.
             }
         }
     }
@@ -562,7 +562,7 @@ internal static partial class SqlServerCdcBackfillCutoverExercise
                 {
                     throw new InvalidOperationException($"SQL Server Agent did not capture {expected} rows; no CDC proof was obtained.");
                 }
-                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken).ConfigureAwait(false); // delay-ok: Poll SQL Agent capture; missing expected rows fails after 60s.
             }
         }
 

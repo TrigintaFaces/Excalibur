@@ -356,6 +356,10 @@ public sealed class CosmosDbInboxStoreKitConformanceShould : InboxStoreConforman
 		FailedEntry_MustBeReAdmittedByTheLeasePath();
 
 	[Fact]
+	public Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath_Test() =>
+		FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath();
+
+	[Fact]
 	public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() =>
 		LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt();
 

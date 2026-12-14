@@ -166,7 +166,7 @@ public sealed class AwsSqsInboundPumpIntegrationShould(AwsSqsContainerFixture fi
 
 	private async Task<string> DescribeQueuesAsync(string source, string deadLetter)
 	{
-		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)); // deadline-ok: bounds diagnostic queries only after the behavioral arm has already failed.
 		try
 		{
 			var sourceAttributes = await fixture.SqsClient.GetQueueAttributesAsync(new GetQueueAttributesRequest

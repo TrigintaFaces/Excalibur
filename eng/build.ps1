@@ -333,7 +333,12 @@ try {
             $dotnetCommand = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
             $resolvedHost = [IO.File]::ResolveLinkTarget($dotnetCommand, $true)
             if ($null -ne $resolvedHost) { $dotnetCommand = $resolvedHost.FullName }
-            $sdkVersion = (Get-Content (Join-Path $repoRoot 'global.json') -Raw | ConvertFrom-Json).sdk.version
+            Push-Location $repoRoot
+            try { $sdkVersion = & $dotnetCommand --version; $sdkExit = $LASTEXITCODE } finally { Pop-Location }
+            if ($sdkExit -ne 0 -or $sdkVersion -isnot [string] -or [string]::IsNullOrWhiteSpace($sdkVersion) -or
+                $sdkVersion.Contains("`n") -or $sdkVersion.Contains("`r")) {
+                throw 'Cannot resolve the SDK selected by global.json for required-test discovery.'
+            }
             $sdkDirectory = Join-Path ([IO.Path]::GetDirectoryName($dotnetCommand)) "sdk/$sdkVersion"
             & (Join-Path $PSScriptRoot 'ci/invoke-required-tests.ps1') -TestArguments $testArgs `
                 -ContextPath $RequiredTestContext -EvidenceDirectory (Join-Path $results "$prefix.required") `

@@ -104,17 +104,24 @@ public sealed class DynamoDbStreamsSubscriptionPositionRefusalShould
 		await using var subscription = harness.Build();
 		await subscription.StartAsync(CancellationToken.None);
 
-		using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+		using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+		await using var reader = subscription.ReadChangesAsync(cts.Token).GetAsyncEnumerator();
+		var reading = reader.MoveNextAsync().AsTask();
 		try
 		{
-			await foreach (var _ in subscription.ReadChangesAsync(cts.Token))
-			{
-				break;
-			}
+			await harness.IteratorRequested.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 		}
-		catch (OperationCanceledException)
+		finally
 		{
-			// The stream is empty by design; the assertion is about which iterator was requested.
+			await cts.CancelAsync();
+			try
+			{
+				await reading.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+			}
+			catch (OperationCanceledException) when (cts.IsCancellationRequested)
+			{
+				// The stream is empty by design; stop only after observing the requested iterator.
+			}
 		}
 
 		var request = harness.IteratorRequests.Find(r => r.ShardId == ShardId);
@@ -137,6 +144,8 @@ public sealed class DynamoDbStreamsSubscriptionPositionRefusalShould
 		public Harness(ChangeFeedPosition position) => _position = position;
 
 		public List<GetShardIteratorRequest> IteratorRequests { get; } = [];
+
+		public TaskCompletionSource IteratorRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 		public DynamoDbStreamsSubscription<Doc> Build()
 		{
@@ -170,7 +179,11 @@ public sealed class DynamoDbStreamsSubscriptionPositionRefusalShould
 
 			A.CallTo(() => streams.GetShardIteratorAsync(
 					A<GetShardIteratorRequest>._, A<CancellationToken>._))
-				.Invokes((GetShardIteratorRequest r, CancellationToken _) => IteratorRequests.Add(r))
+				.Invokes((GetShardIteratorRequest r, CancellationToken _) =>
+				{
+					IteratorRequests.Add(r);
+					IteratorRequested.TrySetResult();
+				})
 				.Returns(Task.FromResult(new GetShardIteratorResponse { ShardIterator = "it-1" }));
 
 			A.CallTo(() => streams.GetRecordsAsync(A<GetRecordsRequest>._, A<CancellationToken>._))

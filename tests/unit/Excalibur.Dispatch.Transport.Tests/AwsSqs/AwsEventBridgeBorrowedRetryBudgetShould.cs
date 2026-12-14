@@ -384,6 +384,8 @@ public sealed class AwsEventBridgeBorrowedRetryBudgetShould
 			services.Configure<InMemoryOutboxOptions>(options => options.LeaseTimeoutSeconds = leaseSeconds);
 		}
 		var provider = services.BuildServiceProvider();
+		HandlerInvokerRegistry.RegisterInvoker<PublishHandler, EventBridgeBorrowedRetryEvent>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
 		provider.GetRequiredService<IHandlerRegistry>().Register(typeof(EventBridgeBorrowedRetryEvent), typeof(PublishHandler), expectsResponse: false);
 		return provider;
 	}

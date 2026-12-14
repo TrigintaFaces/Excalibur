@@ -173,6 +173,8 @@ public sealed class AwsSnsPersistedRetryPhysicalRequestsShould
 		services.Configure<InMemoryOutboxOptions>(options => options.FailureBackoffFloorSeconds = 1);
 		AwsPersistedOutboxObservation.Register(services);
 		var provider = services.BuildServiceProvider();
+		HandlerInvokerRegistry.RegisterInvoker<PublishHandler, PhysicalRequestEvent>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
 		provider.GetRequiredService<IHandlerRegistry>().Register(typeof(PhysicalRequestEvent), typeof(PublishHandler), expectsResponse: false);
 		return provider;
 	}

@@ -2,6 +2,8 @@
 -- Apply before deploying the new binaries; mixed old/new writers are unsupported.
 -- Existing records remain recovery-visible (None = 0); no outcome is inferred from retry counts.
 -- Customize the schema/table name if the store does not use the default table.
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+
 DECLARE
     column_count NUMBER;
 BEGIN

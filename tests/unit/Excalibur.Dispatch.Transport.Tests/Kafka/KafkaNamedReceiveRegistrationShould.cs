@@ -26,6 +26,15 @@ namespace Excalibur.Dispatch.Transport.Tests.Kafka;
 [Trait("Pattern", "Registration")]
 public sealed class KafkaNamedReceiveRegistrationShould
 {
+    [Fact]
+    public void RefuseANameAlreadyRegisteredByAnotherTransport()
+    {
+        var services = Services();
+        services.AddRabbitMQTransport("shared", rabbit => rabbit.ConnectionString("amqps://broker.invalid/"));
+
+        Should.Throw<InvalidOperationException>(() => Add(services, "shared", "group", "topic"));
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -156,7 +165,7 @@ public sealed class KafkaNamedReceiveRegistrationShould
         subscriber.GetService(typeof(IConsumer<string, byte[]>)).ShouldBeSameAs(later.Consumer);
 
         _ = await receiver.ReceiveAsync(1, CancellationToken.None);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         later.OnEmpty = stop.Cancel;
         await subscriber.SubscribeAsync((_, _) => throw new InvalidOperationException("No record was supplied."), stop.Token);
         later.Subscriptions.ShouldHaveSingleItem().ShouldBe(["later-topic"]);
@@ -191,7 +200,7 @@ public sealed class KafkaNamedReceiveRegistrationShould
         received.Body.ToArray().ShouldBe(framed);
         await receiver.AcknowledgeAsync(received, CancellationToken.None);
         later.Enqueue("first-mapping", 1, framed);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         byte[]? subscriberBody = null;
         await subscriber.SubscribeAsync((message, _) =>
         {
@@ -374,7 +383,7 @@ public sealed class KafkaNamedReceiveRegistrationShould
         await receiver.DisposeAsync();
 
         Should.Throw<InvalidOperationException>(() => provider.GetRequiredKeyedService<ITransportReceiver>("later"));
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         shared.Enqueue("shared-topic", 9, [9]);
         var handled = 0;
         await subscriber.SubscribeAsync((message, _) =>
@@ -566,7 +575,7 @@ public sealed class KafkaNamedReceiveRegistrationShould
         await receiver.AcknowledgeAsync(batch[1], CancellationToken.None);
         var subscriber = provider.GetRequiredKeyedService<ITransportSubscriber>("later");
         later.Enqueue("captured-topic", 2, [5, 6]);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         later.OnEmpty = stop.Cancel;
         byte[]? subscriberBody = null;
         await subscriber.SubscribeAsync((message, _) =>

@@ -180,11 +180,13 @@ $sdkRoot = [IO.Path]::GetFullPath((Join-Path $sdk '../..'))
 $dotnet = Join-Path $sdkRoot $(if ($IsWindows) { 'dotnet.exe' } else { 'dotnet' })
 if (-not (Test-Path -LiteralPath $dotnet -PathType Leaf)) { throw 'SDK host is missing.' }
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$pinnedSdk = (Get-Content (Join-Path $repoRoot 'global.json') -Raw | ConvertFrom-Json).sdk.version
+# Let the SDK resolver enforce global.json, including its permitted patch roll-forward.
+# Discovery must still load the same SDK selected for this repository, not another installed SDK.
 Push-Location $repoRoot
 try { $actualSdk = & $dotnet --version; $sdkExit = $LASTEXITCODE } finally { Pop-Location }
-if ($sdkExit -ne 0 -or $actualSdk -cne $pinnedSdk -or [IO.Path]::GetFileName($sdk) -cne $pinnedSdk) {
-    throw 'Discovery must use the exact SDK pinned in global.json.'
+if ($sdkExit -ne 0 -or $actualSdk -isnot [string] -or [string]::IsNullOrWhiteSpace($actualSdk) -or
+    $actualSdk.Contains("`n") -or $actualSdk.Contains("`r") -or [IO.Path]::GetFileName($sdk) -cne $actualSdk) {
+    throw 'Discovery must use the SDK selected by global.json for this repository.'
 }
 $oldRoot = $env:DOTNET_ROOT
 $oldPath = $env:PATH

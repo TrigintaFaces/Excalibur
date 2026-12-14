@@ -22,7 +22,7 @@ In summary, on the machines and dates stated there:
 |---|---:|---:|
 | Mean per typed query dispatch (25 Nov 2026) | 293–332 ns | 2,280–2,995 ns (cold process) |
 | Bytes allocated per dispatch | 264 | 264 |
-| `Main` to first completed dispatch | 3.5–6.9 ms | 173–365 ms |
+| Time from `Main` to first completed dispatch | 3.5–6.9 ms | 173–365 ms |
 | Minimal app executable (24 Nov 2026) | 6.7 MB, self-contained | 4 MB plus the shared runtime |
 | Process start to first dispatch, minimal app | median 78 ms | median 437 ms |
 
@@ -55,6 +55,7 @@ The column describes known warning contracts when trim/AOT analysis is enabled, 
 |---------|-----------|-------|
 | `Excalibur.Dispatch` | Warns you | Discovered handlers dispatch through source-generated typed invokers (`PrecompiledDirectActionDispatch`). Annotated declarations include `ContextValidationDispatchBuilderExtensions.UseContextValidation`, `ContextValidationServiceCollectionExtensions.AddContextValidation`, `DeliveryServiceCollectionExtensions.AddInboxOptions` and 38 more. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Abstractions` | Warns you | Interface methods carry warning contracts for their implementations. Annotated declarations include `IFencedOutboxStore.GetUnsentMessagesAsync`, `IOutboxDispatcher.RunOutboxDispatchAsync`, `IOutboxProcessor.DispatchPendingMessagesAsync` and 12 more. Other paths still require their own trim/AOT validation. |
+| `Excalibur.Dispatch.CloudEvents` | Warns you | The `AddCloudEvents` overload without `IJsonTypeInfoResolver` and the `CloudEventContentTypes` formatter/serialization helpers carry trim/dynamic-code warning contracts. Use the resolver overload with generated metadata covering your payload types, then publish and exercise the configured paths. |
 | `Excalibur.Dispatch.Patterns` | Warns you | Annotated declarations include `ClaimCheck.ClaimCheckMessageSerializer`, `ClaimCheckServiceCollectionExtensions.AddClaimCheck`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Patterns.Azure` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddAzureBlobClaimCheck`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `AzurePatternsServiceCollectionExtensions.AddAzureBlobClaimCheck`. Other paths still require their own trim/AOT validation. |
 | `Excalibur.Dispatch.Patterns.ClaimCheck.InMemory` | Warns you | Annotated path: the `IConfiguration`-binding overload of `AddInMemoryClaimCheck`, which reflects over the options type. The overload taking options in code avoids that configuration-binding path. Annotated declarations include `InMemoryClaimCheckServiceCollectionExtensions.AddInMemoryClaimCheck`. Other paths still require their own trim/AOT validation. |

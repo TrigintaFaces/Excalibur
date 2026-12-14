@@ -314,7 +314,7 @@ public sealed class SqlServerActivityGroupCreateOutcomeShould(SqlServerFixture f
 			WHERE session_id=@session AND blocking_session_id=@blocker AND wait_type LIKE N'LCK_M_%';
 			""", deadline.Token, ("@session", session), ("@blocker", blocker)) != 1)
 		{
-			await Task.Delay(TimeSpan.FromMilliseconds(20), deadline.Token);
+			await Task.Delay(TimeSpan.FromMilliseconds(20), deadline.Token); // delay-ok: Poll SQL-owned lock state; the deadline refuses absent blocking.
 		}
 	}
 

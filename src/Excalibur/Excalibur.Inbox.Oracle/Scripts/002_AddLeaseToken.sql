@@ -1,6 +1,8 @@
 -- Stop all inbox writers before applying this migration and deploying the new provider.
 -- Existing live leases retain their expiry and remain exclusive until it passes.
 -- Customize the table name if the store does not use the default table.
+WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+
 DECLARE
     existing_columns PLS_INTEGER;
 BEGIN

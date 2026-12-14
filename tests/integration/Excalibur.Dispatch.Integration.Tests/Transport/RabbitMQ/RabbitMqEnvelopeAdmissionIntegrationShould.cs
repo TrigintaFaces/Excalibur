@@ -101,7 +101,7 @@ public sealed class RabbitMqEnvelopeAdmissionIntegrationShould(RabbitMqContainer
 			}
 			finally
 			{
-				using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+				using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)); // deadline-ok: cleanup starts after acceptance and settlement observations exit; it cannot truncate their earlier waits.
 				await pump.StopAsync(stop.Token);
 				await execution.WaitAsync(stop.Token);
 			}
@@ -215,7 +215,7 @@ public sealed class RabbitMqEnvelopeAdmissionIntegrationShould(RabbitMqContainer
 			{
 				return;
 			}
-			await Task.Delay(250, timeout.Token);
+			await Task.Delay(250, timeout.Token); // delay-ok: polls the real broker ACK counter within the cancellation bound; elapsed time is never success evidence.
 		}
 	}
 
@@ -230,7 +230,7 @@ public sealed class RabbitMqEnvelopeAdmissionIntegrationShould(RabbitMqContainer
 			{
 				return message;
 			}
-			await Task.Delay(100);
+			await Task.Delay(100); // delay-ok: polls the real DLQ for the refused envelope within the observation window; only an actual delivery satisfies the arm.
 		}
 		throw new TimeoutException("The refused envelope never reached the real RabbitMQ dead-letter queue.");
 	}

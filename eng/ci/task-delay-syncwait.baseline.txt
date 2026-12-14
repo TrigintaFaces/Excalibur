@@ -88,8 +88,6 @@ tests/integration/Excalibur.Dispatch.Integration.Tests/Messaging/MessageDispatch
 tests/integration/Excalibur.Dispatch.Integration.Tests/Messaging/MessageDispatchIntegrationShould.cs|using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
 tests/integration/Excalibur.Dispatch.Integration.Tests/Observability/EventSourcing/DynamoDbEventStoreTelemetryTestFixture.cs|await Task.Delay(500).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Resilience/ResiliencePolicyIntegrationShould.cs|await Task.Delay(10, TestCancellationToken).ConfigureAwait(false);
-tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/AwsSqs/AwsSqsInboundPumpIntegrationShould.cs|await Task.Delay(100);
-tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/AwsSqs/AwsSqsInboundPumpIntegrationShould.cs|await Task.Delay(TimeSpan.FromSeconds(4), cancellationToken);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/GooglePubSub/GooglePubSubSubscriberIntegrationShould.cs|await Task.Delay(TimeSpan.FromMilliseconds(150 * attempt)).ConfigureAwait(false);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/Kafka/KafkaInboundPumpIntegrationShould.cs|await Task.Delay(250);
 tests/integration/Excalibur.Dispatch.Integration.Tests/Transport/Kafka/KafkaInboundPumpIntegrationShould.cs|await Task.Delay(50);

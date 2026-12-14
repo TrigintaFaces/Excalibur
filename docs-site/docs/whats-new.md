@@ -1751,7 +1751,7 @@ replacement, where there is one, is named beside it.
   context validation, which can contain field values, are not written. Default true.
 - `DispatchTelemetryOptions.GlobalTags`: attached to every `ActivitySource` and `Meter` that
   `IDispatchTelemetryProvider` creates, so a telemetry SDK reports them as instrumentation scope attributes.
-- <a id="elasticsearch-metrics-honour-metricsoptions"></a>`MetricsOptions.Enabled`, `IncludeDuration`,
+- `MetricsOptions.Enabled`, `IncludeDuration`,
   `IncludeSuccessFailureRates`, `IncludeCircuitBreakerState`, `IncludeRetryAttempts` and
   `IncludeDocumentCounts` under `ElasticSearch:Monitoring:Metrics`: each flag now decides whether the
   instrument it names is created at all, so one left off costs nothing at startup and nothing per
@@ -2373,7 +2373,7 @@ If you construct these types yourself, pass the factory:
 | `new UnifiedBatchingMiddleware(options, logger, loggerFactory)` | `new UnifiedBatchingMiddleware(options, logger, loggerFactory, meterFactory)` |
 | `new InMemoryCacheTagTracker()` | `new InMemoryCacheTagTracker(meterFactory)` |
 | `new ContextFlowMetrics(options)` | `new ContextFlowMetrics(meterFactory, options)` |
-| `new ElasticsearchMetrics(meterName, version, buckets)`, `new ElasticsearchMetrics(meterFactory, meterName, version, buckets)` | `new ElasticsearchMetrics(meterFactory, meterName, version, metricsOptions)` — the bucket array is now `MetricsOptions.DurationHistogramBuckets` on the options object, which also carries the flags described under [Elasticsearch metrics are configurable](#elasticsearch-metrics-honour-metricsoptions) |
+| `new ElasticsearchMetrics(meterName, version, buckets)`, `new ElasticsearchMetrics(meterFactory, meterName, version, buckets)` | `new ElasticsearchMetrics(meterFactory, meterName, version, metricsOptions)` — the bucket array is now `MetricsOptions.DurationHistogramBuckets` on the options object, which also carries the flags described under [Options that now take effect](#options-that-nothing-read-now-take-effect-or-are-removed) |
 | `new SqlServerPersistenceMetrics(options)` | `new SqlServerPersistenceMetrics(meterFactory, options)` |
 
 The retry, circuit-breaker, context-validation, inbox, metrics-logging and poison-message middleware, `AdaptiveTtlCache` and `ProjectionCacheInvalidator` take an optional `IMeterFactory? meterFactory` as their last constructor parameter. The container supplies it; when you construct one yourself without a factory it records no metrics.

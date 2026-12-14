@@ -15,7 +15,6 @@ using Excalibur.Dispatch.Transport.Kafka;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -57,9 +56,9 @@ internal static class KafkaTransportReceiveRegistration
 		services.TryAddKeyedProtectedReceiver(name, (sp, _) =>
 		{
 			var deadLetterManager = ResolveDeadLetterManager(sp, name);
-			var session = sp.GetRequiredService<KafkaConsumerSession>();
+			var session = sp.GetRequiredKeyedService<KafkaConsumerSession>(name);
 			var logger = sp.GetRequiredService<ILogger<KafkaTransportReceiver>>();
-			var consumerOptions = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(name).Consumer;
+			var consumerOptions = sp.GetRequiredKeyedService<KafkaConsumerRegistration.ReceiveSettings>(name);
 			var maxPayloadBytes = consumerOptions.MaxPayloadBytes;
 
 			// READ, not defaulted. KafkaOptions.Consumer.MaxBatchSize is a documented, Range-validated
@@ -114,14 +113,14 @@ internal static class KafkaTransportReceiveRegistration
 		_ = services.AddKeyedSingleton(name, (sp, _) =>
 		{
 			var deadLetterManager = ResolveDeadLetterManager(sp, name);
-			var session = sp.GetRequiredService<KafkaConsumerSession>();
+			var session = sp.GetRequiredKeyedService<KafkaConsumerSession>(name);
 			var logger = sp.GetRequiredService<ILogger<KafkaTransportSubscriber>>();
 			var source = transportOptions.ConsumerOptions?.GroupId ?? name;
-			var consumerOptions = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(name).Consumer;
+			var consumerOptions = sp.GetRequiredKeyedService<KafkaConsumerRegistration.ReceiveSettings>(name);
 			var maxPayloadBytes = consumerOptions.MaxPayloadBytes;
 
 			// A handler must finish inside max.poll.interval.ms or the consumer is evicted; 10% is left for the poll.
-			var handlerBudget = TimeSpan.FromMilliseconds(consumerOptions.MaxPollIntervalMs * 0.9);
+			var handlerBudget = consumerOptions.HandlerBudget;
 			// The session shares the native consumer's subscription, tracker, and settlement authority.
 			var meter = sp.GetRequiredService<IMeterFactory>().Create(TransportTelemetryConstants.MeterName(name));
 			var poison = new KafkaPoisonRecordRouter(deadLetterManager, meter, source, logger);

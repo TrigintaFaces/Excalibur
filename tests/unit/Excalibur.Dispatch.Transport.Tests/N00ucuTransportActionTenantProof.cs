@@ -12,7 +12,7 @@
 // host with no ambient tenant established at all. Corrected design: TransportContextFactory.
 // CreateForReceive/CreateForSend call ApplyAmbientTenantFallback(), which reads
 // TenantContextHolder.Current directly -- registration-independent, absence stays absence. These
-// tests bind the DEFAULT container (AddDispatch() only, no tenancy call at all).
+// tests bind the default tenancy services with explicit handler composition and no tenancy call.
 //
 // Measured through the REAL, unmocked RabbitMQTransportAdapter.ReceiveAsync -- the actual production
 // method every inbound RabbitMQ message goes through, which internally calls the actual internal
@@ -83,14 +83,14 @@ public sealed class N00ucuTransportActionTenantProof
 	public async Task ReceiveAsync_PlainIDispatchAction_GetsAmbientTenantThreadedOntoContext_OnTheDefaultContainer()
 	{
 		// Arrange: real DI, real dispatcher, real middleware pipeline -- not mocks. DEFAULT container:
-		// AddDispatch() only, no AddTenantContext()/AddMultiTenancy() call at all -- the container a
+		// Explicit handler composition, no AddTenantContext()/AddMultiTenancy() call -- the container a
 		// consumer actually receives.
 		var capture = new Capture();
 		var services = new ServiceCollection();
 		services.AddLogging();
 		services.AddSingleton(capture);
-		services.AddSingleton<IActionHandler<PlainCommand>, PlainCommandHandler>();
-		_ = services.AddDispatch(typeof(N00ucuTransportActionTenantProof).Assembly);
+		services.AddActionHandler<PlainCommand, PlainCommandHandler>(ServiceLifetime.Singleton);
+		_ = services.AddDispatch(static _ => { });
 
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
@@ -142,8 +142,8 @@ public sealed class N00ucuTransportActionTenantProof
 		var services = new ServiceCollection();
 		services.AddLogging();
 		services.AddSingleton(capture);
-		services.AddSingleton<IActionHandler<PlainCommand>, PlainCommandHandler>();
-		_ = services.AddDispatch(typeof(N00ucuTransportActionTenantProof).Assembly);
+		services.AddActionHandler<PlainCommand, PlainCommandHandler>(ServiceLifetime.Singleton);
+		_ = services.AddDispatch(static _ => { });
 		_ = services.AddDefaultTenantContext(); // registers SingleTenantContext -- TenantId is ALWAYS "__default__"
 
 		await using var provider = services.BuildServiceProvider();
@@ -171,8 +171,8 @@ public sealed class N00ucuTransportActionTenantProof
 		var services = new ServiceCollection();
 		services.AddLogging();
 		services.AddSingleton(capture);
-		services.AddSingleton<IEventHandler<TenantMetadataDomainEvent>, TenantMetadataDomainEventHandler>();
-		_ = services.AddDispatch(typeof(N00ucuTransportActionTenantProof).Assembly);
+		services.AddEventHandler<TenantMetadataDomainEvent, TenantMetadataDomainEventHandler>(ServiceLifetime.Singleton);
+		_ = services.AddDispatch(static _ => { });
 
 		await using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();

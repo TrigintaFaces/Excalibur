@@ -49,7 +49,7 @@ public sealed class AwsLambdaSampleScopedInvocationShould : UnitTestBase
         }
 
         _ = services.AddScoped<ScopeConsumer>();
-        _ = services.AddScoped<IEventHandler<OrderCreatedEvent>, ScopeWitnessHandler>();
+        _ = services.AddEventHandler<OrderCreatedEvent, ScopeWitnessHandler>(ServiceLifetime.Scoped);
         _ = services.AddDispatch(dispatch =>
             dispatch.AddHandlersFromAssembly(typeof(OrderCreatedHandler).Assembly));
         _ = services.AddExcaliburAwsLambdaServerless();

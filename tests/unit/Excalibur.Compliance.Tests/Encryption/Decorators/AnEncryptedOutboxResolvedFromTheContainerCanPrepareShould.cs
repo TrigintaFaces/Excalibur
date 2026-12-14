@@ -40,7 +40,7 @@ namespace Excalibur.Compliance.Tests.Encryption.Decorators;
 [Trait("Component", "Encryption")]
 public sealed class AnEncryptedOutboxResolvedFromTheContainerCanPrepareShould
 {
-	private const string Secret = "beneficiary-iban-GB29NWBK60161331926819";
+	private const string TestPlaintext = "test-payment-payload";
 
 	[Fact]
 	public async Task Offer_ordinary_preparation_on_the_store_a_host_resolves()
@@ -73,7 +73,7 @@ public sealed class AnEncryptedOutboxResolvedFromTheContainerCanPrepareShould
 		// And it must be the MEDIATING capability, not the inner store's. Forwarding would make the host
 		// start and stage plaintext, which is strictly worse than refusing to start.
 		var prepared = await ((IOutboxPreparer)capability).PrepareMessageAsync(
-			new OutboundMessage("payment-instructed", Encoding.UTF8.GetBytes(Secret), "bank-queue")
+			new OutboundMessage("payment-instructed", Encoding.UTF8.GetBytes(TestPlaintext), "bank-queue")
 			{
 				Id = "row-1",
 				TenantId = "tenant-a"
@@ -82,7 +82,7 @@ public sealed class AnEncryptedOutboxResolvedFromTheContainerCanPrepareShould
 			CancellationToken.None).ConfigureAwait(false);
 
 		Encoding.UTF8.GetString(prepared.GetCanonicalWireBytes()).ShouldNotContain(
-			Secret,
+			TestPlaintext,
 			Case.Sensitive,
 			"the prepared submission's canonical representation is what the provider persists, so plaintext "
 			+ "here is plaintext at rest through a store the consumer asked to encrypt.");

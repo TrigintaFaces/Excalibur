@@ -4,6 +4,22 @@
   "description": "Per-pattern verdict on eng/ci/aot-suppression-baseline.json suppressions. Keyed by (file, warningId, justification) -- deliberately line-number-free so line drift never invalidates a verdict. One entry covers every baseline row sharing that exact triple. verdict is one of: PROVABLY-SAFE (the annotated call demonstrably reaches no reflection under any supported composition -- cite the callee/control), SHOULD-PROPAGATE (the reflection is real and not reaching the consumer anywhere; convert suppress->Requires* and remove the baseline row), UNCLASSIFIED-NEEDS-OWNER (outside this lane's packages; gate stays red until the owning lane classifies it). Gated by eng/ci/aot-suppression-classification-gate.py -- an unclassified baseline row or a stale entry is a gate FAILURE, not a warning.",
   "classifications": [
     {
+      "file": "src/Excalibur/Excalibur.Inbox.Redis/RedisInboxJsonContext.cs",
+      "warningId": "IL2026",
+      "justification": "Reached only where reflection serialization is available; native hosts use generated metadata below.",
+      "verdict": "PROVABLY-SAFE",
+      "mechanism": "Compiler-only pragma around a guarded compatibility branch, not a claim that arbitrary metadata is trim-safe. Native AOT makes RuntimeFeature.IsDynamicCodeSupported false; ordinary trimmed applications disable JsonSerializer.IsReflectionEnabledByDefault. Both paths use generated RedisInboxJsonContext metadata. A trimmed JIT application that explicitly enables JSON reflection can reach the reflective writer, but the pragma is not emitted into the assembly, so publish-time IL2026 still reaches that consumer. Do not replace this pragma with an emitted suppression.",
+      "demonstratedBy": "2026-12-14, SDK 10.0.405 / ILLink 10.0.16: published tests/harnesses/RedisInboxPreservationAotProbe for win-x64 with BuildExamplesAndTests=true; native publish succeeded without warnings and the executable passed 176 checks against an isolated Redis instance. Re-published its compiled assemblies with --no-build --no-restore, BuildProjectReferences=false, PublishAot=false, PublishTrimmed=true, and JsonSerializerIsReflectionEnabledByDefault=true: linker reported IL2026 specifically at RedisInboxJson.Serialize and failed. The reflection-disabled control with UseAppHost=false published successfully. These controls establish generated-path safety and preservation of the consumer diagnostic; they do not certify reflection-enabled trimmed metadata. Logs: artifacts/ci-nxir95/redis-native-publish.log, redis-native-run.log, redis-reflection-control.log, redis-trimmed-control.log. Microsoft documents compiler-only pragma behavior at https://learn.microsoft.com/en-us/dotnet/core/deploying/trimming/fixing-warnings#how-to-suppress-warnings."
+    },
+    {
+      "file": "src/Excalibur/Excalibur.Inbox.Redis/RedisInboxJsonContext.cs",
+      "warningId": "IL3050",
+      "justification": "Reached only where reflection serialization is available; native hosts use generated metadata below.",
+      "verdict": "PROVABLY-SAFE",
+      "mechanism": "The reflective writer is inside RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault. Native AOT substitutes the first switch with false and removes that branch; the remaining writer uses generated RedisInboxJsonContext metadata. The source pragma affects compiler diagnostics only and cannot suppress an ahead-of-time compiler diagnostic if the guarded branch becomes reachable.",
+      "demonstratedBy": "2026-12-14: tests/harnesses/RedisInboxPreservationAotProbe published successfully as win-x64 Native AOT using SDK 10.0.405 with warnings treated as errors, then passed 176 native Redis preservation, codec and retry checks. Its startup controls require dynamic code and reflection-based JSON to be disabled; its public store operations exercise the generated writer, supported scalar/JsonElement metadata and refusal of unsupported application objects before stored data changes. Logs: artifacts/ci-nxir95/redis-native-publish.log and redis-native-run.log."
+    },
+    {
       "file": "src/Dispatch/Excalibur.Dispatch.Abstractions/EventSourcing/EventSerializationDefaults.cs",
       "warningId": "IL2026",
       "justification": "Canonical is the reflection-based event-serialization contract; the explicit DefaultJsonTypeInfoResolver is the default reflection resolver, consistent with CreateCanonicalOptions.",

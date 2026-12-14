@@ -11,6 +11,12 @@ internal sealed class ConformanceEvidence
     /// <summary>Gets static test-entry-point reference coverage for published conformance arms.</summary>
     internal List<ArmSuite> ArmSuites { get; } = [];
 
+    /// <summary>Gets kits hosted by evaluated non-test executables, whose entry point is not xUnit discovery.</summary>
+    internal List<ArmSuite> NonTestExecutableKits { get; } = [];
+
+    /// <summary>Gets projects proven to be non-test executables without a resolved xUnit Fact definition.</summary>
+    internal List<string> NonTestExecutableProjects { get; } = [];
+
     /// <summary>Gets reflection guard coverage measured from the published source assembly.</summary>
     internal ConformanceGuardResult? Guards { get; private set; }
 
@@ -37,10 +43,10 @@ internal sealed class ConformanceEvidence
 
     /// <summary>Accumulates one evaluated project's facts.</summary>
     /// <exception cref="InvalidOperationException">Conditional source has unevaluated syntax variants.</exception>
-    internal int Add(Compilation compilation, IAssemblySymbol? published, string? testRoot = null)
+    internal int Add(Compilation compilation, IAssemblySymbol? published, string? testRoot = null, bool nonTestExecutable = false)
     {
         var found = ConformanceForkRule.Analyze(compilation, published, testRoot);
-        ArmSuites.AddRange(ConformanceArmWiring.Analyze(compilation, published));
+        (nonTestExecutable ? NonTestExecutableKits : ArmSuites).AddRange(ConformanceArmWiring.Analyze(compilation, published));
         if (published is not null && Guards is null)
         {
             Guards = ConformanceGuardRule.Analyze(compilation, published);

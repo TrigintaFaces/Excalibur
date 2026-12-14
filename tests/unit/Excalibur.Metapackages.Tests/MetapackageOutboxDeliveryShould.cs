@@ -7,6 +7,8 @@ using Excalibur.SqlServer;
 
 using Microsoft.Extensions.Hosting;
 
+using Tests.Shared.Infrastructure;
+
 namespace Excalibur.Metapackages.Tests;
 
 /// <summary>
@@ -265,25 +267,14 @@ public sealed class MetapackageOutboxDeliveryShould : UnitTestBase
 			}
 		}
 
-		public async Task<bool> WaitForAsync(string messageId, TimeSpan timeout)
-		{
-			var deadline = DateTimeOffset.UtcNow + timeout;
-
-			while (DateTimeOffset.UtcNow < deadline)
+		public Task<bool> WaitForAsync(string messageId, TimeSpan timeout) =>
+			WaitHelpers.WaitUntilAsync(() =>
 			{
 				lock (_delivered)
 				{
-					if (_delivered.Contains(messageId))
-					{
-						return true;
-					}
+					return _delivered.Contains(messageId);
 				}
-
-				await Task.Delay(TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
-			}
-
-			return false;
-		}
+			}, timeout, TimeSpan.FromMilliseconds(50));
 	}
 
 	// A minimal real publisher: it reads what is pending, records it, and settles it. Minimal rather than a

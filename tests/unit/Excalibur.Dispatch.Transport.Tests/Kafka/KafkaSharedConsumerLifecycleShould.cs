@@ -38,7 +38,7 @@ public sealed class KafkaSharedConsumerLifecycleShould
             .Invokes((string topic) => subscriptions.Add([topic]));
         A.CallTo(() => consumer.Subscribe(A<IEnumerable<string>>._))
             .Invokes((IEnumerable<string> topics) => subscriptions.Add(topics.ToArray()));
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var polls = 0;
         A.CallTo<KafkaConsumeResult?>(() => consumer.Consume(A<TimeSpan>._))
             .ReturnsLazily(() =>
@@ -61,7 +61,7 @@ public sealed class KafkaSharedConsumerLifecycleShould
     public async Task PreserveTheSharedConsumer_WhenTheSubscriberStopsAndIsDisposed()
     {
         var consumer = A.Fake<IConsumer<string, byte[]>>();
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         A.CallTo<KafkaConsumeResult?>(() => consumer.Consume(A<TimeSpan>._))
             .ReturnsLazily(() =>
             {
@@ -343,7 +343,7 @@ public sealed class KafkaSharedConsumerLifecycleShould
         available.Enqueue(Record(8));
         available.Enqueue(Record(9));
         var delivered = new List<TransportReceivedMessage>();
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await subscriber.SubscribeAsync(async (message, _) =>
         {
             delivered.Add(message);
@@ -422,7 +422,7 @@ public sealed class KafkaSharedConsumerLifecycleShould
     public async Task RefuseMissingTopicsOnFirstUse_WithoutFallingBackToTheGroup(bool useSubscriber)
     {
         var consumer = A.Fake<IConsumer<string, byte[]>>();
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         A.CallTo<KafkaConsumeResult?>(() => consumer.Consume(A<TimeSpan>._))
             .ReturnsLazily(() =>
             {

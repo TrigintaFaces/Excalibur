@@ -70,11 +70,10 @@ public sealed class RabbitMqDispatcherLazinessShould
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(counter);
-        services.AddSingleton<IActionHandler<LocalAction>, LocalHandler>();
+        services.AddActionHandler<LocalAction, LocalHandler>(ServiceLifetime.Singleton);
         services.AddDispatch(dispatch =>
         {
             dispatch.WithSerialization(s => s.RegisterSystemTextJson().UseSystemTextJson());
-            dispatch.AddHandlersFromAssembly(typeof(RabbitMqDispatcherLazinessShould).Assembly);
             dispatch.UseRouting(routing =>
             {
                 routing.Transport.Route<RemoteEvent>().To("orders");

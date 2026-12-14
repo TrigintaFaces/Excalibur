@@ -53,7 +53,9 @@ internal static class TestTimingCensus
 		// 2026-12-05 by operator decision, after this census spent three weeks unreachable behind an
 		// earlier refusal in the same job and 91 new lines accumulated unseen. The ledger header carries
 		// the full record and the burn-down still owed; this number is not a verdict that 243 is fine.
-		var verdict = CoverageLedger.Evaluate(hits, baseline, 243);
+		// Two obsolete AWS SQS delay rows were removed after the semantic census proved both absent.
+		// Keep the ceiling at the remaining 241 rows so their removal cannot create room for new debt.
+		var verdict = CoverageLedger.Evaluate(hits, baseline, 241);
 		var passed = verdict.NewContracts.Length == 0 && verdict.StaleExceptions.Length == 0;
 		await File.WriteAllTextAsync(reportPath, JsonSerializer.Serialize(new
 		{

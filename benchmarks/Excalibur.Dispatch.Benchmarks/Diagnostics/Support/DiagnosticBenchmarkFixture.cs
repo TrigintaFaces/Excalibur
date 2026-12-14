@@ -73,13 +73,25 @@ internal sealed class DiagnosticEventHandler : IEventHandler<DiagnosticEvent>
 	}
 }
 
-internal sealed class FanOutEventHandler<TMarker> : IEventHandler<DiagnosticEvent>
+internal sealed class FanOutEventHandler<TMarker> : IEventHandler<DiagnosticEvent>, IInvocableHandler
 	where TMarker : class
 {
 	public ValueTask HandleAsync(DiagnosticEvent eventMessage, IMessageContext context, CancellationToken cancellationToken)
 	{
 		_ = eventMessage.Value + eventMessage.Name.Length;
 		return ValueTask.CompletedTask;
+	}
+
+	public async ValueTask<object?> InvokeAsync(IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken)
+	{
+		ArgumentNullException.ThrowIfNull(message);
+		if (message is not DiagnosticEvent supported)
+		{
+			throw new InvalidOperationException("The fan-out handler does not support this message type.");
+		}
+
+		await HandleAsync(supported, context, cancellationToken).ConfigureAwait(false);
+		return null;
 	}
 }
 

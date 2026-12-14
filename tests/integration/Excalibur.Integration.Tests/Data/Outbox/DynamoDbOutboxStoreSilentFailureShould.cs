@@ -340,7 +340,7 @@ public sealed class DynamoDbOutboxStoreSilentFailureShould
 				return documents;
 			}
 
-			await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
+			await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false); // delay-ok: polls the eventually consistent GSI for staged messages within the existing observation window.
 		}
 
 		documents.Count.ShouldBe(expected,

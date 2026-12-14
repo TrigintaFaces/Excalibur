@@ -226,7 +226,6 @@
       "excalibur.dispatch": {
         "type": "Project",
         "dependencies": {
-          "CloudNative.CloudEvents.SystemTextJson": "[2.8.0, )",
           "Cronos": "[0.12.0, )",
           "Excalibur.Dispatch.Abstractions": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection": "[10.0.13, )",
@@ -254,15 +253,6 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Options": "[10.0.13, )"
-        }
-      },
-      "CloudNative.CloudEvents.SystemTextJson": {
-        "type": "CentralTransitive",
-        "requested": "[2.8.0, )",
-        "resolved": "2.8.0",
-        "contentHash": "En3Bvf7tTbGyB/AWJIPGw8ksh1OgiSI3cBXmNvuH9+PMR4l0vVRlp9YsTu+gY7S/0VFyJDHP66P3uZHzgsRQ7w==",
-        "dependencies": {
-          "CloudNative.CloudEvents": "2.8.0"
         }
       },
       "Cronos": {

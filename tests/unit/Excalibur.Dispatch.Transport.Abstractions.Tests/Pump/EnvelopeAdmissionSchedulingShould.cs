@@ -370,9 +370,9 @@ public sealed class EnvelopeAdmissionSchedulingShould
 		var admission = NewSignal();
 		using var session = new TransportProcessingSession(permits, TimeSpan.FromSeconds(3), CancellationToken.None,
 			CancellationToken.None, awaitAdmission ? admission.Task : null);
-		await Task.Delay(TimeSpan.FromSeconds(2));
+		await Task.Delay(TimeSpan.FromSeconds(2)); // delay-ok: spend preparation time inside the real three-second Stopwatch/CTS budget; resumed cancellation below must retain that charge.
 		var entry = session.EnterDispatchAsync().AsTask();
-		await Task.Delay(TimeSpan.FromMilliseconds(3500));
+		await Task.Delay(TimeSpan.FromMilliseconds(3500)); // delay-ok: hold the admission/permit queue beyond the original real budget; the pending entry must survive until explicit release.
 		entry.IsCompleted.ShouldBeFalse("admission and permit waiting must not consume the processing budget");
 		if (awaitAdmission)
 		{
@@ -399,7 +399,7 @@ public sealed class EnvelopeAdmissionSchedulingShould
 		using var permits = new SemaphoreSlim(1, 1);
 		using var session = new TransportProcessingSession(permits, TimeSpan.FromSeconds(3), CancellationToken.None, CancellationToken.None);
 		var preparationToken = session.Token;
-		await Task.Delay(TimeSpan.FromSeconds(2));
+		await Task.Delay(TimeSpan.FromSeconds(2)); // delay-ok: consume the real preparation budget before immediate dispatch; the original token and remaining cancellation bound are asserted below.
 		var token = await session.EnterDispatchAsync();
 		token.ShouldBe(preparationToken, "immediate acquisition retains the existing token and timer");
 		permits.CurrentCount.ShouldBe(0);

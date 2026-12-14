@@ -187,8 +187,7 @@ internal static class KafkaDeadLetterReplayExercise
 		var manager = provider.GetRequiredKeyedService<IDeadLetterQueueManager>(fixture.Name);
 		var original = await ReadPairAsync(manager, cancellationToken).ConfigureAwait(false);
 		fixture.AssertPair(original);
-		// delay-ok: exceed the pinned real-client max.poll.interval; the failed commit below is the positive eviction witness.
-		await Task.Delay(TimeSpan.FromSeconds(16), cancellationToken).ConfigureAwait(false);
+		await Task.Delay(TimeSpan.FromSeconds(16), cancellationToken).ConfigureAwait(false); // delay-ok: exceed the pinned real-client max.poll.interval; the failed commit below is the positive eviction witness.
 		var failed = await manager.ReprocessDeadLetterMessagesAsync(original,
 			new ReprocessOptions { RetryDelay = TimeSpan.Zero }, cancellationToken).ConfigureAwait(false);
 		failed.SuccessCount.ShouldBe(0);

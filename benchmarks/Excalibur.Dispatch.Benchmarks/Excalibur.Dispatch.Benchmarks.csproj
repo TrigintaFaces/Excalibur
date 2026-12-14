@@ -59,4 +59,8 @@
     <ProjectReference Include="..\..\src\Excalibur\Excalibur.Inbox.InMemory\Excalibur.Inbox.InMemory.csproj" />
     <ProjectReference Include="..\..\src\Dispatch\Excalibur.Dispatch.Testing\Excalibur.Dispatch.Testing.csproj" />
   </ItemGroup>
+  <!-- Project references do not carry the analyzer bundled in the Dispatch NuGet package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
 </Project>

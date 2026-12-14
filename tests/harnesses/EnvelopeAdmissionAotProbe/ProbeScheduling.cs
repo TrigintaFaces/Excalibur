@@ -99,8 +99,7 @@ internal static class ProbeScheduling
 
 	private static async Task RequirePendingAsync(Task task, ProbeChecks checks, string message, CancellationToken ct)
 	{
-		var observation = Task.Delay(TimeSpan.FromMilliseconds(250), ct);
-		var completed = await Task.WhenAny(task, observation);
+		var completed = await Task.WhenAny(task, Task.Delay(TimeSpan.FromMilliseconds(250), ct));
 		ct.ThrowIfCancellationRequested();
 		checks.Require(completed != task, message);
 	}
