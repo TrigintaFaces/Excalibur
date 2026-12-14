@@ -1155,10 +1155,10 @@ jobs:
         shell: pwsh
         run: |
           $pullArguments = @('--filter', '${{ matrix.shard.filter }}')
-          if ('${{ matrix.shard.name }}' -eq 'embedded') {
+          if ('${{ matrix.shard.name }}' -in @('embedded', 'excalibur-eventsourcing')) {
             # The shared SQL fixture uses a C# constant outside the shard's project directories.
             # Decode the authoritative pin with the compiler helper already built above.
-            $roster = Join-Path $env:RUNNER_TEMP 'embedded-container-image-roster.txt'
+            $roster = Join-Path $env:RUNNER_TEMP 'shared-container-image-roster.txt'
             'tests/Shared/Tests.Shared/Infrastructure/TestContainerImages.cs' | Set-Content $roster
             $decodedImages = & dotnet eng/tools/RepositoryChecks/bin/Release/net10.0/RepositoryChecks.dll --image-strings $roster
             if ($LASTEXITCODE -ne 0) { throw 'Cannot decode shared container image declarations.' }

@@ -1,0 +1,50 @@
+name: Kafka NativeAOT compatibility
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  kafka-native-aot:
+    name: Publish and exercise the native Kafka shared consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          global-json-file: global.json
+      - name: Publish with strict trimming and NativeAOT diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/kafka-native
+          dotnet publish tests/harnesses/KafkaSharedConsumerAotProbe/KafkaSharedConsumerAotProbe.csproj \
+            -c Release -r linux-x64 -p:BuildExamplesAndTests=true -p:UsePackageReferences=false \
+            -p:NuGetLockFilePath=obj/kafka-native/packages.lock.json \
+            -o artifacts/kafka-native/bin 2>&1 | tee artifacts/kafka-native/publish.log
+          test -x artifacts/kafka-native/bin/KafkaSharedConsumerAotProbe
+      - name: Run all 59 checks against Kafka
+        shell: bash
+        run: |
+          set -euo pipefail
+          broker=$(docker run -d -p 127.0.0.1:9092:9092 apache/kafka:4.1.2)
+          trap 'docker logs "$broker" > artifacts/kafka-native/broker.log 2>&1 || true; docker rm -f "$broker"' EXIT
+          timeout --kill-after=10s 120 bash -c 'until timeout --kill-after=10s 20 docker exec "$1" /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list; do sleep 2; done' _ "$broker" \
+            2>&1 | tee artifacts/kafka-native/readiness.log
+          timeout --kill-after=10s 240 artifacts/kafka-native/bin/KafkaSharedConsumerAotProbe localhost:9092 \
+            2>&1 | tee artifacts/kafka-native/probe.log
+          grep -Fx 'PASS Kafka shared consumer NativeAOT: checks=59, dynamicCodeSupported=False' artifacts/kafka-native/probe.log
+      - name: Preserve compatibility evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: kafka-native-aot-logs
+          path: artifacts/kafka-native/*.log
+          if-no-files-found: error

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.IO.Compression;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -23,8 +24,8 @@ internal sealed class ProvisioningProjection
 }
 
 /// <summary>
-/// An HTTP endpoint that behaves like Elasticsearch for an index that does not exist: it reports the index
-/// absent, answers the create with whatever status and body it was given, and answers a count with zero.
+/// Simulates index creation or a mapping update on an existing index. The configured response
+/// controls the PUT and the next mapping read can expose the updated or unchanged schema.
 /// </summary>
 /// <remarks>
 /// It sits BELOW the SDK. The store talks to a real, unconnected <see cref="ElasticsearchClient"/>, which
@@ -53,6 +54,10 @@ internal sealed class IndexCreationEndpoint : IDisposable
 
 	/// <summary>Create-index requests the store issued.</summary>
 	public int Creates => Volatile.Read(ref _creates);
+
+	public string? ExistingProperties { get; init; }
+	public bool ApplyUpdate { get; init; } = true;
+	public string? MappingUpdate { get; private set; }
 
 	public int MappingReads => Volatile.Read(ref _mappingReads);
 
@@ -86,9 +91,18 @@ internal sealed class IndexCreationEndpoint : IDisposable
 			int status;
 			if (request.HttpMethod == "HEAD")
 			{
-				// The index does not exist, which is what makes the create path reachable.
-				status = 404;
+				status = ExistingProperties is null ? 404 : 200;
 				body = string.Empty;
+			}
+			else if (request.HttpMethod == "PUT" && path.EndsWith("/_mapping", StringComparison.Ordinal))
+			{
+				using var input = request.Headers["Content-Encoding"] == "gzip"
+					? new GZipStream(request.InputStream, CompressionMode.Decompress)
+					: request.InputStream;
+				using var reader = new StreamReader(input);
+				MappingUpdate = await reader.ReadToEndAsync().ConfigureAwait(false);
+				status = _createStatus;
+				body = _createBody;
 			}
 			else if (request.HttpMethod == "PUT")
 			{
@@ -104,7 +118,9 @@ internal sealed class IndexCreationEndpoint : IDisposable
 				// These are the independently specified fields of ProvisioningProjection plus the
 				// framework's reserved positioned-write metadata, not an empty success response.
 				var index = path.Split('/', StringSplitOptions.RemoveEmptyEntries)[0];
-				body = JsonSerializer.Serialize(new Dictionary<string, object>
+				body = ExistingProperties is not null && (MappingUpdate is null || !ApplyUpdate)
+					? "{\"" + index + "\":{\"mappings\":{\"properties\":" + ExistingProperties + "}}}"
+					: JsonSerializer.Serialize(new Dictionary<string, object>
 				{
 					[index] = new
 					{
@@ -175,6 +191,50 @@ public sealed class ProjectionIndexProvisioningShould
 
 	private const string Acknowledged =
 		"""{"acknowledged":true,"shards_acknowledged":true,"index":"provisioning"}""";
+
+	private const string MissingName = """{"id":{"type":"keyword"},"excaliburProjectionPosition":{"type":"long"}}""";
+
+	[Fact]
+	public async Task AddOnlyMissingFieldsAndVerifyBeforeServing()
+	{
+		using var endpoint = new IndexCreationEndpoint(200, Acknowledged) { ExistingProperties = MissingName };
+		await using var store = CreateStore(endpoint.Uri);
+		_ = await store.CountAsync(null, CancellationToken.None).ConfigureAwait(true);
+		_ = await store.CountAsync(null, CancellationToken.None).ConfigureAwait(true);
+
+		endpoint.Creates.ShouldBe(0);
+		endpoint.MappingReads.ShouldBe(2);
+		using var update = JsonDocument.Parse(endpoint.MappingUpdate.ShouldNotBeNull());
+		var field = update.RootElement.GetProperty("properties").EnumerateObject().Single();
+		field.Name.ShouldBe("name");
+		field.Value.GetProperty("type").GetString().ShouldBe("keyword");
+	}
+
+	[Theory]
+	[InlineData(400, Rejected, 1)]
+	[InlineData(200, """{"acknowledged":false}""", 1)]
+	[InlineData(200, Acknowledged, 2)]
+	public async Task RefuseFailedOrUnverifiedAdditions(int status, string response, int reads)
+	{
+		using var endpoint = new IndexCreationEndpoint(status, response) { ExistingProperties = MissingName, ApplyUpdate = false };
+		await using var store = CreateStore(endpoint.Uri);
+		_ = await Should.ThrowAsync<InvalidOperationException>(
+			() => store.CountAsync(null, CancellationToken.None)).ConfigureAwait(true);
+		endpoint.MappingReads.ShouldBe(reads);
+		endpoint.MappingUpdate.ShouldNotBeNull();
+	}
+
+	[Theory]
+	[InlineData("""{"name":{"type":"text"},"excaliburProjectionPosition":{"type":"long"}}""")]
+	[InlineData("""{"id":{"type":"keyword"},"name":{"type":"keyword"}}""")]
+	public async Task AvoidAnyUpdateForConflictsOrMissingPosition(string properties)
+	{
+		using var endpoint = new IndexCreationEndpoint(200, Acknowledged) { ExistingProperties = properties };
+		await using var store = CreateStore(endpoint.Uri);
+		_ = await Should.ThrowAsync<InvalidOperationException>(
+			() => store.CountAsync(null, CancellationToken.None)).ConfigureAwait(true);
+		endpoint.MappingUpdate.ShouldBeNull();
+	}
 
 	[Fact]
 	public async Task RaiseWhenTheIndexCannotBeCreated()

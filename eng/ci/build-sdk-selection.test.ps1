@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param([string]$RepositoryRoot = (Split-Path (Split-Path $PSScriptRoot)))
 $ErrorActionPreference = 'Stop'
+$originalHost = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
 $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $RepositoryRoot 'eng/build.ps1'), [ref]$tokens, [ref]$errors)
@@ -53,6 +54,8 @@ foreach ($case in $cases) {
         }
         function Invoke-WebRequest { throw 'Unexpected SDK download.' }
         . ([scriptblock]::Create($definition))
+        # Invoke the bootstrap in module scope. Exporting the mocks redirects subsequent CI steps.
+        Export-ModuleMember -Function @()
     }
     $before=@{PATH=$env:PATH;DOTNET_ROOT=$env:DOTNET_ROOT;DOTNET_MULTILEVEL_LOOKUP=$env:DOTNET_MULTILEVEL_LOOKUP}
     $location=(Get-Location).Path
@@ -76,5 +79,8 @@ foreach ($case in $cases) {
         $global:LASTEXITCODE=$exitBefore
         Remove-Module $module -ErrorAction SilentlyContinue
     }
+}
+if ((Get-Command dotnet -CommandType Application | Select-Object -First 1).Source -cne $originalHost) {
+    throw 'SDK controls changed dotnet command resolution.'
 }
 Write-Host "$($cases.Count) SDK selection controls passed. Evidence: $root"

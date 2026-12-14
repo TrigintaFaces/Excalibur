@@ -18,6 +18,38 @@ public sealed class ProjectionMappingCompatibilityShould
 		""";
 
 	[Fact]
+	public void PlanOnlyMissingFieldsIncludingObjectChildrenAndMultiFields()
+	{
+		var expected = JsonNode.Parse("""
+			{"clientType":{"type":"keyword"},"media":{"type":"nested","properties":{
+			 "mute":{"type":"object","properties":{"amount":{"type":"scaled_float","scaling_factor":100}}},
+			 "name":{"type":"keyword"}}},"title":{"type":"text","fields":{"raw":{"type":"keyword"}}}}
+			""")!.AsObject();
+		var stored = JsonNode.Parse("""
+			{"media":{"type":"nested","properties":{"name":{"type":"keyword"}}},
+			 "title":{"type":"text"},"extra":{"type":"long"}}
+			""")!.AsObject();
+
+		ProjectionMappingCompatibility.PlanAdditions(expected, stored, out var additions).ShouldBeNull();
+		additions.Count.ShouldBe(3);
+		additions["clientType"]!["type"]!.GetValue<string>().ShouldBe("keyword");
+		additions["media"]!["type"]!.GetValue<string>().ShouldBe("nested");
+		var children = additions["media"]!["properties"]!.AsObject();
+		children.Count.ShouldBe(1);
+		children["mute"]!["properties"]!["amount"]!["scaling_factor"]!.GetValue<int>().ShouldBe(100);
+		additions["title"]!["fields"]!["raw"]!["type"]!.GetValue<string>().ShouldBe("keyword");
+	}
+
+	[Fact]
+	public void DiscardAdditionsIfALaterFieldHasAnIncompatibleType()
+	{
+		var expected = JsonNode.Parse("""{"clientType":{"type":"keyword"},"amount":{"type":"long"}}""")!.AsObject();
+		var stored = JsonNode.Parse("""{"amount":{"type":"float"}}""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(expected, stored, out var additions).ShouldContain("amount.type");
+		additions.Count.ShouldBe(0);
+	}
+
+	[Fact]
 	public void AcceptRequiredFieldsWithAdditionalUnrelatedFields()
 	{
 		var actual = JsonNode.Parse(Declared)!.AsObject();

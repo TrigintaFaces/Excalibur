@@ -40,7 +40,7 @@ $baseSettings = '<RunSettings><RunConfiguration><TargetPlatform>' +
     [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant() +
     '</TargetPlatform></RunConfiguration><xUnit><PreEnumerateTheories>true</PreEnumerateTheories></xUnit></RunSettings>'
 $baseSettings | Set-Content (Join-Path $root 'fixture.runsettings')
-& $dotnet restore $project --configfile (Join-Path $repo 'NuGet.Config') --packages $PackageCache --source $PackageCache -p:NuGetAudit=false *> (Join-Path $root 'restore.log')
+& $dotnet restore $project --configfile (Join-Path $repo 'NuGet.config') --packages $PackageCache --source $PackageCache -p:NuGetAudit=false *> (Join-Path $root 'restore.log')
 if ($LASTEXITCODE -ne 0) { throw "Fixture restore failed; see $root/restore.log" }
 & $dotnet build $project -c Release --no-restore -p:BuildExamplesAndTests=true -warnaserror *> (Join-Path $root 'build.log')
 if ($LASTEXITCODE -ne 0) { throw "Fixture build failed; see $root/build.log" }

@@ -1,6 +1,6 @@
 # Kafka shared-consumer NativeAOT probe
 
-Run from the repository root on Windows x64 with the SDK pinned in `global.json`, the native C++ build tools, and Docker available. The integration gate starts the existing Kafka container fixture and keeps it alive while the native executable runs. No separate broker setup is needed.
+Run from the repository root on Windows x64 with the SDK pinned in `global.json`, the native C++ build tools, and Docker available. The [dedicated workflow](../../../.github/workflows/kafka-native-aot.yml) runs weekly and on manual dispatch on Linux x64. It publishes the probe, starts a real Kafka broker, and requires a successful native process and the exact success marker. The required managed transport suite independently runs the same 59 checks with its Kafka fixture.
 
 Publish the local source graph:
 
@@ -17,24 +17,27 @@ The project enables NativeAOT and keeps compiler, trimming, and AOT diagnostics 
 
 Current status (2026-12-08): strict publication is blocked in the pinned Confluent.Kafka 2.14.0 dependency by IL2091 in `Internal.Util.Marshal.PtrToStructure<T>` (constructor metadata) and IL2067 in `Impl.Librdkafka.SetDelegates` (method metadata). `Excalibur_Dispatch-luenre` tracks the repair. The 59-check native success marker below is the acceptance target; it has not been observed for this probe. See the retained diagnostic log at `artifacts/verification/kafka-shared-receive-20261208/native-publish.log`.
 
-Set the absolute executable path and run the single native integration gate:
+For a local run after a successful publish, start a broker and supply its bootstrap address to the executable. For example, with port 9092 available:
 
 ```powershell
-$env:EXCALIBUR_KAFKA_NATIVE_PROBE = (Resolve-Path artifacts/kafka-shared-consumer-native/KafkaSharedConsumerAotProbe.exe).Path
-dotnet test tests/integration/Excalibur.Dispatch.Integration.Tests/Excalibur.Dispatch.Integration.Tests.csproj `
-  -c Release -m:1 -nr:false `
-  -p:BuildExamplesAndTests=true -p:UsePackageReferences=false -p:UseSharedCompilation=false `
-  "-p:SolutionDir=$($PWD.Path)/" -p:SolutionName=Excalibur `
-  --filter "FullyQualifiedName~KafkaTransportDiWiringIntegrationShould.ExecuteThePublishedNativeProbe_AgainstTheActualBroker" `
-  --logger "trx;LogFileName=kafka-native.trx"
+$broker = docker run -d -p 127.0.0.1:9092:9092 apache/kafka:4.1.2
+if ($LASTEXITCODE -ne 0) { throw 'Broker startup failed.' }
+try {
+    $deadline = [DateTime]::UtcNow.AddMinutes(2)
+    do {
+        docker exec $broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+        if ($LASTEXITCODE -eq 0) { break }
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Broker unavailable.' }
+        Start-Sleep -Seconds 2
+    } while ($true)
+    $result = & ./artifacts/kafka-shared-consumer-native/KafkaSharedConsumerAotProbe.exe localhost:9092
+    if ($LASTEXITCODE -ne 0 -or @($result) -cnotcontains 'PASS Kafka shared consumer NativeAOT: checks=59, dynamicCodeSupported=False') {
+        throw 'Native Kafka checks failed.'
+    }
+    $result
+} finally {
+    docker rm -f $broker
+}
 ```
 
-Require one **Passed** test and the executable's output:
-
-```text
-PASS Kafka shared consumer NativeAOT: checks=59, dynamicCodeSupported=False
-```
-
-An unset `EXCALIBUR_KAFKA_NATIVE_PROBE` explicitly skips this opt-in test. A configured missing executable fails. A skipped result does not satisfy the native gate. The executable refuses managed execution through `RuntimeFeature.IsDynamicCodeSupported` and accepts one real Kafka bootstrap endpoint argument when run directly.
-
-The exercise contains 59 assertions covering the public DI receive/subscriber path with distinct group and topic, a shared contiguous commit prefix, ordinary stop leaving an active handler uncanceled, explicit disposal canceling and draining that handler, exact sibling redelivery without rebalance callbacks, and progress by a fresh provider after teardown. The same exercise also runs as a managed integration test. A successful native run would establish evidence for that actual Kafka path; it would not establish package-wide NativeAOT compatibility or throughput.
+The exercise covers the public DI receive/subscriber path, contiguous commits, interrupted handlers, redelivery and recovery by a fresh provider. This verifies only the exercised path. The managed test cannot establish NativeAOT compatibility.
