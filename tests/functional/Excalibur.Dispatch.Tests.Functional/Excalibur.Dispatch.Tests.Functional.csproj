@@ -43,6 +43,8 @@
     <PackageReference Include="Elastic.Clients.Elasticsearch" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Generate compiled invokers for the handlers declared in this assembly. -->
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <!-- Core Dispatch -->
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />

@@ -27,8 +27,7 @@ a transient registry blip to break a run that would otherwise have passed. So a 
 loudly and by name, and the step still succeeds.
 
 Usage:
-  prepull-test-images.py --filter eng/ci/shards/IntegrationTests-Excalibur.slnf
-  prepull-test-images.py --filter <slnf> --dry-run     list what would be pulled
+  prepull-test-images.py --filter <slnf> --sql-server-image <decoded-pin> [--dry-run]
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -80,6 +79,7 @@ def images_in(dirs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--filter', required=True, help='solution filter naming the shard')
+    ap.add_argument('--sql-server-image', required=True, help='decoded shared SQL Server fixture pin')
     ap.add_argument('--extra-image', action='append', default=[],
                     help='resolved image from a shared fixture outside the shard project directories')
     ap.add_argument('--dry-run', action='store_true')
@@ -91,10 +91,9 @@ def main():
         print(f'::error::prepull-test-images: no solution filter at {args.filter}', file=sys.stderr)
         return 2
 
-    images = sorted(set(images_in(test_projects(args.filter))) | set(args.extra_image))
-    if not images:
-        print(f'prepull-test-images: no container images referenced by {args.filter}; nothing to warm.')
-        return 0
+    if not re.fullmatch(r'mcr\.microsoft\.com/mssql/server:[A-Za-z0-9][A-Za-z0-9._-]*', args.sql_server_image):
+        ap.error('expected a tagged SQL Server image from the shared fixture')
+    images = sorted(set(images_in(test_projects(args.filter))).union(args.extra_image, [args.sql_server_image]))
 
     print(f'prepull-test-images: {len(images)} image(s) referenced by {args.filter}')
     if args.dry_run:
