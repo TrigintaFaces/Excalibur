@@ -1,3 +1,1 @@
 #nullable enable
-*REMOVED*Excalibur.Data.InMemory.InMemoryPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Data.InMemory.InMemoryPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

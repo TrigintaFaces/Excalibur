@@ -1,5 +1,1 @@
 #nullable enable
-*REMOVED*Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-*REMOVED*Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
-Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!

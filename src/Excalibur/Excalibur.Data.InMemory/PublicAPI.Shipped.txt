@@ -18,9 +18,11 @@ Excalibur.Data.InMemory.InMemoryPersistenceProvider.GetMetadata() -> System.Coll
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.InMemoryPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.InMemory.InMemoryProviderOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.InMemory.InMemoryPersistenceProvider!>! logger) -> void
+Excalibur.Data.InMemory.InMemoryPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.IsReadOnly.get -> bool
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.Name.get -> string!
+Excalibur.Data.InMemory.InMemoryPersistenceProvider.PersistToDiskAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.ProviderType.get -> string!
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.Remove(string! collectionName, string! key) -> bool
 Excalibur.Data.InMemory.InMemoryPersistenceProvider.Retrieve<T>(string! collectionName, string! key) -> T?
@@ -94,4 +96,3 @@ static Microsoft.Extensions.DependencyInjection.InMemoryServiceCollectionExtensi
 static Microsoft.Extensions.DependencyInjection.InMemoryServiceCollectionExtensions.AddExcaliburInMemory(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.InMemory.InMemoryProviderOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.InMemorySnapshotExtensions.AddInMemorySnapshotStore(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.InMemory.Snapshots.InMemorySnapshotOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.InMemorySnapshotExtensions.UseInMemorySnapshotStore(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Data.InMemory.Snapshots.InMemorySnapshotOptions!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-Excalibur.Data.InMemory.InMemoryPersistenceProvider.PersistToDiskAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

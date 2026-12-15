@@ -150,6 +150,7 @@ Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.GetDatabaseStati
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.GetSchemaInfoAsync(string! tableName, string? schemaName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.GetService(System.Type! serviceType) -> object?
+Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.Name.get -> string!
 Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider.PostgresPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.Postgres.Persistence.PostgresPersistenceOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.Postgres.Persistence.PostgresPersistenceProvider!>! logger, Excalibur.Data.Postgres.Persistence.PostgresPersistenceMetrics! metrics, Excalibur.Data.Resilience.IDataRequestRetryPolicy? retryPolicy = null) -> void

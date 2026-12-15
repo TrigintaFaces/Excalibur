@@ -10,6 +10,7 @@ using System.Text.Json;
 using Elastic.Clients.Elasticsearch;
 
 using Excalibur.Data.ElasticSearch.Projections;
+using Excalibur.EventSourcing;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -181,6 +182,7 @@ internal sealed class IndexCreationEndpoint : IDisposable
 /// </remarks>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Data)]
+[Trait("Pattern", "Unit")]
 public sealed class ProjectionIndexProvisioningShould
 {
 	private const string Rejected =
@@ -282,9 +284,70 @@ public sealed class ProjectionIndexProvisioningShould
 		endpoint.Creates.ShouldBe(1);
 	}
 
-	private static ElasticSearchProjectionStore<ProvisioningProjection> CreateStore(Uri endpoint)
+	[Fact]
+	public async Task ReadAnExistingIndexWithoutProvisioningOrOfferingRefresh()
 	{
-		var options = new ElasticSearchProjectionStoreOptions { NodeUri = endpoint.ToString() };
+		using var endpoint = new IndexCreationEndpoint(200, Acknowledged)
+		{
+			ExistingProperties = """{"id":{"type":"keyword"},"name":{"type":"keyword"},"excaliburProjectionPosition":{"type":"long"}}"""
+		};
+		await using var store = CreateStore(endpoint.Uri, readOnly: true);
+		(await store.CountAsync(null, CancellationToken.None).ConfigureAwait(true)).ShouldBe(0);
+		((IServiceProvider)store).GetService(typeof(IProjectionVisibilityBarrier)).ShouldBeNull();
+		endpoint.MappingReads.ShouldBe(1);
+		endpoint.MappingUpdate.ShouldBeNull();
+		endpoint.Creates.ShouldBe(0);
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData(MissingName)]
+	public async Task NeverProvisionOrRepairInReadOnlyMode(string? existing)
+	{
+		using var endpoint = new IndexCreationEndpoint(200, Acknowledged) { ExistingProperties = existing };
+		await using var store = CreateStore(endpoint.Uri, readOnly: true);
+		_ = await Should.ThrowAsync<InvalidOperationException>(
+			() => store.CountAsync(null, CancellationToken.None)).ConfigureAwait(true);
+		endpoint.MappingUpdate.ShouldBeNull();
+		endpoint.Creates.ShouldBe(0);
+	}
+
+	[Fact]
+	public async Task RejectEveryMutationBeforeInitializationInReadOnlyMode()
+	{
+		using var endpoint = new IndexCreationEndpoint(200, Acknowledged);
+		await using var store = CreateStore(endpoint.Uri, readOnly: true);
+		var row = new ProvisioningProjection { Id = "p" };
+		var token = CancellationToken.None;
+		Func<Task>[] writes =
+		[
+			() => store.UpsertAsync("p", row, token),
+			() => store.UpsertUnnumberedAsync("p", row, token),
+			() => store.UpsertAtPositionAsync("p", row, null, 1, token),
+			() => store.UpsertAtPositionAsync("p", row, null, 1, 2, token),
+			() => store.RefoldAtPositionAsync("p", row, 1, token),
+			() => store.RebuildAtPositionAsync("p", row, 1, token),
+			() => store.DeleteAsync("p", token),
+			() => store.ClearAsync(null, token),
+			() => store.ClearAsync(2, token),
+		];
+		foreach (var write in writes)
+		{
+			var error = await Should.ThrowAsync<InvalidOperationException>(write).ConfigureAwait(true);
+			error.Message.ShouldContain("read-only");
+		}
+		endpoint.Creates.ShouldBe(0);
+		endpoint.MappingReads.ShouldBe(0);
+	}
+
+	private static ElasticSearchProjectionStore<ProvisioningProjection> CreateStore(Uri endpoint, bool readOnly = false)
+	{
+		var options = new ElasticSearchProjectionStoreOptions
+		{
+			NodeUri = endpoint.ToString(),
+			ReadOnly = readOnly,
+			Index = { EnsureSearchVisibilityOnProjectionCheckpoint = readOnly }
+		};
 
 		var monitor = A.Fake<IOptionsMonitor<ElasticSearchProjectionStoreOptions>>();
 		A.CallTo(() => monitor.Get(A<string>._)).Returns(options);

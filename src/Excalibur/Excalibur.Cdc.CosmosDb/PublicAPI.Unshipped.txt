@@ -1,5 +1,1 @@
 #nullable enable
-*REMOVED*Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-*REMOVED*Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
-Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!

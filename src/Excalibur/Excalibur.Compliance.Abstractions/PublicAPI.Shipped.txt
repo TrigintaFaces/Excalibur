@@ -1160,8 +1160,8 @@ Excalibur.Compliance.ErasureOperationException.RequestId.init -> void
 Excalibur.Compliance.ErasureOptions
 Excalibur.Compliance.ErasureOptions.DefaultGracePeriod.get -> System.TimeSpan
 Excalibur.Compliance.ErasureOptions.DefaultGracePeriod.set -> void
-Excalibur.Compliance.ErasureOptions.EnableAutoDiscovery.get -> bool
-Excalibur.Compliance.ErasureOptions.EnableAutoDiscovery.set -> void
+Excalibur.Compliance.ErasureOptions.EnableDataInventoryLookup.get -> bool
+Excalibur.Compliance.ErasureOptions.EnableDataInventoryLookup.set -> void
 Excalibur.Compliance.ErasureOptions.ErasureOptions() -> void
 Excalibur.Compliance.ErasureOptions.Execution.get -> Excalibur.Compliance.ErasureExecutionOptions!
 Excalibur.Compliance.ErasureOptions.Execution.set -> void
@@ -1312,7 +1312,7 @@ Excalibur.Compliance.ErasureStatus.Scope.get -> Excalibur.Compliance.ErasureScop
 Excalibur.Compliance.ErasureStatus.Scope.init -> void
 Excalibur.Compliance.ErasureStatus.Status.get -> Excalibur.Compliance.ErasureRequestStatus
 Excalibur.Compliance.ErasureStatus.Status.init -> void
-Excalibur.Compliance.ErasureStatus.TenantId.get -> string?
+Excalibur.Compliance.ErasureStatus.TenantId.get -> string!
 Excalibur.Compliance.ErasureStatus.TenantId.init -> void
 Excalibur.Compliance.ErasureStatus.TenantPartition.get -> Excalibur.Dispatch.KeyedTenantPartition!
 Excalibur.Compliance.ErasureStatus.TenantPartition.init -> void
@@ -1339,6 +1339,7 @@ Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.Applied = 1 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.ClaimLost = 2 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.MintInFlight = 6 -> Excalibur.Compliance.ErasureWriteOutcome
+Excalibur.Compliance.ErasureWriteOutcome.NoLongerInRun = 7 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.NotDetermined = 0 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.NotFound = 4 -> Excalibur.Compliance.ErasureWriteOutcome
 Excalibur.Compliance.ErasureWriteOutcome.SealLost = 5 -> Excalibur.Compliance.ErasureWriteOutcome

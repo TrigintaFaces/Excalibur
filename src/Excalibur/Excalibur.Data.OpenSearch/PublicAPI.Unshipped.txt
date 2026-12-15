@@ -1,9 +1,1 @@
 #nullable enable
-*REMOVED*Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeRefreshInterval.get -> bool
-*REMOVED*Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeRefreshInterval.init -> void
-*REMOVED*Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeReplicaCount.get -> bool
-*REMOVED*Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeReplicaCount.init -> void
-*REMOVED*Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.MigrationTimeout.get -> System.TimeSpan
-*REMOVED*Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.MigrationTimeout.init -> void
-*REMOVED*Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!

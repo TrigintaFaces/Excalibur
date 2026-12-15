@@ -1,4 +1,1 @@
 #nullable enable
-*REMOVED*static Microsoft.Extensions.DependencyInjection.ExcaliburBuilderDispatchExtensions.AddDispatch(this Excalibur.Hosting.Builders.IExcaliburBuilder! builder, System.Action<Excalibur.Dispatch.Configuration.IDispatchBuilder!>? configure = null) -> Excalibur.Hosting.Builders.IExcaliburBuilder!
-static Microsoft.Extensions.DependencyInjection.ExcaliburBuilderDispatchExtensions.AddDispatch(this Excalibur.Hosting.Builders.IExcaliburBuilder! builder) -> Excalibur.Hosting.Builders.IExcaliburBuilder!
-static Microsoft.Extensions.DependencyInjection.ExcaliburBuilderDispatchExtensions.AddDispatch(this Excalibur.Hosting.Builders.IExcaliburBuilder! builder, System.Action<Excalibur.Dispatch.Configuration.IDispatchBuilder!>! configure) -> Excalibur.Hosting.Builders.IExcaliburBuilder!

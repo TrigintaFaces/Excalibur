@@ -10,6 +10,7 @@ namespace Excalibur.Data.ElasticSearch.Tests.ElasticSearch.Projections;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "Projections")]
+[Trait("Pattern", "Unit")]
 public sealed class ProjectionMappingCompatibilityShould
 {
 	private const string Declared = """
@@ -38,6 +39,36 @@ public sealed class ProjectionMappingCompatibilityShould
 		children.Count.ShouldBe(1);
 		children["mute"]!["properties"]!["amount"]!["scaling_factor"]!.GetValue<int>().ShouldBe(100);
 		additions["title"]!["fields"]!["raw"]!["type"]!.GetValue<string>().ShouldBe("keyword");
+	}
+
+	[Fact]
+	public void RefuseMutableOptionsOnRootAndMultiFieldAdditions()
+	{
+		var root = JsonNode.Parse("""{"tag":{"type":"keyword","ignore_above":100}}""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(root, new JsonObject(), out var missing)
+			.ShouldContain("tag.ignore_above");
+		missing.Count.ShouldBe(0);
+		var expected = JsonNode.Parse("""
+			{"title":{"type":"text","fields":{"raw":{"type":"keyword","ignore_above":100}}}}
+			""")!.AsObject();
+		var existing = JsonNode.Parse("""{"title":{"type":"text"}}""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(expected, existing, out var fields)
+			.ShouldContain("title.fields.raw.ignore_above");
+		fields.Count.ShouldBe(0);
+	}
+
+	[Fact]
+	public void RefuseMutableOptionsEvenInsideAnEntirelyMissingObject()
+	{
+		var expected = JsonNode.Parse("""
+			{"id":{"type":"keyword"},"group":{"properties":{"tag":{"type":"keyword","ignore_above":100}}}}
+			""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(expected, new JsonObject(), out var additions)
+			.ShouldContain("group.properties.tag.ignore_above");
+		additions.Count.ShouldBe(0);
+		ProjectionMappingCompatibility.PlanAdditions(expected, expected.DeepClone().AsObject(), out var existing)
+			.ShouldBeNull();
+		existing.Count.ShouldBe(0);
 	}
 
 	[Fact]

@@ -16,6 +16,12 @@ namespace Excalibur.Data.ElasticSearch.Projections;
 /// </remarks>
 public sealed class ElasticSearchProjectionStoreOptions
 {
+	/// <summary>Gets or sets whether this store only reads existing projections.</summary>
+	/// <remarks>When enabled, initialization validates the mapping without creating an index
+	/// or adding fields. All mutations are rejected, including rebuilds and positioned writes.
+	/// Defaults to false. Configure read-only Elasticsearch credentials as an additional safeguard.</remarks>
+	public bool ReadOnly { get; set; }
+
 	/// <summary>Gets or sets generated JSON metadata for projection documents. Required for native AOT.</summary>
 	/// <value>The application source-generated resolver, or null for the default serializer.</value>
 	public System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver? SourceTypeInfoResolver { get; set; }
@@ -123,6 +129,7 @@ public sealed class ElasticSearchProjectionStoreOptions
 		ConnectionPoolType = ConnectionPoolType,
 		RequestTimeoutSeconds = RequestTimeoutSeconds,
 		EnableDebugMode = EnableDebugMode,
+		ReadOnly = ReadOnly,
 		Auth = new ElasticSearchProjectionAuthOptions
 		{
 			ApiKey = Auth.ApiKey,

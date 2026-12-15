@@ -9,24 +9,84 @@ namespace Excalibur.Data.ElasticSearch.Internal;
 internal static class ProjectionMappingCompatibility
 {
 	internal static string? FindMismatch(JsonObject expectedProperties, JsonObject actualProperties) =>
-		CompareProperties(expectedProperties, actualProperties, "properties");
+		CompareProperties(expectedProperties, actualProperties, "properties", null);
 
-	private static string? CompareProperties(JsonObject expected, JsonObject actual, string path)
+	// Discard the entire plan if any existing field conflicts, even after an earlier addition.
+	internal static string? PlanAdditions(JsonObject expected, JsonObject actual, out JsonObject additions)
+	{
+		additions = new JsonObject();
+		var mismatch = CompareProperties(expected, actual, "properties", additions);
+		if (mismatch is not null)
+		{
+			additions.Clear();
+		}
+		return mismatch;
+	}
+
+	private static string? CompareProperties(JsonObject expected, JsonObject actual, string path, JsonObject? additions)
 	{
 		foreach (var (name, required) in expected)
 		{
+			if (additions is not null && !actual.ContainsKey(name) && required is JsonObject field)
+			{
+				var unsupported = CheckAddition(field, $"{path}.{name}");
+				if (unsupported is not null)
+				{
+					return unsupported;
+				}
+				additions[name] = field.DeepClone();
+				continue;
+			}
+
 			if (required is not JsonObject requiredField || actual[name] is not JsonObject storedField)
 			{
 				return $"{path}.{name} is missing";
 			}
 
-			var mismatch = CompareField(requiredField, storedField, $"{path}.{name}");
+			var children = additions is null ? null : new JsonObject();
+			var mismatch = CompareField(requiredField, storedField, $"{path}.{name}", children);
+			if (children is { Count: > 0 })
+			{
+				// Existing parents need their type, but no unrelated fields or mutable settings.
+				children["type"] = requiredField["type"]?.DeepClone() ?? "object";
+				additions![name] = children;
+			}
 			if (mismatch is not null)
 			{
 				return mismatch;
 			}
 		}
 
+		return null;
+	}
+
+	// PUT _mapping has no create-only condition. Another host can add the field
+	// after GET. Never send mutable options such as ignore_above in a stale plan.
+	private static string? CheckAddition(JsonObject field, string path)
+	{
+		foreach (var (key, value) in field)
+		{
+			if (key == "type" || (key == "scaling_factor" && field["type"]?.GetValue<string>() == "scaled_float"))
+			{
+				continue;
+			}
+			if (key is not ("properties" or "fields") || value is not JsonObject children)
+			{
+				return $"{path}.{key} requires explicit mapping provisioning";
+			}
+			foreach (var (name, child) in children)
+			{
+				if (child is not JsonObject definition)
+				{
+					return $"{path}.{key}.{name} is invalid";
+				}
+				var issue = CheckAddition(definition, $"{path}.{key}.{name}");
+				if (issue is not null)
+				{
+					return issue;
+				}
+			}
+		}
 		return null;
 	}
 
@@ -52,18 +112,30 @@ internal static class ProjectionMappingCompatibility
 		};
 		return defaultValue is not null && JsonNode.DeepEquals(required, defaultValue);
 	}
-	private static string? CompareField(JsonObject expected, JsonObject actual, string path)
+	private static string? CompareField(JsonObject expected, JsonObject actual, string path, JsonObject? additions)
 	{
+		if (!expected.ContainsKey("type") && expected.ContainsKey("properties")
+			&& actual["type"]?.GetValue<string>() is { } storedType && storedType != "object")
+		{
+			return $"{path}.type differs from the declared mapping";
+		}
+
 		foreach (var (name, required) in expected)
 		{
 			if (name is "properties" or "fields" && required is JsonObject requiredChildren)
 			{
-				if (actual[name] is not JsonObject storedChildren)
+				var storedChildren = actual[name] as JsonObject;
+				if (storedChildren is null && (additions is null || actual.ContainsKey(name)))
 				{
 					return $"{path}.{name} is missing";
 				}
 
-				var mismatch = CompareProperties(requiredChildren, storedChildren, $"{path}.{name}");
+				var missing = additions is null ? null : new JsonObject();
+				var mismatch = CompareProperties(requiredChildren, storedChildren ?? new JsonObject(), $"{path}.{name}", missing);
+				if (missing is { Count: > 0 })
+				{
+					additions![name] = missing;
+				}
 				if (mismatch is not null)
 				{
 					return mismatch;

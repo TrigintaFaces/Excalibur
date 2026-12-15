@@ -1,12 +1,1 @@
 #nullable enable
-Excalibur.Dispatch.Transport.ITransportDeliveryFeature
-Excalibur.Dispatch.Transport.ITransportDeliveryFeature.DeliveryId.get -> string!
-Excalibur.Dispatch.Transport.ITransportDeliveryFeature.MessageId.get -> string?
-Excalibur.Dispatch.Transport.ITransportDeliveryFeature.TransportName.get -> string!
-Excalibur.Dispatch.Transport.ITransportDeliveryFeature.TryGetProperty(string! key, out object? value) -> bool
-Excalibur.Dispatch.Transport.ITransportDeliveryFeature.TryGetProviderValue(string! key, out object? value) -> bool
-Excalibur.Dispatch.Transport.TransportDeliveryContextExtensions
-Excalibur.Dispatch.Transport.TransportReceivedMessage.DeliveryId.get -> string!
-Excalibur.Dispatch.Transport.TransportReceivedMessage.DeliveryId.set -> void
-const Excalibur.Dispatch.Transport.TransportOrderingMetadata.KafkaPartitionKey = "kafka.partition" -> string!
-static Excalibur.Dispatch.Transport.TransportDeliveryContextExtensions.GetTransportDeliveryFeature(this Excalibur.Dispatch.IMessageContext! context) -> Excalibur.Dispatch.Transport.ITransportDeliveryFeature?

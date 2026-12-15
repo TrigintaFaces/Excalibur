@@ -29,6 +29,7 @@ Excalibur.Data.Redis.RedisPersistenceProvider.GetMetricsAsync(System.Threading.C
 Excalibur.Data.Redis.RedisPersistenceProvider.GetServer(System.Net.EndPoint? endPoint = null) -> StackExchange.Redis.IServer!
 Excalibur.Data.Redis.RedisPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.Redis.RedisPersistenceProvider.GetSubscriber() -> StackExchange.Redis.ISubscriber!
+Excalibur.Data.Redis.RedisPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.Redis.RedisPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.Redis.RedisPersistenceProvider.Name.get -> string!
 Excalibur.Data.Redis.RedisPersistenceProvider.ProviderType.get -> string!

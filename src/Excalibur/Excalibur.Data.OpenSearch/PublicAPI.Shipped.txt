@@ -162,10 +162,6 @@ Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions
 Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.ForceMerge.get -> bool
 Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.ForceMerge.init -> void
 Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.IndexOptimizationOptions() -> void
-Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeRefreshInterval.get -> bool
-Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeRefreshInterval.init -> void
-Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeReplicaCount.get -> bool
-Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.OptimizeReplicaCount.init -> void
 Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.TargetSegmentCount.get -> int?
 Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationOptions.TargetSegmentCount.init -> void
 Excalibur.Data.OpenSearch.IndexManagement.IndexOptimizationResult
@@ -228,8 +224,6 @@ Excalibur.Data.OpenSearch.IndexManagement.RolloverConditions.RolloverConditions(
 Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions
 Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.CreateBackup.get -> bool
 Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.CreateBackup.init -> void
-Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.MigrationTimeout.get -> System.TimeSpan
-Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.MigrationTimeout.init -> void
 Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.TemplateMigrationOptions() -> void
 Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.ValidateBeforeMigration.get -> bool
 Excalibur.Data.OpenSearch.IndexManagement.TemplateMigrationOptions.ValidateBeforeMigration.init -> void
@@ -338,6 +332,7 @@ Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.GetByIdAsync
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.IndexAsync<TDocument>(string! indexName, string! documentId, TDocument! document, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.Name.get -> string!
 Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider.OpenSearchPersistenceProvider(OpenSearch.Client.OpenSearchClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.OpenSearch.Persistence.OpenSearchPersistenceProvider!>! logger) -> void

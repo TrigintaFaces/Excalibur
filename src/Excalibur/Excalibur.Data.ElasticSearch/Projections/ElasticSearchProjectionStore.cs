@@ -12,6 +12,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json;
 
 using Elastic.Clients.Elasticsearch;
+using Elastic.Clients.Elasticsearch.IndexManagement;
 using Elastic.Clients.Elasticsearch.Mapping;
 using Elastic.Clients.Elasticsearch.QueryDsl;
 using Elastic.Transport;
@@ -80,6 +81,7 @@ public sealed partial class ElasticSearchProjectionStore<
 	internal string ResolvedIndexName => _indexName;
 
 	private readonly ElasticSearchProjectionStoreOptions _options;
+	private readonly bool _readOnly;
 	private readonly ILogger<ElasticSearchProjectionStore<TProjection>> _logger;
 	private readonly string _projectionType;
 	private readonly string _indexName;
@@ -110,6 +112,7 @@ public sealed partial class ElasticSearchProjectionStore<
 		ArgumentNullException.ThrowIfNull(logger);
 
 		_options = optionsMonitor.Get(OptionsName);
+		_readOnly = _options.ReadOnly;
 		_options.Validate();
 		// Capture the actual connection settings and identity together; mutable options must not
 		// later identify one cluster while the cached client still writes to another.
@@ -139,6 +142,7 @@ public sealed partial class ElasticSearchProjectionStore<
 
 		_client = client;
 		_options = optionsMonitor.Get(OptionsName);
+		_readOnly = _options.ReadOnly;
 		_options.Validate();
 		_logger = logger;
 		_projectionType = typeof(TProjection).Name;
@@ -196,6 +200,7 @@ public sealed partial class ElasticSearchProjectionStore<
 		TProjection projection,
 		CancellationToken cancellationToken)
 	{
+		EnsureWritable();
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
 		ArgumentNullException.ThrowIfNull(projection);
@@ -246,6 +251,7 @@ public sealed partial class ElasticSearchProjectionStore<
 		TProjection projection,
 		CancellationToken cancellationToken, JsonTypeInfo<TProjection>? typeInfo = null)
 	{
+		EnsureWritable();
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
 		ArgumentNullException.ThrowIfNull(projection);
@@ -299,6 +305,7 @@ public sealed partial class ElasticSearchProjectionStore<
 		long newPosition,
 		CancellationToken cancellationToken)
 	{
+		EnsureWritable();
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
 		ArgumentNullException.ThrowIfNull(projection);
@@ -345,6 +352,7 @@ public sealed partial class ElasticSearchProjectionStore<
 		string id,
 		CancellationToken cancellationToken)
 	{
+		EnsureWritable();
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
 
@@ -446,6 +454,7 @@ public sealed partial class ElasticSearchProjectionStore<
 	/// </remarks>
 	public async Task<bool> ClearAsync(long? fencingToken, CancellationToken cancellationToken)
 	{
+		EnsureWritable();
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		var query = BuildQuery(null);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
@@ -502,9 +511,12 @@ public sealed partial class ElasticSearchProjectionStore<
 	}
 
 	/// <summary>Whether a write presenting <paramref name="token"/> is refused: the index records a higher token, or records none. Read in real time.</summary>
-	private async Task<bool> IsFencedAsync(long token, CancellationToken cancellationToken) =>
+	private async Task<bool> IsFencedAsync(long token, CancellationToken cancellationToken)
+	{
+		EnsureWritable();
 		// An absent fence record is the epoch-0 fence: every rebuild write presents the epoch of a clear that recorded one.
-		await GetRebuildFenceAsync(cancellationToken).ConfigureAwait(false) is not { } recorded || token < recorded;
+		return await GetRebuildFenceAsync(cancellationToken).ConfigureAwait(false) is not { } recorded || token < recorded;
+	}
 
 	/// <inheritdoc />
 	public async Task<long?> GetRebuildFenceAsync(CancellationToken cancellationToken)
@@ -978,6 +990,14 @@ public sealed partial class ElasticSearchProjectionStore<
 		};
 	}
 
+	private void EnsureWritable()
+	{
+		if (_readOnly)
+		{
+			throw new InvalidOperationException($"Projection store for index '{_indexName}' is read-only.");
+		}
+	}
+
 	private async Task EnsureInitializedAsync(CancellationToken cancellationToken)
 	{
 		if (_initialized)
@@ -1034,7 +1054,7 @@ public sealed partial class ElasticSearchProjectionStore<
 			return new ConfiguredDestinationIdentity("elasticsearch/" + _indexName);
 		}
 
-		if (serviceType == typeof(IProjectionVisibilityBarrier))
+		if (!_readOnly && serviceType == typeof(IProjectionVisibilityBarrier))
 		{
 			return _options.Index.WaitForSearchVisibilityOnWrite || _options.Index.EnsureSearchVisibilityOnProjectionCheckpoint
 				? new SearchVisibilityBarrier(this) : null;
@@ -1088,6 +1108,60 @@ public sealed partial class ElasticSearchProjectionStore<
 
 	private async Task ValidateIndexMappingAsync(CancellationToken cancellationToken)
 	{
+		var serializer = _client!.RequestResponseSerializer;
+		var expected = JsonNode.Parse(serializer.SerializeToString(_declaredMapping))!.AsObject();
+		var stored = await ReadMappingAsync(cancellationToken).ConfigureAwait(false);
+		if (_readOnly)
+		{
+			var conflict = ProjectionMappingCompatibility.FindMismatch(expected, stored);
+			if (conflict is not null)
+			{
+				throw IncompatibleMapping(conflict);
+			}
+			return;
+		}
+
+		var mismatch = ProjectionMappingCompatibility.PlanAdditions(expected, stored, out var additions);
+		if (mismatch is not null)
+		{
+			throw IncompatibleMapping(mismatch);
+		}
+
+		if (additions.Count == 0)
+		{
+			return;
+		}
+
+		// Adding an unindexed retirement marker cannot make historical tombstones searchable.
+		if (additions.ContainsKey(PositionField))
+		{
+			throw IncompatibleMapping($"properties.{PositionField} is missing");
+		}
+
+		using var payload = new MemoryStream(Encoding.UTF8.GetBytes(additions.ToJsonString()));
+		var properties = await serializer.DeserializeAsync<Properties>(payload, cancellationToken).ConfigureAwait(false);
+		var request = new PutMappingRequest(_indexName) { Properties = properties };
+		var update = await _client.Indices.PutMappingAsync(request, cancellationToken).ConfigureAwait(false);
+		cancellationToken.ThrowIfCancellationRequested();
+		if (!update.IsValidResponse || !update.Acknowledged)
+		{
+			throw new InvalidOperationException($"Cannot add missing fields to projection index '{_indexName}'. {update.DebugInformation}");
+		}
+
+		// Another host may also be provisioning this index. Require a complete, compatible readback.
+		stored = await ReadMappingAsync(cancellationToken).ConfigureAwait(false);
+		mismatch = ProjectionMappingCompatibility.FindMismatch(expected, stored);
+		if (mismatch is not null)
+		{
+			throw IncompatibleMapping(mismatch);
+		}
+	}
+
+	private InvalidOperationException IncompatibleMapping(string mismatch) =>
+		new($"Projection index '{_indexName}' has an incompatible mapping: {mismatch}. Recreate or migrate the index before processing.");
+
+	private async Task<JsonObject> ReadMappingAsync(CancellationToken cancellationToken)
+	{
 		var response = await _client!.Indices.GetMappingAsync(_indexName, cancellationToken).ConfigureAwait(false);
 		cancellationToken.ThrowIfCancellationRequested();
 		if (!response.IsValidResponse || response.Mappings.Count != 1 || !response.Mappings.ContainsKey(_indexName))
@@ -1095,20 +1169,11 @@ public sealed partial class ElasticSearchProjectionStore<
 			throw new InvalidOperationException($"Cannot validate mapping for projection index '{_indexName}'. {response.DebugInformation}");
 		}
 
-		var serializer = _client.RequestResponseSerializer;
-		var expected = JsonNode.Parse(serializer.SerializeToString(_declaredMapping))!.AsObject();
-		foreach (var index in response.Mappings)
-		{
-			var actual = index.Value.Mappings?.Properties
-				?? throw new InvalidOperationException($"Projection index '{index.Key}' has no declared field mappings.");
-			var stored = JsonNode.Parse(serializer.SerializeToString(actual))!.AsObject();
-			var mismatch = ProjectionMappingCompatibility.FindMismatch(expected, stored);
-			if (mismatch is not null)
-			{
-				throw new InvalidOperationException($"Projection index '{index.Key}' has an incompatible mapping: {mismatch}. Recreate or migrate the index before processing.");
-			}
-		}
+		var actual = response.Mappings[_indexName].Mappings?.Properties
+			?? throw new InvalidOperationException($"Projection index '{_indexName}' has no declared field mappings.");
+		return JsonNode.Parse(_client.RequestResponseSerializer.SerializeToString(actual))!.AsObject();
 	}
+
 	private async Task CreateIndexIfNotExistsAsync(CancellationToken cancellationToken)
 	{
 		var existsResponse = await _client!.Indices
@@ -1119,6 +1184,11 @@ public sealed partial class ElasticSearchProjectionStore<
 		if (existsResponse.Exists)
 		{
 			return;
+		}
+
+		if (_readOnly)
+		{
+			throw new InvalidOperationException($"Projection index '{_indexName}' is unavailable. A read-only store cannot create it.");
 		}
 
 		if (!_options.Index.CreateIndexOnInitialize)
@@ -1275,6 +1345,7 @@ public sealed partial class ElasticSearchProjectionStore<
 		long newPosition,
 		CancellationToken cancellationToken, JsonTypeInfo<TProjection>? typeInfo = null)
 	{
+		EnsureWritable();
 		ObjectDisposedException.ThrowIf(_disposed, this);
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
 		ArgumentOutOfRangeException.ThrowIfNegative(newPosition);
@@ -1410,6 +1481,7 @@ public sealed partial class ElasticSearchProjectionStore<
 		long atPosition,
 		CancellationToken cancellationToken, JsonTypeInfo<TProjection>? typeInfo = null)
 	{
+		EnsureWritable();
 		ArgumentException.ThrowIfNullOrWhiteSpace(id);
 		ArgumentOutOfRangeException.ThrowIfNegative(atPosition);
 		ArgumentNullException.ThrowIfNull(projection);

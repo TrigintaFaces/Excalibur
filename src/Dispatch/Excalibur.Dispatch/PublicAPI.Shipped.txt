@@ -1107,6 +1107,7 @@ Excalibur.Dispatch.Messaging.MessageContext.MessageContext() -> void (forwarded,
 Excalibur.Dispatch.Messaging.MessageContext.MessageContext(Excalibur.Dispatch.IDispatchMessage! message, System.IServiceProvider! requestServices) -> void (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.MessageId.get -> string? (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.MessageId.set -> void (forwarded, contained in Excalibur.Dispatch.Abstractions)
+Excalibur.Dispatch.Messaging.MessageContext.MessageIdWasAssigned.get -> bool (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.Metadata.get -> Excalibur.Dispatch.IMessageMetadata? (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.Metadata.set -> void (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.RequestServices.get -> System.IServiceProvider! (forwarded, contained in Excalibur.Dispatch.Abstractions)
@@ -1623,6 +1624,8 @@ Excalibur.Dispatch.Middleware.Inbox.IMessageEnvelope
 Excalibur.Dispatch.Middleware.Inbox.IMessageEnvelope.MessageId.get -> string!
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.ApplicableMessageKinds.get -> Excalibur.Dispatch.MessageKinds
+Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InboxMiddleware(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions!>! options, Excalibur.Dispatch.IInMemoryDeduplicator! deduplicator, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.TenantContextOptions!>! tenantContextOptions, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
+Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InboxMiddleware(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions!>! options, Excalibur.Dispatch.IInboxStore? inboxStore, Excalibur.Dispatch.IInMemoryDeduplicator? deduplicator, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.TenantContextOptions!>! tenantContextOptions, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InvokeAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchRequestDelegate! nextDelegate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.Stage.get -> Excalibur.Dispatch.DispatchMiddlewareStage?
 Excalibur.Dispatch.Middleware.Logging.AuditLoggingMiddleware

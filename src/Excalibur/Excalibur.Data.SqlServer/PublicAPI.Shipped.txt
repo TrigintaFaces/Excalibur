@@ -162,6 +162,7 @@ Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetDatabaseSta
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetSchemaInfoAsync(string! tableName, string? schemaName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.GetService(System.Type! serviceType) -> object?
+Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.Name.get -> string!
 Excalibur.Data.SqlServer.Persistence.SqlServerPersistenceProvider.ProviderType.get -> string!

@@ -1,11 +1,1 @@
 #nullable enable
-*REMOVED*virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.SupportsOptimisticConcurrency.get -> bool
-virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.HealthSuspensionObservationWindow.get -> System.TimeSpan
-virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCompletionAsync_AfterAMidRunLegalHold_ShouldReportTheRequestLeftTheRun() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_ShouldRoundTripTheTenantPartitionUnchanged() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.TryMarkFailedPreservingTheLeaseAsync(Excalibur.Dispatch.IInboxStore! store, string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!

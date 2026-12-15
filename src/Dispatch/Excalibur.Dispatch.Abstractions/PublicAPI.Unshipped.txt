@@ -1,15 +1,1 @@
 #nullable enable
-Excalibur.Dispatch.IMessageContext.MessageIdWasAssigned.get -> bool
-Excalibur.Dispatch.MessageEnvelope.MessageIdWasAssigned.get -> bool
-Excalibur.Dispatch.Messaging.MessageContext.MessageIdWasAssigned.get -> bool
-Excalibur.Dispatch.Messaging.SagaState.BeginCompensationPass() -> System.Collections.Generic.IReadOnlyList<string!>!
-Excalibur.Dispatch.Messaging.SagaState.DischargeCompensation(string! stepName) -> bool
-Excalibur.Dispatch.Messaging.SagaState.UndischargedCompensations.get -> System.Collections.Generic.IList<string!>?
-Excalibur.Dispatch.Messaging.SagaState.UndischargedCompensations.init -> void
-Excalibur.Dispatch.Messaging.SagaState.UnresumableStep.get -> string?
-Excalibur.Dispatch.Messaging.SagaState.UnresumableStep.set -> void
-Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedAt.get -> System.DateTimeOffset?
-Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedAt.set -> void
-Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedBy.get -> string?
-Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedBy.set -> void
-static Excalibur.Dispatch.MessageNameHelper.GetDeduplicationName(System.Type! type) -> string!

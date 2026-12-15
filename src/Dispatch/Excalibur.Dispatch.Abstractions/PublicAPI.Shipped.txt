@@ -899,6 +899,7 @@ Excalibur.Dispatch.IMessageContext.Message.get -> Excalibur.Dispatch.IDispatchMe
 Excalibur.Dispatch.IMessageContext.Message.set -> void
 Excalibur.Dispatch.IMessageContext.MessageId.get -> string?
 Excalibur.Dispatch.IMessageContext.MessageId.set -> void
+Excalibur.Dispatch.IMessageContext.MessageIdWasAssigned.get -> bool
 Excalibur.Dispatch.IMessageContext.RequestServices.get -> System.IServiceProvider!
 Excalibur.Dispatch.IMessageContext.RequestServices.set -> void
 Excalibur.Dispatch.IMessageContextAware
@@ -1367,6 +1368,7 @@ Excalibur.Dispatch.MessageEnvelope.MessageGroupId.get -> string?
 Excalibur.Dispatch.MessageEnvelope.MessageGroupId.set -> void
 Excalibur.Dispatch.MessageEnvelope.MessageId.get -> string?
 Excalibur.Dispatch.MessageEnvelope.MessageId.set -> void
+Excalibur.Dispatch.MessageEnvelope.MessageIdWasAssigned.get -> bool
 Excalibur.Dispatch.MessageEnvelope.MessageType.get -> string?
 Excalibur.Dispatch.MessageEnvelope.MessageType.set -> void
 Excalibur.Dispatch.MessageEnvelope.MessageVersion.get -> string?
@@ -1627,6 +1629,7 @@ Excalibur.Dispatch.Messaging.MessageContext.MessageContext() -> void
 Excalibur.Dispatch.Messaging.MessageContext.MessageContext(Excalibur.Dispatch.IDispatchMessage! message, System.IServiceProvider! requestServices) -> void
 Excalibur.Dispatch.Messaging.MessageContext.MessageId.get -> string?
 Excalibur.Dispatch.Messaging.MessageContext.MessageId.set -> void
+Excalibur.Dispatch.Messaging.MessageContext.MessageIdWasAssigned.get -> bool
 Excalibur.Dispatch.Messaging.MessageContext.Metadata.get -> Excalibur.Dispatch.IMessageMetadata?
 Excalibur.Dispatch.Messaging.MessageContext.Metadata.set -> void
 Excalibur.Dispatch.Messaging.MessageContext.RequestServices.get -> System.IServiceProvider!
@@ -1726,6 +1729,7 @@ Excalibur.Dispatch.Messaging.SagaScopeIdentity.SagaScopeIdentity(string! tenantI
 Excalibur.Dispatch.Messaging.SagaScopeIdentity.StateType.get -> string!
 Excalibur.Dispatch.Messaging.SagaScopeIdentity.TenantId.get -> string!
 Excalibur.Dispatch.Messaging.SagaState
+Excalibur.Dispatch.Messaging.SagaState.BeginCompensationPass() -> System.Collections.Generic.IReadOnlyList<string!>!
 Excalibur.Dispatch.Messaging.SagaState.CompensationStarted.get -> bool
 Excalibur.Dispatch.Messaging.SagaState.CompensationStarted.set -> void
 Excalibur.Dispatch.Messaging.SagaState.Completed.get -> bool
@@ -1738,6 +1742,7 @@ Excalibur.Dispatch.Messaging.SagaState.DeclaredStepStarted.get -> string?
 Excalibur.Dispatch.Messaging.SagaState.DeclaredStepStarted.set -> void
 Excalibur.Dispatch.Messaging.SagaState.DeclaredStepsCompleted.get -> System.Collections.Generic.IList<string!>!
 Excalibur.Dispatch.Messaging.SagaState.DeclaredStepsCompleted.init -> void
+Excalibur.Dispatch.Messaging.SagaState.DischargeCompensation(string! stepName) -> bool
 Excalibur.Dispatch.Messaging.SagaState.HasProcessedEvent(string! eventId) -> bool
 Excalibur.Dispatch.Messaging.SagaState.LastTimerRecoveryBatchId.get -> System.Guid
 Excalibur.Dispatch.Messaging.SagaState.LastTimerRecoveryBatchId.set -> void
@@ -1761,6 +1766,14 @@ Excalibur.Dispatch.Messaging.SagaState.TimerRecoveryIncarnationId.set -> void
 Excalibur.Dispatch.Messaging.SagaState.TimerRecoverySequence.get -> long
 Excalibur.Dispatch.Messaging.SagaState.TimerRecoverySequence.set -> void
 Excalibur.Dispatch.Messaging.SagaState.TryMarkEventProcessed(string! eventId) -> bool
+Excalibur.Dispatch.Messaging.SagaState.UndischargedCompensations.get -> System.Collections.Generic.IList<string!>?
+Excalibur.Dispatch.Messaging.SagaState.UndischargedCompensations.init -> void
+Excalibur.Dispatch.Messaging.SagaState.UnresumableStep.get -> string?
+Excalibur.Dispatch.Messaging.SagaState.UnresumableStep.set -> void
+Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedAt.get -> System.DateTimeOffset?
+Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedAt.set -> void
+Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedBy.get -> string?
+Excalibur.Dispatch.Messaging.SagaState.UnresumableStepEffectEstablishedBy.set -> void
 Excalibur.Dispatch.Messaging.SagaState.Version.get -> long
 Excalibur.Dispatch.Messaging.SagaState.Version.set -> void
 Excalibur.Dispatch.Messaging.SagaStoreStatistics
@@ -3415,6 +3428,7 @@ static Excalibur.Dispatch.MessageContextTransportExtensions.GetScheduledDelivery
 static Excalibur.Dispatch.MessageContextTransportExtensions.GetTimeToLive(this Excalibur.Dispatch.IMessageContext! context) -> System.TimeSpan?
 static Excalibur.Dispatch.MessageContextTransportExtensions.GetTraceContext(this Excalibur.Dispatch.IMessageContext! context) -> object?
 static Excalibur.Dispatch.MessageNameHelper.GetDeclaredName(System.Type! type) -> string?
+static Excalibur.Dispatch.MessageNameHelper.GetDeduplicationName(System.Type! type) -> string!
 static Excalibur.Dispatch.MessageNameHelper.GetName(System.Type! type) -> string!
 static Excalibur.Dispatch.MessageProblemDetails.AuthorizationError(string! detail) -> Excalibur.Dispatch.IMessageProblemDetails!
 static Excalibur.Dispatch.MessageProblemDetails.InternalError(string! detail) -> Excalibur.Dispatch.IMessageProblemDetails!

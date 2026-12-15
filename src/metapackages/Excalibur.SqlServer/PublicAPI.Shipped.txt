@@ -19,6 +19,8 @@ Excalibur.SqlServer.ExcaliburSqlServerOptions.UseInbox.get -> bool
 Excalibur.SqlServer.ExcaliburSqlServerOptions.UseInbox.set -> void
 Excalibur.SqlServer.ExcaliburSqlServerOptions.UseLeaderElection.get -> bool
 Excalibur.SqlServer.ExcaliburSqlServerOptions.UseLeaderElection.set -> void
+Excalibur.SqlServer.ExcaliburSqlServerOptions.UseOutboxDelivery.get -> bool
+Excalibur.SqlServer.ExcaliburSqlServerOptions.UseOutboxDelivery.set -> void
 Excalibur.SqlServer.ExcaliburSqlServerOptions.UseSaga.get -> bool
 Excalibur.SqlServer.ExcaliburSqlServerOptions.UseSaga.set -> void
 Microsoft.Extensions.DependencyInjection.ExcaliburSqlServerServiceCollectionExtensions

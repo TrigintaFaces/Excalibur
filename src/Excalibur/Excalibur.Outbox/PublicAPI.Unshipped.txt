@@ -1,3 +1,1 @@
 #nullable enable
-Microsoft.Extensions.DependencyInjection.OutboxDeliveryRequirementServiceCollectionExtensions
-static Microsoft.Extensions.DependencyInjection.OutboxDeliveryRequirementServiceCollectionExtensions.RequireOutboxDelivery(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! message) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

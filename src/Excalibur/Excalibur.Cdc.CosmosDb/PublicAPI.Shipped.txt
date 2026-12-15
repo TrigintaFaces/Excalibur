@@ -63,6 +63,7 @@ Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStore.DeletePositionAsync(string! process
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStore.Dispose() -> void
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStore.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition?>!
+Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.ConnectionString.get -> string!
 Excalibur.Cdc.CosmosDb.CosmosDbCdcStateStoreOptions.ConnectionString.set -> void
@@ -147,6 +148,7 @@ Excalibur.Cdc.CosmosDb.ICosmosDbCdcProcessor
 Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore
 Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.DeletePositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.GetPositionAsync(string! processorName, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition?>!
+Excalibur.Cdc.CosmosDb.ICosmosDbCdcStateStore.SavePositionAsync(string! processorName, Excalibur.Cdc.CosmosDb.CosmosDbCdcPosition! position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
 Microsoft.Extensions.DependencyInjection.CdcBuilderCosmosDbExtensions
 Microsoft.Extensions.DependencyInjection.CosmosDbCdcServiceCollectionExtensions
 const Excalibur.Cdc.CosmosDb.CosmosDbStalePositionDetector.HttpGone = 410 -> int
