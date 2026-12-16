@@ -66,6 +66,31 @@ public sealed class InMemoryFencingTokenProviderConformanceShould : FencingToken
 	[Fact]
 	public override Task ConformanceSuite_ShouldWireEveryArm() => base.ConformanceSuite_ShouldWireEveryArm();
 
+	/// <inheritdoc/>
+	/// <remarks>
+	/// The in-memory counter CAN hold a mark-bearing entry that was never advanced, and reaching it takes
+	/// one call through shipped public API: advancing to a floor of zero creates the entry at zero. The kit
+	/// defaults this to false and its skip message says to declare it if the store can reach the state --
+	/// so for this provider the arm was switched off against a state the provider does have, and the
+	/// suite's own declaration was the only thing saying otherwise.
+	/// </remarks>
+	protected override bool StoreCanHoldAnUnadvancedMark => true;
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// One call through a SHIPPED public contract, which is the point: the state is not manufactured by
+	/// reaching past the provider into its substrate, so the arm tests a path a consumer takes.
+	/// <c>IFencingTokenIssuer.AdvanceTokenAsync</c> carries this exact signature in the shipped public API
+	/// baseline, and a consumer reaches a floor of zero by following the documented obligation to
+	/// relinquish a fenced resource whose high-water mark is still zero because nothing has been minted.
+	/// </remarks>
+	protected override async Task CreateUnadvancedMarkAsync(string resourceId)
+	{
+		var issuer = _services!.GetRequiredService<IFencingTokenIssuer>();
+
+		_ = await issuer.AdvanceTokenAsync(resourceId, 0L, TestCancellationToken).ConfigureAwait(false);
+	}
+
 	private ServiceProvider? _services;
 
 	/// <inheritdoc/>

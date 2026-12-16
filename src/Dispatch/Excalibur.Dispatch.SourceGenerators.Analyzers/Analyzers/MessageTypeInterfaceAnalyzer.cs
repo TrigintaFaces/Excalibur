@@ -24,7 +24,7 @@ public sealed class MessageTypeInterfaceAnalyzer : DiagnosticAnalyzer
 {
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DiagnosticDescriptors.MessageTypeMissingInterface);
+		[DiagnosticDescriptors.MessageTypeMissingInterface];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

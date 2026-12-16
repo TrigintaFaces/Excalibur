@@ -57,6 +57,35 @@ internal sealed class SqlServerInboxSchema(string tableName, int commandTimeoutS
 		}
 		var result = new Verified(InboxSchemaContract.Verify(tableName, requireTenant, primaryKeyColumns,
 			tenantNullable, "MessageId", "HandlerType", "TenantId"));
+		await using (var command = new SqlCommand("""
+			SELECT COUNT(*) FROM sys.columns
+			WHERE object_id = OBJECT_ID(@TableName) AND name = N'LeaseToken'
+			  AND system_type_id = 167 AND max_length = 32 AND is_nullable = 1
+			  AND collation_name = N'Latin1_General_BIN2'
+			""", connection, transaction))
+		{
+			command.CommandTimeout = commandTimeoutSeconds;
+			_ = command.Parameters.Add("@TableName", SqlDbType.NVarChar, 517);
+			command.Parameters["@TableName"].Value = tableName;
+			if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
+			{
+				throw new InvalidOperationException($"Inbox table {tableName} requires LeaseToken VARCHAR(32) COLLATE Latin1_General_BIN2 NULL. Apply Scripts/002_AddLeaseToken.sql before processing messages.");
+			}
+		}
+		await using (var command = new SqlCommand("""
+			SELECT COUNT(*) FROM sys.columns
+			WHERE object_id = OBJECT_ID(@TableName) AND name = N'RecoveryDisposition'
+			  AND system_type_id = 56 AND is_nullable = 0
+			""", connection, transaction))
+		{
+			command.CommandTimeout = commandTimeoutSeconds;
+			_ = command.Parameters.Add("@TableName", SqlDbType.NVarChar, 517);
+			command.Parameters["@TableName"].Value = tableName;
+			if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is not 1)
+			{
+				throw new InvalidOperationException($"Inbox table {tableName} requires RecoveryDisposition INT NOT NULL. Apply Scripts/003_AddRecoveryDisposition.sql before processing messages.");
+			}
+		}
 		// Publish only complete successes. Concurrent first reads converge under the stable-schema contract.
 		return (Interlocked.CompareExchange(ref _verified, result, null) ?? result).HasTenantColumn;
 	}

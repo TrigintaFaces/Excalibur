@@ -15,8 +15,8 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <remarks>
 /// Dispatch resolves the concrete handler registration. As with ordinary implementation-type DI descriptors,
 /// interface and concrete resolutions are independent. An existing concrete registration is preserved.
-/// Native invocation separately requires source-generated invokers or closed registrations through
-/// <see cref="HandlerInvokerRegistry"/>. These helpers do not discover assemblies or generate invokers at runtime.
+/// These closed registrations also publish their compiled invocation contracts. Existing explicit manual
+/// invokers retain precedence. These helpers do not discover assemblies or generate code at runtime.
 /// </remarks>
 public static class TypedHandlerServiceCollectionExtensions
 {
@@ -26,11 +26,16 @@ public static class TypedHandlerServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="lifetime">The handler lifetime, unless its concrete registration already exists.</param>
 	/// <returns>The service collection.</returns>
-	public static IServiceCollection AddActionHandler<TAction,
+	public static IServiceCollection AddActionHandler<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TAction,
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] THandler>(
 		this IServiceCollection services, ServiceLifetime lifetime = ServiceLifetime.Transient)
 		where TAction : IDispatchAction
-		where THandler : class, IActionHandler<TAction> => AddTypedHandler<IActionHandler<TAction>, THandler>(services, lifetime);
+		where THandler : class, IActionHandler<TAction>
+	{
+		ValidateRegistration(services, lifetime);
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<TAction, THandler>();
+		return AddTypedHandler<IActionHandler<TAction>, THandler>(services, lifetime);
+	}
 
 	/// <summary>Registers a handler for an action with a response.</summary>
 	/// <typeparam name="TAction">The action type.</typeparam>
@@ -39,11 +44,16 @@ public static class TypedHandlerServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="lifetime">The handler lifetime, unless its concrete registration already exists.</param>
 	/// <returns>The service collection.</returns>
-	public static IServiceCollection AddActionHandler<TAction, TResponse,
+	public static IServiceCollection AddActionHandler<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TAction, TResponse,
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] THandler>(
 		this IServiceCollection services, ServiceLifetime lifetime = ServiceLifetime.Transient)
 		where TAction : IDispatchAction<TResponse>
-		where THandler : class, IActionHandler<TAction, TResponse> => AddTypedHandler<IActionHandler<TAction, TResponse>, THandler>(services, lifetime);
+		where THandler : class, IActionHandler<TAction, TResponse>
+	{
+		ValidateRegistration(services, lifetime);
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<TAction, THandler, TResponse>();
+		return AddTypedHandler<IActionHandler<TAction, TResponse>, THandler>(services, lifetime);
+	}
 
 	/// <summary>Registers a handler for an event.</summary>
 	/// <typeparam name="TEvent">The event type.</typeparam>
@@ -55,7 +65,12 @@ public static class TypedHandlerServiceCollectionExtensions
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] THandler>(
 		this IServiceCollection services, ServiceLifetime lifetime = ServiceLifetime.Transient)
 		where TEvent : IDispatchEvent
-		where THandler : class, IEventHandler<TEvent> => AddTypedHandler<IEventHandler<TEvent>, THandler>(services, lifetime);
+		where THandler : class, IEventHandler<TEvent>
+	{
+		ValidateRegistration(services, lifetime);
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<TEvent, THandler>();
+		return AddTypedHandler<IEventHandler<TEvent>, THandler>(services, lifetime);
+	}
 
 	/// <summary>Registers a handler for a document.</summary>
 	/// <typeparam name="TDocument">The document type.</typeparam>
@@ -67,7 +82,12 @@ public static class TypedHandlerServiceCollectionExtensions
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties)] THandler>(
 		this IServiceCollection services, ServiceLifetime lifetime = ServiceLifetime.Transient)
 		where TDocument : IDispatchDocument
-		where THandler : class, IDocumentHandler<TDocument> => AddTypedHandler<IDocumentHandler<TDocument>, THandler>(services, lifetime);
+		where THandler : class, IDocumentHandler<TDocument>
+	{
+		ValidateRegistration(services, lifetime);
+		PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<TDocument, THandler>();
+		return AddTypedHandler<IDocumentHandler<TDocument>, THandler>(services, lifetime);
+	}
 
 	/// <summary>Registers a dispatch behaviour that wraps the handler call for one action type.</summary>
 	/// <typeparam name="TMessage">The action type.</typeparam>
@@ -78,9 +98,10 @@ public static class TypedHandlerServiceCollectionExtensions
 	/// <remarks>
 	/// The behaviour is a singleton composed into the action's handler slot once per container, in registration
 	/// order (the first registered is outermost). Registering the same behaviour for the same action again has no
-	/// effect. The action's handler must be registered with a typed invoker: under Native AOT, one the
-	/// Excalibur.Dispatch source generator discovered; otherwise the first dispatch reports the behaviour as
-	/// unreachable rather than skipping it.
+	/// effect. Framework invokers require a compiled invocation registration with the declared response
+	/// contract. A custom invoker can use a provider-owned slot with a prebound compiled response factory.
+	/// A behavior continuation binds that invocation's selected registration; repeated calls invoke the
+	/// handler independently.
 	/// </remarks>
 	public static IServiceCollection AddDispatchBehavior<TMessage, TResponse,
 		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TBehavior>(
@@ -93,6 +114,15 @@ public static class TypedHandlerServiceCollectionExtensions
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<DispatchBehaviorRegistration, DispatchBehaviorRegistration<TMessage, TResponse, TBehavior>>());
 		return services;
+	}
+
+	private static void ValidateRegistration(IServiceCollection services, ServiceLifetime lifetime)
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		if (!Enum.IsDefined(lifetime))
+		{
+			throw new ArgumentOutOfRangeException(nameof(lifetime));
+		}
 	}
 
 	private static IServiceCollection AddTypedHandler<TService,

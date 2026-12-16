@@ -18,6 +18,18 @@
     <ProjectReference Include="..\Excalibur.Data.CosmosDb\Excalibur.Data.CosmosDb.csproj" />
     <ProjectReference Include="..\Excalibur.Outbox\Excalibur.Outbox.csproj" />
   </ItemGroup>
+  <!-- This project's own code uses Excalibur.Dispatch types directly (IDomainEvent and
+       ApiException, both via `using Excalibur.Dispatch;`), so it declares the reference that
+       provides them instead of inheriting one transitively. Relying on a transitive path
+       compiles inside the solution and fails when the package is built with only its declared
+       dependencies, which is precisely what package-mode composition validation catches. -->
+  <ItemGroup Condition="'$(UsePackageReferences)' != 'true'">
+    <ProjectReference Include="..\..\Dispatch\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
+  </ItemGroup>
+  <!-- CI mode: PackageReference for Dispatch packages -->
+  <ItemGroup Condition="'$(UsePackageReferences)' == 'true'">
+    <PackageReference Include="Excalibur.Dispatch.Abstractions" VersionOverride="$(DispatchPackageVersion)" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Azure.Cosmos" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />

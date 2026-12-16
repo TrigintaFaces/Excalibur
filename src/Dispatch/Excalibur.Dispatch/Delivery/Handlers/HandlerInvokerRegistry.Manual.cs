@@ -1,358 +1,378 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 
 namespace Excalibur.Dispatch.Delivery.Handlers;
 
-/// <summary>
-/// Stores explicit and source-generated invokers keyed by exact handler and message type.
-/// The separate reflection cache supports managed fallback; it does not supply registrations to Native AOT invocation.
-/// </summary>
-/// <remarks>
-/// <para>
-/// PERF-13/PERF-14: Uses three-phase lazy freeze pattern for optimal lookup performance:
-/// <list type="number">
-/// <item>Warmup phase: ConcurrentDictionary for thread-safe population during startup</item>
-/// <item>Freeze transition: ToFrozenDictionary() when cache stabilizes</item>
-/// <item>Frozen phase: FrozenDictionary for zero-sync O(1) lookups</item>
-/// </list>
-/// Call <see cref="FreezeCache"/> after handler registration is complete (automatically after application
-/// startup when dispatch cache optimization is enabled, or manually via <c>IDispatchCacheManager.FreezeAll()</c>).
-/// </para>
-/// </remarks>
+/// <summary>Publishes complete compiled handler plans keyed by handler and message identity.</summary>
+/// <remarks>Freeze prepares a frozen index of stable cells. Late registration and replacement remain supported.</remarks>
 public static partial class HandlerInvokerRegistry
 {
-	private static readonly Lock RegistrationLock = new();
-	private static ConcurrentDictionary<(Type Handler, Type Message), Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>> _registrations = new();
-	private static volatile FrozenDictionary<(Type Handler, Type Message), Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>>? _frozenRegistrations;
-	/// <summary>
-	/// Delegate type for invoker functions.
-	/// </summary>
-	private delegate Task<object?> InvokerFunc(object handler, IDispatchMessage message, IMessageContext context, CancellationToken cancellationToken);
+    private static readonly Lock RegistrationLock = new();
+    private static readonly ConcurrentDictionary<InvocationKey, InvocationCell> Registrations = new();
+    private static readonly ConcurrentDictionary<Type, Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>> CompatibilityInvokers = new();
+    private static volatile FrozenDictionary<InvocationKey, InvocationCell>? _frozenRegistrations;
+    private static long _registrationGeneration;
+    private static long _resetEpoch;
+    private static long _nextVersion;
 
-	/// <summary>
-	/// Warmup cache for thread-safe population during startup (PERF-13/PERF-14).
-	/// Null after freeze is called.
-	/// </summary>
-	private static ConcurrentDictionary<Type, Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>>? _warmupCache = new();
+    /// <summary>Gets whether the registry's lookup index has been frozen.</summary>
+    public static bool IsCacheFrozen => _frozenRegistrations is not null;
 
-	/// <summary>
-	/// Frozen cache for optimal read performance after warmup (PERF-13/PERF-14).
-	/// Null until freeze is called.
-	/// </summary>
-	// Volatile because FreezeCache publishes it BEFORE setting _isFrozen and BEFORE nulling
-	// _warmupCache. That ordering is what lets every reader below test THIS field instead of
-	// _isFrozen: a reader that sees it non-null has a complete cache to use, and a reader that sees
-	// it null still has _warmupCache. Testing _isFrozen first was the defect -- a reader could
-	// observe it false, lose the race to FreezeCache, and then dereference a _warmupCache that had
-	// just been set to null.
-	private static volatile FrozenDictionary<Type, Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>>? _frozenCache;
+    internal static long RegistrationGeneration => Volatile.Read(ref _registrationGeneration);
+    internal static long ResetEpoch => Volatile.Read(ref _resetEpoch);
 
-	/// <summary>
-	/// Flag indicating if the cache has been frozen.
-	/// </summary>
-	private static volatile bool _isFrozen;
+    /// <summary>Registers a compiled handler returning a Task without a response.</summary>
+    /// <remarks>A response action requires its exact declared response overload.</remarks>
+    public static void RegisterInvoker<THandler, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TMessage>(
+        Func<THandler, TMessage, IMessageContext, CancellationToken, Task> invoker)
+        where THandler : class
+        where TMessage : IDispatchMessage
+    {
+        ArgumentNullException.ThrowIfNull(invoker);
+        ValidateDeclaredResponse<TMessage>(null);
+        PublishManual(CreateManual<THandler, TMessage>(
+            (handler, message, context, token) => InvocationAwaitables.FromTask(invoker((THandler)handler, (TMessage)message, context, token)),
+            InvocationResultContract.NoResponse, InvocationAdapterKind.Task));
+    }
 
-	/// <summary>
-	/// Gets a value indicating whether the cache has been frozen.
-	/// </summary>
-	public static bool IsCacheFrozen => _isFrozen;
+    /// <summary>Registers a compiled handler returning a Task with a response.</summary>
+    /// <remarks>For response actions TResult must exactly match one of the message's declared response types.</remarks>
+    public static void RegisterInvoker<THandler, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TMessage, TResult>(
+        Func<THandler, TMessage, IMessageContext, CancellationToken, Task<TResult>> invoker)
+        where THandler : class
+        where TMessage : IDispatchMessage
+    {
+        ArgumentNullException.ThrowIfNull(invoker);
+        ValidateDeclaredResponse<TMessage>(typeof(TResult));
+        PublishManual(CreateManual<THandler, TMessage>(
+            (handler, message, context, token) => InvocationAwaitables.FromTask(invoker((THandler)handler, (TMessage)message, context, token)),
+            InvocationResultContract<TResult>.Instance, InvocationAdapterKind.TaskResponse));
+    }
 
-	/// <summary>
-	/// Manually register a handler invoker.
-	/// </summary>
-	/// <remarks>Registration after <see cref="FreezeCache"/> is accepted and republishes the frozen lookup.</remarks>
-	public static void RegisterInvoker<THandler, TMessage>(
-		Func<THandler, TMessage, IMessageContext, CancellationToken, Task> invoker)
-		where THandler : class
-		where TMessage : IDispatchMessage
-	{
-		ArgumentNullException.ThrowIfNull(invoker);
-		Register(typeof(THandler), typeof(TMessage), async (handler, message, context, ct) =>
-		{
-			await invoker((THandler)handler, (TMessage)message, context, ct).ConfigureAwait(false);
-			return null;
-		});
-	}
+    /// <summary>Registers a compiled handler returning a ValueTask without a response.</summary>
+    /// <remarks>A response action requires its exact declared response overload.</remarks>
+    public static void RegisterInvoker<THandler, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TMessage>(
+        Func<THandler, TMessage, IMessageContext, CancellationToken, ValueTask> invoker)
+        where THandler : class
+        where TMessage : IDispatchMessage
+    {
+        ArgumentNullException.ThrowIfNull(invoker);
+        ValidateDeclaredResponse<TMessage>(null);
+        PublishManual(CreateManual<THandler, TMessage>(
+            (handler, message, context, token) => InvocationAwaitables.FromValueTask(invoker((THandler)handler, (TMessage)message, context, token)),
+            InvocationResultContract.NoResponse, InvocationAdapterKind.ValueTask));
+    }
 
-	/// <summary>
-	/// Manually register a handler invoker with result.
-	/// </summary>
-	/// <remarks>Registration after <see cref="FreezeCache"/> is accepted and republishes the frozen lookup.</remarks>
-	public static void RegisterInvoker<THandler, TMessage, TResult>(
-		Func<THandler, TMessage, IMessageContext, CancellationToken, Task<TResult>> invoker)
-		where THandler : class
-		where TMessage : IDispatchMessage
-	{
-		ArgumentNullException.ThrowIfNull(invoker);
-		Register(typeof(THandler), typeof(TMessage), async (handler, message, context, ct) =>
-		{
-			var result = await invoker((THandler)handler, (TMessage)message, context, ct).ConfigureAwait(false);
-			return result;
-		});
-	}
+    /// <summary>Registers a compiled handler returning a ValueTask with a response.</summary>
+    /// <remarks>For response actions TResult must exactly match one of the message's declared response types.</remarks>
+    public static void RegisterInvoker<THandler, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TMessage, TResult>(
+        Func<THandler, TMessage, IMessageContext, CancellationToken, ValueTask<TResult>> invoker)
+        where THandler : class
+        where TMessage : IDispatchMessage
+    {
+        ArgumentNullException.ThrowIfNull(invoker);
+        ValidateDeclaredResponse<TMessage>(typeof(TResult));
+        PublishManual(CreateManual<THandler, TMessage>(
+            (handler, message, context, token) => InvocationAwaitables.FromValueTask(invoker((THandler)handler, (TMessage)message, context, token)),
+            InvocationResultContract<TResult>.Instance, InvocationAdapterKind.ValueTaskResponse));
+    }
 
-	/// <summary>
-	/// Manually register a handler invoker for a handler whose <c>HandleAsync</c> returns <see cref="ValueTask"/>.
-	/// </summary>
-	/// <remarks>Registration after <see cref="FreezeCache"/> is accepted and republishes the frozen lookup.</remarks>
-	public static void RegisterInvoker<THandler, TMessage>(
-		Func<THandler, TMessage, IMessageContext, CancellationToken, ValueTask> invoker)
-		where THandler : class
-		where TMessage : IDispatchMessage
-	{
-		ArgumentNullException.ThrowIfNull(invoker);
-		Register(typeof(THandler), typeof(TMessage), async (handler, message, context, ct) =>
-		{
-			await invoker((THandler)handler, (TMessage)message, context, ct).ConfigureAwait(false);
-			return null;
-		});
-	}
+    internal static void ValidateDeclaredResponse<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TMessage>(Type? responseType)
+    {
+        var messageType = typeof(TMessage);
+        var declaredResponses = new List<Type>();
+        ReadInterface(messageType);
+        foreach (var contract in messageType.GetInterfaces())
+        {
+            ReadInterface(contract);
+        }
 
-	/// <summary>
-	/// Manually register a handler invoker with result for a handler whose <c>HandleAsync</c> returns <see cref="ValueTask{TResult}"/>.
-	/// </summary>
-	/// <remarks>Registration after <see cref="FreezeCache"/> is accepted and republishes the frozen lookup.</remarks>
-	public static void RegisterInvoker<THandler, TMessage, TResult>(
-		Func<THandler, TMessage, IMessageContext, CancellationToken, ValueTask<TResult>> invoker)
-		where THandler : class
-		where TMessage : IDispatchMessage
-	{
-		ArgumentNullException.ThrowIfNull(invoker);
-		Register(typeof(THandler), typeof(TMessage), async (handler, message, context, ct) =>
-		{
-			var result = await invoker((THandler)handler, (TMessage)message, context, ct).ConfigureAwait(false);
-			return result;
-		});
-	}
+        if (declaredResponses.Count > 0 && (responseType is null || !declaredResponses.Contains(responseType)))
+        {
+            throw new InvalidOperationException(
+                $"Message '{messageType}' declares response contract(s) '{string.Join("', '", declaredResponses)}', but the invocation registration declares '{responseType?.ToString() ?? "no response"}'. Register one exact declared response type.");
+        }
 
-	private static void Register(Type handlerType, Type messageType,
-		Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>> invoker)
-	{
-		lock (RegistrationLock)
-		{
-			_registrations[(handlerType, messageType)] = invoker;
+        void ReadInterface(Type contract)
+        {
+            if (contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IDispatchAction<>))
+            {
+                declaredResponses.Add(contract.GetGenericArguments()[0]);
+            }
+        }
+    }
 
-			// Preserve the legacy handler-only lookup; dispatch uses the exact pair below.
-			if (_warmupCache is { } warmup)
-			{
-				warmup[handlerType] = invoker;
-				return;
-			}
+    internal static bool TryGetCell(InvocationKey key, [NotNullWhen(true)] out InvocationCell? cell)
+    {
+        var frozen = _frozenRegistrations;
+        return (frozen is not null && frozen.TryGetValue(key, out cell)) || Registrations.TryGetValue(key, out cell);
+    }
 
-			// Already frozen: a handler assembly loaded after startup (a plugin, a second host in the same
-			// process) registers from its module initializer. Republish both frozen views with the new entry
-			// rather than refusing it. Rare and off the dispatch path, so the rebuild cost is acceptable.
-			var handlerOnly = new Dictionary<Type, Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>>(_frozenCache!)
-			{
-				[handlerType] = invoker,
-			};
-			_frozenRegistrations = _registrations.ToFrozenDictionary();
-			_frozenCache = handlerOnly.ToFrozenDictionary();
-		}
-	}
+    internal static InvocationCell GetRequiredCell(InvocationKey key) =>
+        TryGetCell(key, out var cell) ? cell : throw MissingRegistration(key);
 
-	internal static bool TryGetRegisteredInvoker(Type handlerType, Type messageType,
-		[NotNullWhen(true)] out Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>? invoker)
-	{
-		var frozen = _frozenRegistrations;
-		return frozen is not null
-			? frozen.TryGetValue((handlerType, messageType), out invoker)
-			: _registrations.TryGetValue((handlerType, messageType), out invoker);
-	}
+    /// <summary>Validates composition metadata and prepares capability metadata without activating a handler.</summary>
+    internal static InvocationCell GetRequiredCell(HandlerRegistryEntry entry)
+    {
+        var key = new InvocationKey(entry.HandlerType, entry.MessageType);
+        lock (RegistrationLock)
+        {
+            if (Registrations.TryGetValue(key, out var cell))
+            {
+                ValidateEntryResponse(entry, cell.Read().Results.ResponseType);
+                return cell;
+            }
 
-	/// <summary>
-	/// Gets the invoker for the specified handler type.
-	/// </summary>
-	[UnconditionalSuppressMessage("AOT", "IL2026:RequiresUnreferencedCode",
-		Justification = "Handler invoker creation uses reflection as fallback. In AOT scenarios, source-generated invokers are used instead.")]
-	[UnconditionalSuppressMessage("AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Handler invoker creation uses reflection as fallback. In AOT scenarios, source-generated invokers are used instead.")]
-	internal static Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>? GetInvoker(Type handlerType)
-	{
-		// Phase 3 (frozen): fast path. Read the field once and test IT rather than _isFrozen, so the
-		// value used is the value observed.
-		var frozen = _frozenCache;
-		if (frozen is not null)
-		{
-			if (frozen.TryGetValue(handlerType, out var frozenInvoker))
-			{
-				return frozenInvoker;
-			}
+            if (entry.HandlerType.IsInterface || !typeof(IInvocableHandler).IsAssignableFrom(entry.HandlerType))
+            {
+                throw MissingRegistration(key);
+            }
 
-			// Cache miss after freeze - build but don't cache (rare case)
-			return CreateInvoker(handlerType);
-		}
+            if (entry.ExpectsResponse && entry.ResponseType is null)
+            {
+                throw new InvalidOperationException(
+                    $"Handler '{entry.HandlerType}' for message '{entry.MessageType}' requires declared response metadata before activation. Register a complete generated or manual invocation plan.");
+            }
 
-		// Phase 1 (warmup): thread-safe population. A null here means FreezeCache completed between
-		// the two reads, which is rare and harmless: build without caching, as the frozen miss does.
-		var warmup = _warmupCache;
-		return warmup is not null ? warmup.GetOrAdd(handlerType, CreateInvoker) : CreateInvoker(handlerType);
-	}
+            var results = (entry.ResponseType is null ? InvocationResultContract.NoResponse : FindResultContract(entry.ResponseType))
+                ?? throw new InvalidOperationException(
+                    $"Handler '{entry.HandlerType}' for message '{entry.MessageType}' requires a compiled result contract for '{entry.ResponseType}' before activation. Call ResultFactoryRegistry.RegisterFactory<{entry.ResponseType}>() or register generated invocation metadata.");
 
-	/// <summary>
-	/// Gets a registered invoker only if one was explicitly registered via <c>RegisterInvoker</c>.
-	/// Does NOT fall back to reflection-based <see cref="CreateInvoker"/>. Returns <c>false</c> if no
-	/// source-generated invoker is available for the handler type.
-	/// </summary>
-	/// <remarks>
-	/// Use this method when the caller has its own fallback (e.g., expression-compiled invokers in
-	/// <see cref="HandlerInvoker"/>). <see cref="GetInvoker"/> always returns non-null because it
-	/// falls back to <see cref="CreateInvoker"/> which uses <c>MethodInfo.Invoke</c> — that fallback
-	/// doesn't handle <c>ValueTask</c>/<c>ValueTask&lt;T&gt;</c> and wraps exceptions in
-	/// <see cref="System.Reflection.TargetInvocationException"/>.
-	/// </remarks>
-	internal static bool TryGetRegisteredInvoker(
-		Type handlerType,
-		[NotNullWhen(true)] out Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>? invoker)
-	{
-		var frozen = _frozenCache;
-		if (frozen is not null)
-		{
-			return frozen.TryGetValue(handlerType, out invoker);
-		}
+            var descriptor = new InvocationDescriptor(InvocationOrigin.Capability, key, typeof(IInvocableHandler), InvocationAdapterKind.Capability, results.ResponseType);
+            return PublishUnderLock(new InvocationRecord(key, 0, descriptor,
+                static (handler, message, context, token) => ((IInvocableHandler)handler).InvokeAsync(message, context, token), results));
+        }
+    }
 
-		var warmup = _warmupCache;
-		if (warmup is not null)
-		{
-			return warmup.TryGetValue(handlerType, out invoker);
-		}
+    /// <summary>Captures an exact or uniquely most-specific assignable plan for an exact handler identity.</summary>
+    internal static bool TrySelect(Type handlerType, Type messageType, [NotNullWhen(true)] out InvocationRecord? registration)
+    {
+        if (TryGetCell(new InvocationKey(handlerType, messageType), out var exact))
+        {
+            registration = exact.Read();
+            return true;
+        }
 
-		// Both null only while FreezeCache is mid-transition; the caller has its own fallback.
-		invoker = null;
-		return false;
-	}
+        // Selection and capture share the publication lock. Do not stamp a newer generation on
+        // an older selection. Examine all candidates before rejecting incomparable broad keys:
+        // a third, narrower candidate can be the unique winner over both.
+        lock (RegistrationLock)
+        {
+            var applicable = Registrations
+                .Where(pair => pair.Key.HandlerType == handlerType && pair.Key.MessageType.IsAssignableFrom(messageType))
+                .ToArray();
+            InvocationCell? selected = null;
+            Type? selectedType = null;
+            foreach (var candidate in applicable)
+            {
+                if (applicable.Any(other => other.Key.MessageType != candidate.Key.MessageType &&
+                    candidate.Key.MessageType.IsAssignableFrom(other.Key.MessageType)))
+                {
+                    continue;
+                }
 
-	[RequiresUnreferencedCode("Uses reflection to create handler invokers")]
-	[RequiresDynamicCode("Uses reflection to invoke handler methods at runtime")]
-	private static Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>> CreateInvoker(Type handlerType)
-	{
-		// Find the HandleAsync method
-		var method = handlerType.GetMethod("HandleAsync", BindingFlags.Instance | BindingFlags.Public) ??
-					 throw new InvalidOperationException($"No HandleAsync method found on {handlerType}");
+                if (selected is not null)
+                {
+                    throw new InvalidOperationException(
+                        $"Ambiguous invocation registrations for handler '{handlerType}' and message '{messageType}': '{selectedType}' and '{candidate.Key.MessageType}' are incomparable. Register an exact message plan.");
+                }
 
-		// Validate method signature upfront (once, not per-invocation)
-		var parameters = method.GetParameters();
-		// A handler interface method is (message, context, token); a duck-typed HandleAsync is (message, token).
-		var takesContext = parameters.Length == 3 && parameters[1].ParameterType == typeof(IMessageContext);
-		if (parameters.Length != 2 && !takesContext)
-		{
-			throw new InvalidOperationException(
-				$"HandleAsync on {handlerType} must take (message, IMessageContext, CancellationToken) or (message, CancellationToken)");
-		}
+                selected = candidate.Value;
+                selectedType = candidate.Key.MessageType;
+            }
 
-		var returnType = method.ReturnType;
+            registration = selected?.Read();
+            return registration is not null;
+        }
+    }
 
-		// Create an invoker that handles Task, Task<T>, ValueTask, and ValueTask<T>
-		// and properly unwraps TargetInvocationException from MethodInfo.Invoke.
-		return async (handler, message, context, ct) =>
-		{
-			object? result;
-			try
-			{
-				result = method.Invoke(handler, takesContext ? [message, context, ct] : [message, ct]);
-			}
-			catch (TargetInvocationException tie) when (tie.InnerException is not null)
-			{
-				// Unwrap TargetInvocationException to preserve the original exception type
-				System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(tie.InnerException).Throw();
-				return null; // Unreachable
-			}
+    internal static InvocationRecord SelectRequired(Type handlerType, Type messageType) =>
+        TrySelect(handlerType, messageType, out var registration)
+            ? registration
+            : throw MissingRegistration(new InvocationKey(handlerType, messageType));
 
-			// Handle ValueTask (no result)
-			if (result is ValueTask valueTask)
-			{
-				await valueTask.ConfigureAwait(false);
-				return null;
-			}
+    internal static void PublishGenerated(InvocationRecord candidate)
+    {
+        ValidateCandidate(candidate, InvocationOrigin.Generated);
+        lock (RegistrationLock)
+        {
+            _ = PublishUnderLock(candidate);
+        }
+    }
 
-			// Handle Task and Task<T>
-			if (result is Task task)
-			{
-				await task.ConfigureAwait(false);
+    internal static void PublishManual(InvocationRecord candidate)
+    {
+        ValidateCandidate(candidate, InvocationOrigin.Manual);
+        lock (RegistrationLock)
+        {
+            _ = PublishUnderLock(candidate);
+        }
+    }
 
-				if (returnType == typeof(Task))
-				{
-					return null;
-				}
+    private static InvocationCell PublishUnderLock(InvocationRecord candidate)
+    {
+        if (Registrations.TryGetValue(candidate.Key, out var existing))
+        {
+            var previous = existing.Read();
+            if (previous.Results.ResponseType != candidate.Results.ResponseType)
+            {
+                throw new InvalidOperationException(
+                    $"Conflicting response contracts for handler '{candidate.Key.HandlerType}' and message '{candidate.Key.MessageType}': expected '{previous.Results.ResponseType?.ToString() ?? "no response"}', received '{candidate.Results.ResponseType?.ToString() ?? "no response"}'.");
+            }
 
-				// Task<T> - get the Result property value after await completes
-				var resultProperty = task.GetType().GetProperty("Result");
-				return resultProperty?.GetValue(task);
-			}
+            if (candidate.Descriptor.Origin == InvocationOrigin.Generated)
+            {
+                if (previous.Descriptor.Origin == InvocationOrigin.Manual)
+                {
+                    return existing;
+                }
 
-			// Handle ValueTask<T> — must check via reflection since ValueTask<T> is a struct
-			if (returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(ValueTask<>))
-			{
-				// Convert ValueTask<T> to Task<T> via AsTask() then await
-				var asTaskMethod = returnType.GetMethod("AsTask")!;
-				var task2 = (Task)asTaskMethod.Invoke(result, null)!;
-				await task2.ConfigureAwait(false);
-				var resultProperty = task2.GetType().GetProperty("Result");
-				return resultProperty?.GetValue(task2);
-			}
+                if (previous.Descriptor.Origin == InvocationOrigin.Generated)
+                {
+                    if (previous.Descriptor == candidate.Descriptor)
+                    {
+                        return existing;
+                    }
 
-			throw new InvalidOperationException(
-				$"HandleAsync on {handlerType} must return Task, Task<T>, ValueTask, or ValueTask<T>.");
-		};
-	}
+                    throw new InvalidOperationException(
+                        $"Conflicting generated invocation contracts for handler '{candidate.Key.HandlerType}' and message '{candidate.Key.MessageType}': '{previous.Descriptor.HandlerInterface}' ({previous.Descriptor.AdapterKind}) and '{candidate.Descriptor.HandlerInterface}' ({candidate.Descriptor.AdapterKind}). Register an explicit manual invoker for this pair to select its behavior.");
+                }
+            }
 
-	/// <summary>
-	/// Freezes the invoker registry for optimal read performance (PERF-13/PERF-14).
-	/// </summary>
-	/// <remarks>
-	/// <para>
-	/// Call this method after all handlers have been registered (e.g., after DI container build).
-	/// Once frozen, the cache uses <see cref="FrozenDictionary{TKey, TValue}"/> for O(1) lookups
-	/// with zero synchronization overhead.
-	/// </para>
-	/// <para>
-	/// This method is idempotent - calling it multiple times has no effect after the first call.
-	/// </para>
-	/// </remarks>
-	public static void FreezeCache()
-	{
-		lock (RegistrationLock)
-		{
-			if (_isFrozen)
-			{
-				return;
-			}
+            existing.Publish(candidate.WithVersion(++_nextVersion));
+            _ = Interlocked.Increment(ref _registrationGeneration);
+            return existing;
+        }
 
-			var warmup = _warmupCache;
-			if (warmup is null)
-			{
-				return;
-			}
+        var cell = new InvocationCell(candidate.WithVersion(++_nextVersion), _resetEpoch);
+        Registrations[candidate.Key] = cell;
+        if (_frozenRegistrations is not null)
+        {
+            _frozenRegistrations = Registrations.ToFrozenDictionary();
+        }
 
-			// Phase 2 (freeze transition): Convert to FrozenDictionary
-			_frozenRegistrations = _registrations.ToFrozenDictionary();
-			_frozenCache = warmup.ToFrozenDictionary();
-			_isFrozen = true;
-			_warmupCache = null; // Allow GC to collect warmup dictionary
-		}
-	}
+        _ = Interlocked.Increment(ref _registrationGeneration);
+        return cell;
+    }
 
-	/// <summary>
-	/// Clears the internal invoker cache. Primarily intended for testing scenarios.
-	/// </summary>
-	/// <remarks>
-	/// This method resets the cache to its initial state (unfrozen, empty warmup dictionary).
-	/// </remarks>
-	internal static void ClearCache()
-	{
-		lock (RegistrationLock)
-		{
-			_registrations = new();
-			_frozenRegistrations = null;
-			_isFrozen = false;
-			_frozenCache = null;
-			_warmupCache = new ConcurrentDictionary<Type, Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>>();
-		}
-	}
+    private static void ValidateCandidate(InvocationRecord candidate, InvocationOrigin origin)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (candidate.Descriptor.Origin != origin || candidate.Descriptor.Key != candidate.Key ||
+            candidate.Descriptor.ResponseType != candidate.Results.ResponseType)
+        {
+            throw new InvalidOperationException("Invocation metadata must describe one complete, consistent registration.");
+        }
+    }
+
+    private static void ValidateEntryResponse(HandlerRegistryEntry entry, Type? responseType)
+    {
+        if (entry.ResponseType is not null && entry.ResponseType != responseType)
+        {
+            throw new InvalidOperationException(
+                $"Handler composition for '{entry.HandlerType}' and '{entry.MessageType}' declares '{entry.ResponseType}', but its invocation plan declares '{responseType?.ToString() ?? "no response"}'.");
+        }
+    }
+
+    private static InvocationResultContract? FindResultContract(Type responseType)
+    {
+        var registered = ResultFactoryRegistry.GetContract(responseType);
+        if (registered is not null)
+        {
+            return registered;
+        }
+
+        foreach (var cell in Registrations.Values)
+        {
+            var results = cell.Read().Results;
+            if (results.ResponseType == responseType)
+            {
+                return results;
+            }
+        }
+
+        return null;
+    }
+
+    private static InvocationRecord CreateManual<THandler, TMessage>(InvocationAdapter adapter, InvocationResultContract results, InvocationAdapterKind kind)
+    {
+        var key = new InvocationKey(typeof(THandler), typeof(TMessage));
+        return new InvocationRecord(key, 0, new InvocationDescriptor(InvocationOrigin.Manual, key, null, kind, results.ResponseType), adapter, results);
+    }
+
+    private static InvalidOperationException MissingRegistration(InvocationKey key) => new(
+        $"No compiled invoker registered for handler '{key.HandlerType}' and message '{key.MessageType}'. " +
+        "The source generator bundled with Excalibur.Dispatch skips handler types it cannot name in generated " +
+        "code, such as a private nested class. Resolve this by making the handler type accessible, by calling " +
+        "HandlerInvokerRegistry.RegisterInvoker<THandler, TMessage>(...) from a scope where both types are " +
+        "visible, or by implementing IInvocableHandler on the handler.");
+
+    internal static bool TryGetRegisteredInvoker(Type handlerType, Type messageType,
+        [NotNullWhen(true)] out Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>? invoker)
+    {
+        var key = new InvocationKey(handlerType, messageType);
+        if (TryGetCell(key, out _))
+        {
+            invoker = (handler, message, context, token) => GetRequiredCell(key).Read().Invoke(handler, message, context, token).AsTask();
+            return true;
+        }
+
+        invoker = null;
+        return false;
+    }
+
+    internal static Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>> GetInvoker(Type handlerType) =>
+        TryGetRegisteredInvoker(handlerType, out var invoker)
+            ? invoker
+            : throw new InvalidOperationException(
+                $"No compiled invoker registered for handler '{handlerType}'. The source generator bundled " +
+                "with Excalibur.Dispatch skips handler types it cannot name in generated code, such as a " +
+                "private nested class. Resolve this by making the handler type accessible, by calling " +
+                "HandlerInvokerRegistry.RegisterInvoker<THandler, TMessage>(...) from a scope where both " +
+                "types are visible, or by implementing IInvocableHandler on the handler.");
+
+    internal static bool TryGetRegisteredInvoker(Type handlerType,
+        [NotNullWhen(true)] out Func<object, IDispatchMessage, IMessageContext, CancellationToken, Task<object?>>? invoker)
+    {
+        lock (RegistrationLock)
+        {
+            if (Registrations.Keys.Any(key => key.HandlerType == handlerType))
+            {
+                invoker = CompatibilityInvokers.GetOrAdd(handlerType,
+                    static type => (handler, message, context, token) =>
+                        SelectRequired(type, message.GetType()).Invoke(handler, message, context, token).AsTask());
+                return true;
+            }
+        }
+
+        invoker = null;
+        return false;
+    }
+
+    /// <summary>Prepares a frozen index of the registry's current stable cells.</summary>
+    /// <remarks>Idempotent. Registrations after freeze remain supported.</remarks>
+    public static void FreezeCache()
+    {
+        lock (RegistrationLock)
+        {
+            _frozenRegistrations ??= Registrations.ToFrozenDictionary();
+        }
+    }
+
+    /// <summary>Resets the test registry; retained bus slots must check ResetEpoch before reuse.</summary>
+    internal static void ClearCache()
+    {
+        lock (RegistrationLock)
+        {
+            Registrations.Clear();
+            CompatibilityInvokers.Clear();
+            _frozenRegistrations = null;
+            _ = Interlocked.Increment(ref _registrationGeneration);
+            _ = Interlocked.Increment(ref _resetEpoch);
+        }
+    }
 }

@@ -11,7 +11,9 @@ public sealed class TransportConsumerOptions
 {
 	/// <summary>
 	/// Gets or sets the most messages handled at once. Messages sharing an ordering key are handled one at a
-	/// time, in broker order, whatever this value is.
+	/// time, in broker order, whatever this value is. At one, dispatch and settlement follow this pump's
+	/// admission order even without an ordering key; unrelated payload preparation may still overlap.
+	/// Redelivery after failure does not preserve the original order.
 	/// </summary>
 	/// <value>The concurrency limit. Defaults to 1.</value>
 	public int MaxConcurrentMessages { get; set; } = 1;
@@ -33,7 +35,10 @@ public sealed class TransportConsumerOptions
 	public bool AcknowledgeUnhandledMessages { get; set; }
 
 	/// <summary>
-	/// Gets or sets how long one handler invocation may run before its token is cancelled.
+	/// Gets or sets the combined time budget for preparing and processing one delivery before its token
+	/// is cancelled. Preparation includes envelope admission and deferred restoration. Waiting for a
+	/// processing-concurrency permit or an earlier admission's turn does not consume this budget;
+	/// processing resumes with the remainder.
 	/// </summary>
 	/// <value>The processing timeout. Defaults to five minutes.</value>
 	public TimeSpan ProcessingTimeout { get; set; } = TimeSpan.FromMinutes(5);

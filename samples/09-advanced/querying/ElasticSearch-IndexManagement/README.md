@@ -45,11 +45,17 @@ dotnet run --project samples/09-advanced/querying/ElasticSearch-IndexManagement
 ## DI Registration
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var services = builder.Services;
 // Register the Elasticsearch client
 builder.Services.AddElasticsearchServices(builder.Configuration, registry: null);
 
-// Register all four index management services
-builder.Services.AddElasticsearchIndexManagement(builder.Configuration);
+// Register all four index management services. Takes no configuration: each manager is
+// configured per call, through the parameter it already accepts.
+builder.Services.AddElasticsearchIndexManagement();
 ```
 
 This registers:

@@ -33,6 +33,7 @@ namespace Excalibur.Data.Tests.InMemory;
 // refuses everything -- which would otherwise satisfy every safety arm by doing nothing.
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
+[Trait("Pattern", "STORE")]
 public sealed class InMemoryInboxLeaseIdentityShould
 {
 	private const string Handler = "TestHandler";
@@ -176,5 +177,67 @@ public sealed class InMemoryInboxLeaseIdentityShould
 			.ShouldNotBeNull("an expired lease must still be reclaimable");
 
 		termB.ShouldNotBe(termA, "and the reclaiming caller must get its own identity");
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("handler failed")]
+	public Task RecordAnOrdinaryLeaseFailureExactlyOnceAndReleaseItsTerm(string errorMessage) =>
+		VerifyFailureTransitionAsync(retryFailure: false, errorMessage);
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("handler failed")]
+	public Task RecordARetryLeaseFailureExactlyOnceAndReleaseItsTerm(string errorMessage) =>
+		VerifyFailureTransitionAsync(retryFailure: true, errorMessage);
+
+	private static async Task VerifyFailureTransitionAsync(bool retryFailure, string errorMessage)
+	{
+		var clock = new FrozenClock(T0);
+		await using var store = NewStore(clock);
+		var messageId = $"failure-{Guid.NewGuid():N}";
+		var ct = CancellationToken.None;
+		var token = (await store.TryAcquireLeaseAsync(messageId, Handler, Lease, ct)).ShouldNotBeNull();
+		var receipt = new InboxRetryLease(token, 0);
+		if (retryFailure)
+		{
+			(await store.FailAsync(messageId, Handler, token, "initial failure", ct)).ShouldBeTrue();
+			receipt = (await store.TryAcquireRetryLeaseAsync(messageId, Handler, Lease, 3, T0.AddMilliseconds(1), ct))
+				.ShouldNotBeNull();
+			receipt.RetryCount.ShouldBe(1);
+			token = receipt.Token;
+		}
+
+		clock.Now = T0.AddSeconds(5);
+		(await FailAsync()).ShouldBeTrue();
+		var expectedCount = retryFailure ? 2 : 1;
+		var failed = (await store.GetEntryAsync(messageId, Handler, ct)).ShouldNotBeNull();
+		failed.Status.ShouldBe(InboxStatus.Failed);
+		failed.RetryCount.ShouldBe(expectedCount);
+		failed.LastError.ShouldBe(errorMessage);
+		failed.LastAttemptAt.ShouldBe(clock.Now);
+
+		clock.Now = T0.AddSeconds(10);
+		(await FailAsync()).ShouldBeFalse();
+		var repeated = (await store.GetEntryAsync(messageId, Handler, ct)).ShouldNotBeNull();
+		repeated.Status.ShouldBe(InboxStatus.Failed);
+		repeated.RetryCount.ShouldBe(expectedCount);
+		repeated.LastError.ShouldBe(errorMessage);
+		repeated.LastAttemptAt.ShouldBe(T0.AddSeconds(5));
+
+		// Re-enter Processing without acquiring a lease. Refusal here proves the previous failure
+		// removed ownership; a status or expected-count guard alone cannot satisfy this check.
+		await store.MarkProcessingAsync(messageId, Handler, ct);
+		var processingAt = (await store.GetEntryAsync(messageId, Handler, ct)).ShouldNotBeNull().LastAttemptAt;
+		(await store.FailAsync(messageId, Handler, token, "stale cleared term", ct)).ShouldBeFalse();
+		var processing = (await store.GetEntryAsync(messageId, Handler, ct)).ShouldNotBeNull();
+		processing.Status.ShouldBe(InboxStatus.Processing);
+		processing.RetryCount.ShouldBe(expectedCount);
+		processing.LastError.ShouldBe(errorMessage);
+		processing.LastAttemptAt.ShouldBe(processingAt);
+
+		ValueTask<bool> FailAsync() => retryFailure
+			? store.FailRetryAsync(messageId, Handler, receipt, errorMessage, null, ct)
+			: store.FailAsync(messageId, Handler, token, errorMessage, ct);
 	}
 }

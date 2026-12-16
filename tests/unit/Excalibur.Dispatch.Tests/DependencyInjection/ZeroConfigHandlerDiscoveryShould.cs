@@ -34,6 +34,13 @@ namespace Excalibur.Dispatch.Tests.DependencyInjection;
 [Trait("Pattern", "DI-ZERO-CONFIG")]
 public sealed class ZeroConfigHandlerDiscoveryShould
 {
+	public ZeroConfigHandlerDiscoveryShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ZeroConfigProbeAction, ZeroConfigProbeHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ZeroConfigOverriddenAction, ExplicitOverrideHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ZeroConfigOverriddenAction, ScannedLoserHandler>();
+	}
+
 	// ---- LIVENESS. The arm the defect broke. ----
 
 	[Fact]
@@ -56,6 +63,7 @@ public sealed class ZeroConfigHandlerDiscoveryShould
 		// Exactly what docs-site/docs/getting-started/index.md tells a reader to write. Nothing else.
 		_ = services.AddDispatch();
 
+		RetainProbeComposition(services);
 		using var provider = services.BuildServiceProvider();
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
 
@@ -110,6 +118,7 @@ public sealed class ZeroConfigHandlerDiscoveryShould
 				"the consumer claimed this message type before the scan, so the scan must not have added a "
 				+ "second registration for it");
 
+		RetainProbeComposition(services);
 		using var provider = services.BuildServiceProvider();
 
 		var probe = new ZeroConfigOverriddenAction();
@@ -137,6 +146,7 @@ public sealed class ZeroConfigHandlerDiscoveryShould
 		// The existing, documented opt-in path. The fallback must not disturb it.
 		_ = services.AddDispatch(typeof(ZeroConfigProbeAction).Assembly);
 
+		RetainProbeComposition(services);
 		using var provider = services.BuildServiceProvider();
 
 		var probe = new ZeroConfigProbeAction();
@@ -165,6 +175,30 @@ public sealed class ZeroConfigHandlerDiscoveryShould
 
 		services.Any(static d => d.ServiceType.Name == "DispatchBuilderSentinel").ShouldBeFalse(
 			"a bare AddDispatch() must not materialise the builder pipeline");
+	}
+
+	private static void RetainProbeComposition(IServiceCollection services)
+	{
+		// This assembly also contains deliberately invalid handler fixtures. Keep the actual scanned
+		// descriptors for both subject contracts, including any unexpected implementation; replacing
+		// them here would conceal broken discovery or precedence. Only unrelated contracts are removed.
+		var subjectTypes = new[] { typeof(IActionHandler<ZeroConfigProbeAction>), typeof(IActionHandler<ZeroConfigOverriddenAction>) };
+		var before = services.Where(descriptor => subjectTypes.Contains(descriptor.ServiceType)).ToArray();
+		for (var i = services.Count - 1; i >= 0; i--)
+		{
+			var serviceType = services[i].ServiceType;
+			if (!serviceType.IsGenericType || subjectTypes.Contains(serviceType))
+			{
+				continue;
+			}
+			var definition = serviceType.GetGenericTypeDefinition();
+			if (definition == typeof(IActionHandler<>) || definition == typeof(IActionHandler<,>)
+				|| definition == typeof(IEventHandler<>) || definition == typeof(IDocumentHandler<>))
+			{
+				services.RemoveAt(i);
+			}
+		}
+		services.Where(descriptor => subjectTypes.Contains(descriptor.ServiceType)).ShouldBe(before);
 	}
 
 	// ---- Probes. Top-level internal types so the assembly scan sees them exactly as it would see a ----

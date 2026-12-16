@@ -271,7 +271,7 @@ public sealed class PersistenceProviderNameArmsBindShould
 			CancellationToken cancellationToken)
 			where TConnection : IDisposable => throw new NotSupportedException("not exercised here");
 
-		public Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken) =>
+		public Task InitializeAsync(CancellationToken cancellationToken) =>
 			Task.CompletedTask;
 
 		public object? GetService(Type serviceType) => null;

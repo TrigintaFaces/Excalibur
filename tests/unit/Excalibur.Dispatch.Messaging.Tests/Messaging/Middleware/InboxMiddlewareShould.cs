@@ -31,13 +31,28 @@ public sealed class InboxMiddlewareShould
 	private readonly IClaimableDeduplicator _claim;
 	private readonly ILogger<InboxMiddleware> _logger;
 
+	// Untenanted mode, shared by every construction below. RequireTenant defaults false, so the dedup key
+	// carries the untenanted sentinel exactly as a null context produced before these became required
+	// parameters. Named once rather than repeated at each call site.
+	private static readonly Excalibur.Dispatch.ITenantContext Untenanted =
+		Excalibur.Dispatch.UntenantedContext.Instance;
+
+	private static readonly Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.TenantContextOptions> TenantOpts =
+		MsOptions.Create(new Excalibur.Dispatch.TenantContextOptions());
+
 	public InboxMiddlewareShould()
 	{
 		_inboxStore = A.Fake<IInboxStore>(o => o.Implements<IClaimableInboxStore>());
-		// bd-2wiylb: inbox light mode now requires an atomic claim primitive. The registered deduplicator
-		// MUST implement IClaimableDeduplicator (the default InMemoryDeduplicator does); light-mode tests
-		// assert the claim contract ("inbox:"+id key; a successful claim IS the processed-marker, kept on
-		// success and released on failure).
+		// Inbox light mode requires an atomic claim primitive. The registered deduplicator MUST implement
+		// IClaimableDeduplicator (the default InMemoryDeduplicator does); the light-mode arms below assert
+		// the claim CONTRACT -- a successful claim IS the processed-marker, kept on success and released on
+		// failure.
+		//
+		// They deliberately do NOT pin the claim key's spelling. The key is the whole (layer, tenant,
+		// message id, declared message name) triple, and binding its exact bytes here would either
+		// duplicate the composition in this file -- making the assertion pass under any composition,
+		// including a broken one -- or make every behavioural arm fail whenever a TERM is added. The key's
+		// terms are owned by one suite instead: Excalibur.Data.Tests' TheInboxDedupKeyCarriesEveryTermShould.
 		_deduplicator = A.Fake<IInMemoryDeduplicator>(o => o.Implements<IClaimableDeduplicator>());
 		_claim = (IClaimableDeduplicator)_deduplicator;
 		_logger = NullLoggerFactory.Instance.CreateLogger<InboxMiddleware>();
@@ -55,7 +70,9 @@ public sealed class InboxMiddlewareShould
 			MsOptions.Create(opts),
 			omitInboxStore ? null : (inboxStore ?? _inboxStore),
 			omitDeduplicator ? null : (deduplicator ?? _deduplicator),
-			_logger);
+			_logger,
+			Untenanted,
+			TenantOpts);
 	}
 
 	private static DispatchRequestDelegate SuccessDelegate()
@@ -86,7 +103,7 @@ public sealed class InboxMiddlewareShould
 	{
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new InboxMiddleware(null!, _inboxStore, _deduplicator, _logger));
+			new InboxMiddleware(null!, _inboxStore, _deduplicator, _logger, Untenanted, TenantOpts));
 	}
 
 	[Fact]
@@ -97,7 +114,7 @@ public sealed class InboxMiddlewareShould
 
 		// Act & Assert
 		_ = Should.Throw<ArgumentNullException>(() =>
-			new InboxMiddleware(options, _inboxStore, _deduplicator, null!));
+			new InboxMiddleware(options, _inboxStore, _deduplicator, null!, Untenanted, TenantOpts));
 	}
 
 	[Fact]
@@ -108,7 +125,7 @@ public sealed class InboxMiddlewareShould
 
 		// Act & Assert
 		_ = Should.Throw<InvalidOperationException>(() =>
-			new InboxMiddleware(options, inboxStore: null, deduplicator: null, _logger));
+			new InboxMiddleware(options, inboxStore: null, deduplicator: null, _logger, Untenanted, TenantOpts));
 	}
 
 	[Fact]
@@ -118,7 +135,7 @@ public sealed class InboxMiddlewareShould
 		var options = MsOptions.Create(new InboxOptions { Enabled = false });
 
 		// Act
-		var middleware = new InboxMiddleware(options, inboxStore: null, deduplicator: null, _logger);
+		var middleware = new InboxMiddleware(options, inboxStore: null, deduplicator: null, _logger, Untenanted, TenantOpts);
 
 		// Assert
 		_ = middleware.ShouldNotBeNull();
@@ -131,7 +148,7 @@ public sealed class InboxMiddlewareShould
 		var options = MsOptions.Create(new InboxOptions { Enabled = true });
 
 		// Act
-		var middleware = new InboxMiddleware(options, _inboxStore, deduplicator: null, _logger);
+		var middleware = new InboxMiddleware(options, _inboxStore, deduplicator: null, _logger, Untenanted, TenantOpts);
 
 		// Assert
 		_ = middleware.ShouldNotBeNull();
@@ -144,7 +161,7 @@ public sealed class InboxMiddlewareShould
 		var options = MsOptions.Create(new InboxOptions { Enabled = true });
 
 		// Act
-		var middleware = new InboxMiddleware(options, inboxStore: null, _deduplicator, _logger);
+		var middleware = new InboxMiddleware(options, inboxStore: null, _deduplicator, _logger, Untenanted, TenantOpts);
 
 		// Assert
 		_ = middleware.ShouldNotBeNull();
@@ -275,7 +292,7 @@ public sealed class InboxMiddlewareShould
 		context.SetItem<object>("MessageId", "context-msg-id-123");
 
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:context-msg-id-123", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(new LeaseToken("test-lease")));
 
 		var wasCalled = new[] { false };
@@ -287,7 +304,7 @@ public sealed class InboxMiddlewareShould
 		// Assert
 		wasCalled[0].ShouldBeTrue();
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:context-msg-id-123", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -306,7 +323,7 @@ public sealed class InboxMiddlewareShould
 
 		// Claim succeeds (true = first writer) -> not a duplicate -> handler runs.
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:new-msg-123", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(new LeaseToken("test-lease")));
 
 		var wasCalled = new[] { false };
@@ -319,7 +336,7 @@ public sealed class InboxMiddlewareShould
 		wasCalled[0].ShouldBeTrue();
 		result.Succeeded.ShouldBeTrue();
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:new-msg-123", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -334,9 +351,9 @@ public sealed class InboxMiddlewareShould
 
 		// Claim refused and the holder completed -> settled duplicate -> handler skipped.
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:duplicate-msg-123", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(null));
-		_ = A.CallTo(() => _claim.IsCompletedAsync("inbox:duplicate-msg-123", A<CancellationToken>._))
+		_ = A.CallTo(() => _claim.IsCompletedAsync(A<string>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(true));
 
 		var wasCalled = new[] { false };
@@ -360,7 +377,7 @@ public sealed class InboxMiddlewareShould
 		context.SetItem<object>("MessageId", "new-msg-456");
 
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:new-msg-456", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(new LeaseToken("test-lease")));
 
 		// Act
@@ -370,9 +387,9 @@ public sealed class InboxMiddlewareShould
 		// Assert - on success the claim is completed, NOT released, so a redelivery sees a settled duplicate.
 		result.Succeeded.ShouldBeTrue();
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:new-msg-456", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
-		_ = A.CallTo(() => _claim.CompleteAsync("inbox:new-msg-456", new LeaseToken("test-lease"), A<CancellationToken>._))
+		_ = A.CallTo(() => _claim.CompleteAsync(A<string>._, new LeaseToken("test-lease"), A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 		A.CallTo(() => _claim.ReleaseAsync(A<string>._, A<LeaseToken>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
@@ -388,7 +405,7 @@ public sealed class InboxMiddlewareShould
 		context.SetItem<object>("MessageId", "fail-msg-789");
 
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:fail-msg-789", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(new LeaseToken("test-lease")));
 
 		// Act
@@ -398,7 +415,7 @@ public sealed class InboxMiddlewareShould
 		// Assert - on handler failure the claim MUST be released so a redelivery can re-admit the message.
 		result.Succeeded.ShouldBeFalse();
 		_ = A.CallTo(() => _claim.ReleaseAsync(
-			"inbox:fail-msg-789", A<LeaseToken>._, A<CancellationToken>._))
+			A<string>._, A<LeaseToken>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -412,7 +429,7 @@ public sealed class InboxMiddlewareShould
 		context.SetItem<object>("MessageId", "throw-msg-101");
 
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:throw-msg-101", A<TimeSpan>._, A<CancellationToken>._))
+			A<string>._, A<TimeSpan>._, A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(new LeaseToken("test-lease")));
 
 		ValueTask<IMessageResult> ThrowingDelegate(IDispatchMessage msg, IMessageContext ctx, CancellationToken ct)
@@ -424,7 +441,7 @@ public sealed class InboxMiddlewareShould
 
 		// On a thrown handler the claim MUST be released so the message stays retryable on redelivery.
 		_ = A.CallTo(() => _claim.ReleaseAsync(
-			"inbox:throw-msg-101", A<LeaseToken>._, A<CancellationToken>._))
+			A<string>._, A<LeaseToken>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -439,7 +456,7 @@ public sealed class InboxMiddlewareShould
 		context.SetItem<object>("MessageId", "expiry-msg-202");
 
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:expiry-msg-202", TimeSpan.FromHours(12), A<CancellationToken>._))
+			A<string>._, TimeSpan.FromHours(12), A<CancellationToken>._))
 			.Returns(Task.FromResult<LeaseToken?>(new LeaseToken("test-lease")));
 
 		// Act
@@ -448,7 +465,7 @@ public sealed class InboxMiddlewareShould
 
 		// Assert - verify the claim carried the correct expiry TimeSpan (DeduplicationExpiryHours = 12).
 		_ = A.CallTo(() => _claim.TryClaimAsync(
-			"inbox:expiry-msg-202", TimeSpan.FromHours(12), A<CancellationToken>._))
+			A<string>._, TimeSpan.FromHours(12), A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 

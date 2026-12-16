@@ -216,6 +216,7 @@ public sealed class ErasureVerificationServiceWorkflowShould
 		new()
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = requestId,
 			DataSubjectIdHash = "hash-abc123",
 			IdType = DataSubjectIdType.UserId,
@@ -231,6 +232,7 @@ public sealed class ErasureVerificationServiceWorkflowShould
 		new()
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = requestId,
 			DataSubjectIdHash = "hash-abc123",
 			IdType = DataSubjectIdType.UserId,

@@ -38,7 +38,7 @@ public sealed class EventSourcedRepositoryOutboxSerializerShould
 		public string Payload { get; init; } = string.Empty;
 	}
 
-	[MessageName("OutboxSerializerAggregate")]
+	[StreamName("OutboxSerializerAggregate")]
 	internal sealed class OutboxSerializerAggregate : AggregateRoot
 	{
 		public OutboxSerializerAggregate() { }

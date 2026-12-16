@@ -92,6 +92,7 @@
   "Microsoft.Azure.Functions.Worker.Extensions.ServiceBus": "MIT",
   "Microsoft.Azure.Functions.Worker.Extensions.Storage.Blobs": "MIT",
   "Microsoft.Azure.Functions.Worker.Extensions.Storage.Queues": "MIT",
+  "Microsoft.Bcl.Cryptography": "MIT",
   "Microsoft.CodeAnalysis.Analyzers": "MIT",
   "Microsoft.CodeAnalysis.Common": "MIT",
   "Microsoft.Data.SqlClient": "MIT",

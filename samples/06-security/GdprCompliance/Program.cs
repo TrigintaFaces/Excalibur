@@ -94,7 +94,7 @@ builder.Services.AddGdprErasure(options =>
 	// whether IDataInventoryService.DiscoverAsync is CALLED -- not a reflection scan. Discovery reports
 	// the locations REGISTERED below; a store that was never registered is invisible to it, which is why
 	// that registration is not optional decoration.
-	options.EnableAutoDiscovery = true;
+	options.EnableDataInventoryLookup = true;
 
 	// DEMO ONLY. The floor a request may lower the grace period to, which defaults to one hour. The
 	// retention walkthrough below asks for an immediate erasure so you can watch it happen; without

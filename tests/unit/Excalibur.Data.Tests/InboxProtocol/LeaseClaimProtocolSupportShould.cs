@@ -117,12 +117,19 @@ public sealed class LeaseClaimProtocolSupportShould : UnitTestBase
 			Options.Create(new InboxConfigurationOptions { Enabled = true }),
 			store,
 			deduplicator: null,
-			NullLogger<InboxMiddleware>.Instance);
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		_ = A.CallTo(() => context.Features).Returns(new Dictionary<Type, object>());
+		// The identifier is deliberate setup, so the fixture must also say it was SUPPLIED rather than
+		// minted. A context that states no provenance offers no deduplication identity, which would make
+		// the message unkeyable and bypass the inbox before any store protocol is selected -- so both
+		// arms would read LeaseAttempted false and the safety arm would pass for the wrong reason.
 		_ = A.CallTo(() => context.MessageId).Returns("lease-protocol-msg");
+		_ = A.CallTo(() => context.MessageIdWasAssigned).Returns(true);
 
 		return await middleware
 			.InvokeAsync(A.Fake<IDispatchMessage>(), context, (_, _, _) => new ValueTask<IMessageResult>(MessageResult.Success()),

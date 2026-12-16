@@ -81,8 +81,8 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure,
 		long expectedVersion,
 		CancellationToken cancellationToken)
 	{
-		var store = ResolveStore();
-		return store.AppendAsync(aggregateId, aggregateType, events, expectedVersion, cancellationToken);
+		var store = ResolveAppendStore(aggregateId, aggregateType, events, cancellationToken, out var captured, out _);
+		return store.AppendAsync(aggregateId, aggregateType, captured, expectedVersion, cancellationToken);
 	}
 
 	/// <inheritdoc />
@@ -226,13 +226,16 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure,
 			Func<IDbTransaction, CancellationToken, ValueTask> stageOutbox,
 			CancellationToken cancellationToken)
 		{
-			var shard = outer.ResolveStore();
+			ArgumentNullException.ThrowIfNull(stageOutbox);
+			var shard = outer.ResolveAppendStore(aggregateId, aggregateType, events, cancellationToken, out var captured, out var tenant);
 
 			// Resolved fresh with the shard, for the same reason the shard itself is: a capability captured
 			// at construction would belong to whichever tenant happened to resolve first.
-			return shard.GetService(typeof(ITransactionalEventStore)) is ITransactionalEventStore transactional
+			var capability = shard.GetService(typeof(ITransactionalEventStore));
+			outer.RequireAppendTenant(tenant, cancellationToken);
+			return capability is ITransactionalEventStore transactional
 				? transactional.AppendWithOutboxStagingAsync(
-					aggregateId, aggregateType, events, expectedVersion, stageOutbox, cancellationToken)
+					aggregateId, aggregateType, captured, expectedVersion, stageOutbox, cancellationToken)
 				: throw new NotSupportedException(
 					$"The resolved shard's event store ({shard.GetType().Name}) does not support "
 					+ "transactional outbox staging (ITransactionalEventStore). The capability probe "
@@ -245,6 +248,51 @@ internal sealed class TenantRoutingEventStore : IEventStore, IEventStoreErasure,
 		=> resolvedShard.GetService(typeof(IEventStoreErasure)) as IEventStoreErasure
 			?? throw new NotSupportedException(
 				$"The resolved shard's event store ({resolvedShard.GetType().Name}) does not support GDPR erasure (IEventStoreErasure).");
+
+	private IEventStore ResolveAppendStore(
+		string aggregateId,
+		string aggregateType,
+		IEnumerable<EventData> events,
+		CancellationToken cancellationToken,
+		out List<EventData> captured,
+		out TenantScope tenant)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(aggregateType);
+		ArgumentNullException.ThrowIfNull(events);
+		cancellationToken.ThrowIfCancellationRequested();
+
+		// Preserve the operation's tenant before enumerating caller-owned input, but do not invoke
+		// the shard resolver (which may construct provider resources) until the whole batch is valid.
+		tenant = TenantScope.FromContext(_tenantContext);
+		captured = [.. events];
+		var identities = captured.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
+		foreach (var evt in captured)
+		{
+			ArgumentNullException.ThrowIfNull(evt);
+			if (identities is not null && !identities.Add(evt.EventId))
+			{
+				throw new ArgumentException("An append requires distinct event identifiers.", nameof(events));
+			}
+		}
+
+		RequireAppendTenant(tenant, cancellationToken);
+		var store = _resolver.Resolve(tenant.TenantId);
+		RequireAppendTenant(tenant, cancellationToken);
+		return store;
+	}
+
+	private void RequireAppendTenant(TenantScope expected, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		// Producer, resolver and capability callbacks can establish a different ambient scope. A
+		// provider must not capture that changed tenant after this router selected the original shard.
+		if (TenantScope.FromContext(_tenantContext) != expected)
+		{
+			throw new InvalidOperationException("The tenant context changed while preparing the event append.");
+		}
+		cancellationToken.ThrowIfCancellationRequested();
+	}
 
 	/// <summary>
 	/// Resolves the shard for the ambient tenant, failing closed when none is established.

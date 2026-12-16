@@ -495,6 +495,23 @@ public sealed class EveryOutboxDecoratorPreservesCapabilitiesShould
 		// throw NotSupportedException at the scheduled write call. If one is
 		// added, delete this entry and lock the capability instead.
 		nameof(Excalibur.Dispatch.Outbox.IScheduledOutboxWriter),
+
+		// The start-up schema check, probed off the configured store by the hosted service that
+		// AddOutboxSchemaValidation registers. It cannot be LOCKED here because the catalog's discovery
+		// population is public interfaces only (Discover filters on IsVisible) and this one is internal to
+		// Excalibur.Outbox, visible to the provider packages that answer it and to nothing else. A policy
+		// entry for it would be inert, which is worse than an exclusion: it would read as protection.
+		//
+		// The mirror property this file defends holds by construction rather than by declaration.
+		// OutboxStoreDecorator.GetService forwards every type it does not special-case to the inner store,
+		// so a decorator cannot claim this capability over a store that lacks it, and cannot strip it from a
+		// store that has it — there is no declaration to omit. The arms below that construct a decorator
+		// over a fake inner store would therefore pass for it trivially, which is why locking it would prove
+		// nothing the base class does not already make unwritable.
+		//
+		// THE EXCLUSION EXPIRES THE MOMENT this interface becomes public, or a decorator special-cases it.
+		// Either makes the mirror property a declaration somebody can get wrong; lock it then.
+		"IOutboxSchemaProbe",
 	];
 
 	/// <summary>Matches a capability probe (<c>is</c>/<c>as</c>) against an outbox-store capability interface.</summary>

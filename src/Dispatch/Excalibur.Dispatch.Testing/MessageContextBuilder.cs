@@ -191,6 +191,7 @@ public sealed class MessageContextBuilder
 		var context = new TestMessageContext
 		{
 			MessageId = _messageId ?? Guid.NewGuid().ToString(),
+			MessageIdWasAssigned = _messageId is not null,
 			CorrelationId = _correlationId ?? Guid.NewGuid().ToString(),
 			CausationId = _causationId,
 			Message = _message,
@@ -252,6 +253,19 @@ public sealed class MessageContextBuilder
 		private readonly Dictionary<Type, object> _features = [];
 
 		public string? MessageId { get; set; }
+
+		/// <summary>
+		/// Gets a value indicating whether the caller supplied the identifier, rather than the builder
+		/// generating one.
+		/// </summary>
+		/// <remarks>
+		/// The builder is the only component that knows the answer, so it is the only one that can state
+		/// it. Without this, a caller who names the identifier deliberately would find their message
+		/// treated as carrying none — and deduplication is exactly what a caller tends to be verifying
+		/// on this surface, so the test would pass against a pipeline that never deduplicated.
+		/// </remarks>
+		public bool MessageIdWasAssigned { get; init; }
+
 		public string? CorrelationId { get; set; }
 		public string? CausationId { get; set; }
 		public IDispatchMessage? Message { get; set; }

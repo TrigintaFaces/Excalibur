@@ -56,6 +56,7 @@ public sealed class ConcurrentAppendSqlServerMeasurementShould(SqlServerContaine
     [Fact]
     public void ValidateTheRealSqlBenchmarkThroughItsMeasuredLifecycle()
     {
+        BenchmarkBuild.RequireOptimizedTestAssembly();
         var previous = Environment.GetEnvironmentVariable("BENCHMARK_SQL_CONNECTIONSTRING");
         try
         {

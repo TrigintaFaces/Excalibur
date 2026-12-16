@@ -99,12 +99,30 @@ internal sealed partial class GrpcTransportAdapter : ITransportAdapter, ITranspo
 					$"Expected IDispatchMessage but received {transportMessage.GetType().Name}.");
 			}
 
-			// A received message: the context records that, so middleware that must treat inbound traffic
-			// differently (signature verification) sees it. Nothing a sender writes can set this.
-			var context = dispatcher.ServiceProvider is { } services
-				? new MessageContext(dispatchMessage, services)
-				: new MessageContext();
-			context.SetMessageDirection(MessageDirection.Inbound);
+			// Built through the SHARED factory every other transport family uses, rather than by hand, and
+			// through it UNCONDITIONALLY. Hand-rolling set only MessageDirection and left the other six
+			// terms the factory supplies absent -- MessageId, CorrelationId, the IDomainEvent.Metadata
+			// tenant term, the ambient tenant fallback, MessageType and ReceivedTimestampUtc -- so a
+			// command arriving over gRPC ran untenanted where the same command over the nine
+			// factory-using adapters carried a tenant.
+			//
+			// A dispatcher with no service provider is REFUSED rather than served a bare MessageContext.
+			// That fallback carried the direction and none of the other six terms, so it reproduced the
+			// very context this call site exists to stop producing -- through a branch no comment
+			// described. Refusing names the misconfiguration instead of handing the pipeline a context
+			// that silently differs from every other transport's.
+			if (dispatcher.ServiceProvider is not { } services)
+			{
+				Interlocked.Increment(ref _failedMessages);
+				throw new InvalidOperationException(
+					"The dispatcher exposes no service provider, so the received message's context cannot be "
+					+ "built: the tenant, the message type and the received timestamp all resolve through it. "
+					+ "Dispatch received messages through a dispatcher resolved from the application's "
+					+ "service provider.");
+			}
+
+			var messageId = Guid.NewGuid().ToString();
+			var context = TransportContextFactory.CreateForReceive(dispatchMessage, services, messageId);
 
 			var result = await dispatcher.DispatchAsync(dispatchMessage, context, cancellationToken).ConfigureAwait(false);
 			Interlocked.Increment(ref _successfulMessages);

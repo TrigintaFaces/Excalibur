@@ -7,6 +7,7 @@ using Amazon.DynamoDBv2;
 using Amazon.DynamoDBv2.Model;
 
 using Excalibur.Cdc.DynamoDb;
+using Excalibur.Dispatch;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -248,7 +249,7 @@ public sealed class DynamoDbCdcProcessorInitializationRollbackShould
 
 			_ = A.CallTo(() => StateStore.SavePositionAsync(
 					A<string>._, A<DynamoDbCdcPosition>._, A<CancellationToken>._))
-				.Returns(Task.CompletedTask);
+				.Returns(CdcPositionSaveOutcome.Advanced);
 		}
 
 		public IAmazonDynamoDBStreams Streams { get; }

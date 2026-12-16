@@ -55,7 +55,7 @@ namespace Excalibur.EventSourcing.Tests.Implementation;
 [Trait("Component", "EventSourcing")]
 public sealed class SnapshotUpgradeFailClosedShould
 {
-	[MessageName("FailClosedAggregate")]
+	[StreamName("FailClosedAggregate")]
 	internal sealed class FailClosedAggregate : AggregateRoot
 	{
 		public FailClosedAggregate() { }
@@ -113,7 +113,7 @@ public sealed class SnapshotUpgradeFailClosedShould
 			.MustHaveHappenedOnceExactly();
 	}
 
-	[MessageName("SnapshotAwareAggregate")]
+	[StreamName("SnapshotAwareAggregate")]
 	internal sealed class SnapshotAwareAggregate : AggregateRoot
 	{
 		public SnapshotAwareAggregate() { }

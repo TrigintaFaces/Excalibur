@@ -40,7 +40,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Routing fixture build failed.' }
 $hostPath = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
 $link = [IO.File]::ResolveLinkTarget($hostPath, $true)
 if ($null -ne $link) { $hostPath = $link.FullName }
-$sdkVersion = (Get-Content (Join-Path $repo 'global.json') -Raw | ConvertFrom-Json).sdk.version
+Push-Location $repo
+try { $sdkVersion = & $hostPath --version; $sdkExit = $LASTEXITCODE } finally { Pop-Location }
+if ($sdkExit -ne 0 -or $sdkVersion -isnot [string] -or [string]::IsNullOrWhiteSpace($sdkVersion) -or
+    $sdkVersion.Contains("`n") -or $sdkVersion.Contains("`r")) {
+    throw 'Cannot resolve the SDK selected by global.json for routing discovery controls.'
+}
 $sdk = Join-Path ([IO.Path]::GetDirectoryName($hostPath)) "sdk/$sdkVersion"
 $platform = [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant()
 $context = @{

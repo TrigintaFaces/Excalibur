@@ -130,7 +130,8 @@ public sealed class SqlServerOutboxCompletionNoCountShould(SqlServerContainerFix
 			 MessageId NVARCHAR(255) NOT NULL, HandlerType NVARCHAR(500) NOT NULL,
 			 MessageType NVARCHAR(500) NOT NULL, Payload VARBINARY(MAX) NOT NULL, Metadata NVARCHAR(MAX) NULL,
 			 ReceivedAt DATETIMEOFFSET NOT NULL, ProcessedAt DATETIMEOFFSET NULL, Status INT NOT NULL DEFAULT 0, RetryCount INT NOT NULL DEFAULT 0,
-			 LastError NVARCHAR(MAX) NULL, LastAttemptAt DATETIMEOFFSET NULL, NextAttemptAt DATETIMEOFFSET NULL, LeaseExpiresAtUtc DATETIMEOFFSET NULL,
+			 RecoveryDisposition INT NOT NULL DEFAULT 0,
+			 LastError NVARCHAR(MAX) NULL, LastAttemptAt DATETIMEOFFSET NULL, NextAttemptAt DATETIMEOFFSET NULL, LeaseToken VARCHAR(32) COLLATE Latin1_General_BIN2 NULL, LeaseExpiresAtUtc DATETIMEOFFSET NULL,
 			 CorrelationId NVARCHAR(255) NULL, Source NVARCHAR(255) NULL,
 			 PRIMARY KEY (MessageId,HandlerType));
 			""").ConfigureAwait(false);

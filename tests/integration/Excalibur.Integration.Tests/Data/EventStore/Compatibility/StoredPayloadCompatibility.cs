@@ -119,7 +119,7 @@ internal sealed class CompatOrderShipped : IDomainEvent
 	public int Parcels { get; init; }
 }
 
-[MessageName(StoredPayloadCompatibility.AggregateType)]
+[StreamName(StoredPayloadCompatibility.AggregateType)]
 internal sealed class CompatOrder : AggregateRoot
 {
 	public CompatOrder()

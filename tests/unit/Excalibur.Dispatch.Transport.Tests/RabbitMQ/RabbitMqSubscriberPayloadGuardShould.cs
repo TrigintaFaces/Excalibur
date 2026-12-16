@@ -79,7 +79,7 @@ public sealed class RabbitMqSubscriberPayloadGuardShould
         using var cts = new CancellationTokenSource();
 
         var subscribe = CreateSubscriber(channel).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         var consumer = await ready.Task;
@@ -112,7 +112,7 @@ public sealed class RabbitMqSubscriberPayloadGuardShould
         using var cts = new CancellationTokenSource();
 
         var subscribe = CreateSubscriber(channel).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         var consumer = await ready.Task;
@@ -140,7 +140,7 @@ public sealed class RabbitMqSubscriberPayloadGuardShould
         using var cts = new CancellationTokenSource();
 
         var subscribe = CreateSubscriber(channel, max: null).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         var consumer = await ready.Task;

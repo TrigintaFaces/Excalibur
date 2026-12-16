@@ -60,7 +60,7 @@ internal sealed class TransactionalProjectionCoordinator(IProjectionRegistry reg
             }, cancellationToken).ConfigureAwait(false);
     }
 
-    private ProjectionRegistration[] Registrations(string aggregateType) => registry.GetByMode(ProjectionMode.TransactionalInline)
+    private ProjectionRegistration[] Registrations(string aggregateType) => [.. registry.GetByMode(ProjectionMode.TransactionalInline)
         .Where(r => string.Equals(r.TransactionalAggregateType, aggregateType, StringComparison.Ordinal))
-        .OrderBy(r => r.ProjectionType.FullName, StringComparer.Ordinal).ToArray();
+        .OrderBy(r => r.ProjectionType.FullName, StringComparer.Ordinal)];
 }

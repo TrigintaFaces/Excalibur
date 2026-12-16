@@ -9,8 +9,8 @@ using Excalibur.Dispatch;
 namespace Excalibur.Inbox.SqlServer;
 
 /// <summary>
-/// Writes inbox entry metadata as JSON: through the reflection serializer where reflection is available, and
-/// through this package's generated metadata where it is not.
+/// Reads persisted inbox metadata with generated JSON metadata. Writes use the reflection serializer where
+/// reflection is available, and this package's generated metadata where it is not.
 /// </summary>
 /// <remarks>
 /// A trimmed or ahead-of-time compiled host has no reflection serializer to fall back on, so the generated
@@ -21,6 +21,12 @@ namespace Excalibur.Inbox.SqlServer;
 /// </remarks>
 internal static class SqlServerInboxMetadataJson
 {
+	internal static IDictionary<string, object> Deserialize(string? json) =>
+		string.IsNullOrEmpty(json)
+			? new Dictionary<string, object>(StringComparer.Ordinal)
+			: JsonSerializer.Deserialize(json, SqlServerInboxJsonContext.Default.IDictionaryStringObject)
+				?? new Dictionary<string, object>(StringComparer.Ordinal);
+
 	internal static string Serialize(IDictionary<string, object> metadata)
 	{
 		if (RuntimeFeature.IsDynamicCodeSupported && JsonSerializer.IsReflectionEnabledByDefault)

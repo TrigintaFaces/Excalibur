@@ -77,7 +77,7 @@ public sealed class RabbitMqReceiverPayloadGuardShould
 
         // Valid message returned; oversized excluded.
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("msg-2");
+        messages[0].DeliveryId.ShouldBe("msg-2");
 
         // Oversized message rejected (nack, requeue:false → DLQ), NOT left unsettled to poison-loop.
         A.CallTo(() => channel.BasicNackAsync(1, false, false, A<CancellationToken>._)).MustHaveHappened();
@@ -130,7 +130,7 @@ public sealed class RabbitMqReceiverPayloadGuardShould
         var messages = await receiver.ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("msg-3");
+        messages[0].DeliveryId.ShouldBe("msg-3");
         A.CallTo(() => channel.BasicNackAsync(A<ulong>._, A<bool>._, A<bool>._, A<CancellationToken>._)).MustNotHaveHappened();
     }
 }

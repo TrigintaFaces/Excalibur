@@ -300,6 +300,42 @@ public sealed class ConsulLeaderElectionKitConformanceShould
 	[Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public Task UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState_Test(bool useFactory)
+    {
+        _useFactory = useFactory;
+        return UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState();
+    }
+
+	[Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task UpdateHealth_AppliedShouldMeanTheReportIsObservable_Test(bool useFactory)
+    {
+        _useFactory = useFactory;
+        return UpdateHealth_AppliedShouldMeanTheReportIsObservable();
+    }
+
+	[Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task UpdateHealth_AfterDispose_ShouldThrowObjectDisposed_Test(bool useFactory)
+    {
+        _useFactory = useFactory;
+        return UpdateHealth_AfterDispose_ShouldThrowObjectDisposed();
+    }
+
+	[Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy_Test(bool useFactory)
+    {
+        _useFactory = useFactory;
+        return UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy();
+    }
+
+	[Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public Task StartAsync_ShouldCompeteUnderTheConfiguredIdentity_Test(bool useFactory)
     {
         _useFactory = useFactory;

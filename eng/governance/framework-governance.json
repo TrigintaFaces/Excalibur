@@ -416,7 +416,9 @@
       "samples/12-migration/MediatRMigration/Excalibur.MediatRMigration.csproj"
     ],
     "quarantined": [
-      "samples/10-aot/BulkDataProcessing/BulkDataProcessing.csproj"
+      "samples/09-advanced/cdc/SqlServerBackfill/SqlServerBackfill.csproj",
+      "samples/10-aot/BulkDataProcessing/BulkDataProcessing.csproj",
+      "samples/10-aot/CdcBackfillCutover/CdcBackfillCutover.csproj"
     ],
     "smokeProfiles": [
       {

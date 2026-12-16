@@ -16,4 +16,22 @@ public enum OutboxStageResult
     Conflict = 3,
     /// <summary>Admission expired without acceptance evidence; this does not establish that an earlier attempt never committed.</summary>
     AdmissionExpired = 4,
+
+    /// <summary>
+    /// The message identity is held by a durable row belonging to a DIFFERENT tenant, read from the store
+    /// rather than inferred. Retrying is futile: the identity and owner of a committed row never change.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This exists because <see cref="Unknown"/> says "acceptance could not be established", which obliges
+    /// the caller to retry — correct when the cause is transient, and a permanent stall when it is not. A
+    /// store that has READ the cause reports it, so the caller can decide instead of retrying forever.
+    /// </para>
+    /// <para>
+    /// A reconciler must NOT treat this as acceptance and must not advance a checkpoint past it: no
+    /// evidence about its own submission exists. It should stop and surface the message — to a dead-letter
+    /// destination or an operator — because no amount of retrying will change the answer.
+    /// </para>
+    /// </remarks>
+    IdentityNotAvailable = 5,
 }

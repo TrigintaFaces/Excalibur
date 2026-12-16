@@ -264,6 +264,7 @@ public sealed class ErasureCertificateSignatureShould
 			.Returns(Task.FromResult<ErasureStatus?>(new ErasureStatus
 			{
 				TenantPartition = KeyedTenantPartition.Untenanted,
+				TenantId = TenantDefaults.DefaultTenantId,
 				RequestId = requestId,
 				Status = ErasureRequestStatus.Completed,
 

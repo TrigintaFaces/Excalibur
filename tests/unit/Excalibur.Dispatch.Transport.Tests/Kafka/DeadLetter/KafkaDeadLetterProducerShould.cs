@@ -22,7 +22,8 @@ namespace Excalibur.Dispatch.Transport.Tests.Kafka.DeadLetter;
 /// </summary>
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Core)]
-public sealed class KafkaDeadLetterProducerShould
+[Trait("Pattern", "Transport")]
+public sealed class KafkaDeadLetterProducerShould : IDisposable
 {
 	private readonly IProducer<string, byte[]> _kafkaProducer;
 	private readonly KafkaDeadLetterProducer _sut;
@@ -41,6 +42,7 @@ public sealed class KafkaDeadLetterProducerShould
 				A<CancellationToken>._))
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "captured-topic",
 				Partition = new Partition(0),
 				Offset = new Offset(42),
@@ -64,6 +66,7 @@ public sealed class KafkaDeadLetterProducerShould
 				capturedTopic = topic)
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "orders.dead-letter",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
@@ -91,6 +94,7 @@ public sealed class KafkaDeadLetterProducerShould
 				capturedTopic = topic)
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
@@ -120,6 +124,7 @@ public sealed class KafkaDeadLetterProducerShould
 				capturedKey = msg.Key)
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
@@ -148,6 +153,7 @@ public sealed class KafkaDeadLetterProducerShould
 				capturedKey = msg.Key)
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
@@ -178,6 +184,7 @@ public sealed class KafkaDeadLetterProducerShould
 				capturedHeaders = msg.Headers)
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
@@ -206,6 +213,7 @@ public sealed class KafkaDeadLetterProducerShould
 				A<CancellationToken>._))
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "orders",
 				Partition = new Partition(2),
 				Offset = new Offset(99),
@@ -234,6 +242,7 @@ public sealed class KafkaDeadLetterProducerShould
 				A<CancellationToken>._))
 			.Returns(new DeliveryResult<string, byte[]>
 			{
+				Status = PersistenceStatus.Persisted,
 				Topic = "orders",
 				Partition = new Partition(0),
 				Offset = new Offset(1),
@@ -242,6 +251,12 @@ public sealed class KafkaDeadLetterProducerShould
 		// Act & Assert — should not throw
 		var result = await _sut.ProduceToOriginalTopicAsync(message, "orders", CancellationToken.None);
 		result.ShouldNotBeNullOrWhiteSpace();
+	}
+
+	public void Dispose()
+	{
+		_sut.Dispose();
+		_kafkaProducer.Dispose();
 	}
 
 	private static TransportMessage CreateTransportMessage() => new()

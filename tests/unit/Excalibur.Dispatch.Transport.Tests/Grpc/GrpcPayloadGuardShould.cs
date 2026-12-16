@@ -101,7 +101,7 @@ public sealed class GrpcPayloadGuardShould
         var mapped = (TransportReceivedMessage)InvokeMap(receiver, Message("m3", AtLimitBody));
 
         // Inclusive boundary: exactly 8 bytes passes and is fully materialized.
-        mapped.Id.ShouldBe("m3");
+        mapped.DeliveryId.ShouldBe("m3");
         mapped.Body.ShouldBe(Convert.FromBase64String(AtLimitBody));
     }
 
@@ -115,7 +115,7 @@ public sealed class GrpcPayloadGuardShould
         // Opt-out: an oversized body is accepted (no ingress rejection) when the limit is null.
         var mapped = (TransportReceivedMessage)InvokeMap(receiver, Message("m4", OversizedValidBase64));
 
-        mapped.Id.ShouldBe("m4");
+        mapped.DeliveryId.ShouldBe("m4");
         mapped.Body.ShouldBe(Convert.FromBase64String(OversizedValidBase64));
     }
 
@@ -141,7 +141,7 @@ public sealed class GrpcPayloadGuardShould
 
         var mapped = (TransportReceivedMessage)InvokeMap(subscriber, Message("s3", OversizedValidBase64));
 
-        mapped.Id.ShouldBe("s3");
+        mapped.DeliveryId.ShouldBe("s3");
         mapped.Body.ShouldBe(Convert.FromBase64String(OversizedValidBase64));
     }
 }

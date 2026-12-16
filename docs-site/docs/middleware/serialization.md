@@ -347,8 +347,17 @@ public sealed class SpanEventSerializer : IEventSerializer
     // Events: read from a span, but serialization allocates its own array
     public IDomainEvent DeserializeEvent(ReadOnlySpan<byte> data, Type eventType);
     public byte[] SerializeEvent(IDomainEvent domainEvent);
+
+    // ...plus the remaining IEventSerializer members, which have no span form:
+    //   DeserializeEvent(byte[] data, Type eventType)
+    //   GetTypeName(Type type)
+    //   ResolveType(string typeName)
 }
 ```
+
+The listing above shows the members that are span-relevant, which is what this section is about.
+`SpanEventSerializer` implements the whole of `IEventSerializer`, so the three members named in the
+trailing comment are present too — you do not have to resolve the interface separately to reach them.
 
 ### Usage Pattern
 

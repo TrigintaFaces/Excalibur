@@ -465,8 +465,38 @@ internal sealed class InlineProjectionCoordinator : IAsyncDisposable
 	}
 }
 
-internal sealed class InlineProjectionHostedService(InlineProjectionCoordinator coordinator) : IHostedService
+/// <summary>
+/// Runs the inline projection cursor in this host, unless this host said it drives projections itself.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>The stand-down is decided HERE, at StartAsync, and not at registration.</b> Registration order is
+/// the consumer's: the <c>.Inline()</c> projection that wires this service may be registered before or
+/// after the host-level call that decides who drives the cursor, so neither can observe the other while
+/// it runs. By StartAsync the whole collection exists, which makes the decision order-independent by
+/// construction rather than by a convention that would silently depend on call order.
+/// </para>
+/// <para>
+/// <b>Why standing down matters.</b> Every host that registers the same inline projections runs this
+/// cursor, so two processes sharing one subscription both advance the same projection rows. The
+/// positioned compare-and-set keeps that SAFE — one fold per position, nothing lost — but the losing
+/// fold is discarded and recomputed, which is wasted work and a contention signal an operator has to
+/// interpret. A deployment that means one host to poll can now say so.
+/// </para>
+/// <para>
+/// <b>It does not stop on its own.</b> <c>StopAsync</c> is forwarded unconditionally: the coordinator
+/// tracks whether it ever started a host and stopping one that never started is a no-op, while skipping
+/// the call for a cursor that DID start would leak it.
+/// </para>
+/// </remarks>
+internal sealed class InlineProjectionHostedService(
+	InlineProjectionCoordinator coordinator,
+	IServiceProvider services) : IHostedService
 {
-	public Task StartAsync(CancellationToken cancellationToken) => coordinator.StartAsync(cancellationToken);
+	public Task StartAsync(CancellationToken cancellationToken) =>
+		ProjectionCursorBearer.ShouldStandDown(services)
+			? Task.CompletedTask
+			: coordinator.StartAsync(cancellationToken);
+
 	public Task StopAsync(CancellationToken cancellationToken) => coordinator.StopAsync(cancellationToken);
 }

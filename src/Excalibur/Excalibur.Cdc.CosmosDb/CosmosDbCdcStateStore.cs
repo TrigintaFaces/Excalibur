@@ -274,7 +274,49 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore, ICos
 	}
 
 	/// <inheritdoc/>
-	public async Task SavePositionAsync(
+	public async Task<CdcPositionSaveOutcome> SavePositionAsync(
+		string processorName,
+		CosmosDbCdcPosition position,
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			return await SaveFencedAsync(processorName, position, cancellationToken).ConfigureAwait(false);
+		}
+		catch (CosmosException ex) when (IsConcurrentWriteConflict(ex))
+		{
+			// Contention, not a decision about which position should win. Until this was translated, a consumer
+			// had to catch Microsoft.Azure.Cosmos' own exception type to handle a checkpoint this store had
+			// declined -- the same leak Firestore had with Grpc.Core.
+			//
+			// 449 IS THE STATUS THAT ACTUALLY OCCURS HERE, AND IT IS WHY THIS COMPARES A RAW int.
+			// System.Net.HttpStatusCode has no 449 member (its only member between 440 and 460 is 451), so a
+			// `ex.StatusCode is HttpStatusCode.X` filter cannot name it even in principle -- which is exactly
+			// how the fenced loop's own retry guard came to watch 409 while 449 went past it. Per Microsoft's
+			// resilience guidance 449 arises ONLY on writes, is safe to retry, and indicates several
+			// operations updating the same item; the SDK retries it with incremental back-off and surfaces it
+			// when that budget is spent, which is the case being translated. 409 is kept because the retry
+			// loop already treats it as the conflict condition.
+			//
+			// 412 is deliberately NOT here. The only precondition is the lease ETag in the fenced batch, and a
+			// failure of it is translated into CdcLeadershipSupersededException before it can reach this filter.
+			//
+			// 429 is deliberately NOT here either. A spent throttle budget means under-provisioned
+			// throughput, not transient contention, and reporting it as Contended would tell the caller to
+			// carry on when what it needs is more RU/s. Every other CosmosException still surfaces.
+			LogPositionSaveContended(processorName, (int)ex.StatusCode);
+			return CdcPositionSaveOutcome.Contended;
+		}
+	}
+
+	/// <summary>
+	/// The fenced write itself: the checkpoint and a renewal of this instance's lease in one transactional batch.
+	/// </summary>
+	/// <remarks>
+	/// Losing the lease throws rather than returning an outcome, because a superseded instance must STOP (see
+	/// <c>CdcFatalClassifier</c>) and not merely learn that one write did not land.
+	/// </remarks>
+	private async Task<CdcPositionSaveOutcome> SaveFencedAsync(
 		string processorName,
 		CosmosDbCdcPosition position,
 		CancellationToken cancellationToken)
@@ -345,6 +387,9 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore, ICos
 		}
 
 		LogPositionSaved(processorName, position.ToString());
+
+		// The write is fenced by the processor lease, not compared by position: a completed write advanced.
+		return CdcPositionSaveOutcome.Advanced;
 	}
 
 	/// <inheritdoc/>
@@ -507,41 +552,19 @@ public sealed partial class CosmosDbCdcStateStore : ICosmosDbCdcStateStore, ICos
 
 		try
 		{
-			await SavePositionAsync(consumerId, cosmosPosition, cancellationToken).ConfigureAwait(false);
+			return await SavePositionAsync(consumerId, cosmosPosition, cancellationToken).ConfigureAwait(false);
 		}
 		catch (CdcLeadershipSupersededException)
 		{
 			// Another instance owns this processor's lease, so nothing was written and nothing was compared:
 			// Contended, not RefusedAsStale. The owner's next checkpoint is the one that counts.
+			//
+			// This translation is the ONE thing this overload still does beyond converting the position, and it
+			// belongs here rather than in the typed overload: a caller holding ICosmosDbCdcStateStore is in this
+			// package and must see the supersession as the terminal signal CdcFatalClassifier treats it as,
+			// whereas a caller holding only ICdcStateStore has no portable way to catch it.
 			return CdcPositionSaveOutcome.Contended;
 		}
-		catch (CosmosException ex) when (IsConcurrentWriteConflict(ex))
-		{
-			// Contention, not a decision about which position should win. Until this was translated, a consumer
-			// had to catch Microsoft.Azure.Cosmos' own exception type to handle a checkpoint this store had
-			// declined -- the same leak Firestore had with Grpc.Core.
-			//
-			// 449 IS THE STATUS THAT ACTUALLY OCCURS HERE, AND IT IS WHY THIS COMPARES A RAW int.
-			// System.Net.HttpStatusCode has no 449 member (its only member between 440 and 460 is 451), so a
-			// `ex.StatusCode is HttpStatusCode.X` filter cannot name it even in principle -- which is exactly
-			// how the typed overload's own retry guard above came to watch 409 while 449 went past it. Per
-			// Microsoft's resilience guidance 449 arises ONLY on writes, is safe to retry, and indicates
-			// several operations updating the same item; the SDK retries it with incremental back-off and
-			// surfaces it when that budget is spent, which is the case being translated. 409 is kept because
-			// the retry loop already treats it as the conflict condition.
-			//
-			// 412 is deliberately NOT here. The only precondition is the lease ETag in the fenced batch, and a
-			// failure of it is translated into CdcLeadershipSupersededException before it can reach this filter.
-			//
-			// 429 is deliberately NOT here either. A spent throttle budget means under-provisioned
-			// throughput, not transient contention, and reporting it as Contended would tell the caller to
-			// carry on when what it needs is more RU/s. Every other CosmosException still surfaces.
-			LogPositionSaveContended(consumerId, (int)ex.StatusCode);
-			return CdcPositionSaveOutcome.Contended;
-		}
-
-		// The write is fenced by the processor lease, not compared by position: a completed write advanced.
-		return CdcPositionSaveOutcome.Advanced;
 	}
 
 	/// <inheritdoc/>

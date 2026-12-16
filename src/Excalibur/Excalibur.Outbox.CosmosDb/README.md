@@ -79,38 +79,50 @@ deliver, so a loop built on the subscription alone is at-most-once:
 
 | Case | What happens |
 |---|---|
-| Stored while no subscription was running | Not delivered on the default options, which start at "now". `ChangeFeedOptions.FromBeginning` reads the container from its start and skips published messages |
+| Stored while no subscription was running | Delivered on the default options, which read the container from its start. Published messages are skipped. Setting `StartPosition` to `Now` skips the history instead, and then it is not delivered |
+| Restarting with a registered `IChangeFeedCheckpointStore` | Resumed from the saved position, which takes precedence over `StartPosition`, so the container is not re-read from its start |
 | Feed retention | No fixed period. The feed holds the latest version of each document; a deleted or expired document leaves it ([change feed modes](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed-modes)) |
 | Send failed and you recorded it with `IncrementRetryCountAsync` | Delivered again, immediately, with no backoff. Read `RetryCount` and stop at your own limit |
 | Send failed and nothing was recorded | Not delivered again by a running subscription |
 | Two subscriptions on one outbox | Both deliver every message. There is no lease |
 
 ```csharp
-// From the beginning, not from "now": a subscription started at "now" never sees a message that was
-// stored before it started. Published messages are skipped.
-var subscription = await _outbox.SubscribeToNewMessagesAsync(ChangeFeedOptions.FromBeginning, ct);
+using Excalibur.Data.CloudNative;
+using Microsoft.Extensions.Logging;
 
-await foreach (var change in subscription.ReadChangesAsync(ct))
+public static class OutboxForwarder
 {
-    if (change.Document is null)
+    public static async Task ForwardAsync(ICloudNativeOutboxStore outbox, Func<CloudOutboxMessage, Task> publish,
+        ILogger logger, int maxAttempts, CancellationToken ct)
     {
-        continue;
-    }
+        // The default options read the container from its start, so a message stored before this line runs is
+        // delivered. Published messages are skipped. Pass StartPosition = Now only if you want the history
+        // skipped — a subscription started at "now" never sees a message that was stored before it started.
+        var subscription = await outbox.SubscribeToNewMessagesAsync(null, ct);
 
-    try
-    {
-        await _messageBroker.PublishAsync(change.Document);
-        await _outbox.MarkAsPublishedAsync(change.DocumentId, change.PartitionKey, ct);
-    }
-    catch (Exception ex) when (change.Document.RetryCount < maxAttempts)
-    {
-        // Recording the failure rewrites the message, which puts it back on this feed.
-        await _outbox.IncrementRetryCountAsync(change.DocumentId, change.PartitionKey, ex.Message, ct);
-    }
-    catch (Exception ex)
-    {
-        // Out of attempts: it stays unpublished in the store. Alert on it; the sweep below will see it too.
-        _logger.LogError(ex, "Outbox message {MessageId} was not sent", change.DocumentId);
+        await foreach (var change in subscription.ReadChangesAsync(ct))
+        {
+            if (change.Document is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                await publish(change.Document);
+                await outbox.MarkAsPublishedAsync(change.DocumentId, change.PartitionKey, ct);
+            }
+            catch (Exception ex) when (change.Document.RetryCount < maxAttempts)
+            {
+                // Recording the failure rewrites the message, which puts it back on this feed.
+                await outbox.IncrementRetryCountAsync(change.DocumentId, change.PartitionKey, ex.Message, ct);
+            }
+            catch (Exception ex)
+            {
+                // Out of attempts: it stays unpublished in the store. Alert on it; the sweep below will see it too.
+                logger.LogError(ex, "Outbox message {MessageId} was not sent", change.DocumentId);
+            }
+        }
     }
 }
 ```

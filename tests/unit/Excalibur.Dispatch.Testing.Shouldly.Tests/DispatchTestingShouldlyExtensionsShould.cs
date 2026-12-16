@@ -98,7 +98,7 @@ public sealed class DispatchTestingShouldlyExtensionsShould
 	public async Task ShouldHaveAcknowledged_Passes_WhenCountMatches()
 	{
 		var receiver = new InMemoryTransportReceiver("test-source");
-		await receiver.AcknowledgeAsync(new TransportReceivedMessage { Id = "msg-1" }, CancellationToken.None);
+		await receiver.AcknowledgeAsync(new TransportReceivedMessage { DeliveryId = "msg-1" }, CancellationToken.None);
 
 		receiver.ShouldHaveAcknowledged(1);
 
@@ -112,7 +112,7 @@ public sealed class DispatchTestingShouldlyExtensionsShould
 	{
 		var receiver = new InMemoryTransportReceiver("test-source");
 		await receiver.RejectAsync(
-			new TransportReceivedMessage { Id = "msg-1" },
+			new TransportReceivedMessage { DeliveryId = "msg-1" },
 			"bad data", false, CancellationToken.None);
 
 		receiver.ShouldHaveRejected(1);

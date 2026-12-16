@@ -124,7 +124,13 @@ public sealed class MessageTypeSourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("internal static class GeneratedMessageTypeRegistrations");
 		_ = sb.AppendLine("{");
 		// Generate array to force type preservation during trimming
-		_ = sb.AppendLine(" private static readonly Type[] PreservedMessageTypes = [");
+		// global::System.Type, not Type: generated code must compile in the CONSUMER's project, whatever
+		// that project's settings are. `Type` resolves only when ImplicitUsings is enabled (or a using
+		// System is present), and a consumer who leaves it off -- an ordinary choice -- gets CS0246 in a
+		// file they did not write and cannot edit. Fully qualifying also survives a consumer type named
+		// Type in an implicitly imported namespace. This is what the first-party generators do for the
+		// same reason.
+		_ = sb.AppendLine(" private static readonly global::System.Type[] PreservedMessageTypes = [");
 
 		foreach (var type in messageTypes.OrderBy(static t => t.FullName))
 		{
@@ -151,7 +157,7 @@ public sealed class MessageTypeSourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("  Justification = \"Types are preserved at compile time by source generator\")]");
 		_ = sb.AppendLine(" [UnconditionalSuppressMessage(\"ReflectionAnalysis\", \"IL2075:UnrecognizedReflectionPattern\",");
 		_ = sb.AppendLine("  Justification = \"Types are preserved at compile time by source generator\")]");
-		_ = sb.AppendLine(" private static void PreserveType([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] Type type)");
+		_ = sb.AppendLine(" private static void PreserveType([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.All)] global::System.Type type)");
 		_ = sb.AppendLine(" {");
 		_ = sb.AppendLine("  _ = type.GetConstructors();");
 		_ = sb.AppendLine("  _ = type.GetProperties();");

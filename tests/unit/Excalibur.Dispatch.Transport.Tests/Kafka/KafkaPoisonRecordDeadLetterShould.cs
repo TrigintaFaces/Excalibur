@@ -233,10 +233,10 @@ public sealed class KafkaPoisonRecordDeadLetterShould
 	}
 
 	/// <summary>
-	/// LIVENESS. When even the tombstone is refused the record is discarded and the partition still advances,
-	/// because refusing to move would lose the record AND stop the partition.
+	/// LIVENESS. A permanent size refusal of the tombstone permits deliberate discard and partition progress.
+	/// Transient or unconfirmed tombstone failures do not satisfy this policy.
 	/// </summary>
-	/// <remarks>RED against a router that rethrows when the tombstone write fails too.</remarks>
+	/// <remarks>RED against a router that rethrows the tombstone's own permanent size refusal.</remarks>
 	[Fact]
 	public async Task DiscardAPoisonRecord_WhenEvenItsTombstoneIsRefused()
 	{

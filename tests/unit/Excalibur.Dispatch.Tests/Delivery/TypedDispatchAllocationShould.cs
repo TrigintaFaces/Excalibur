@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.Tests.Helpers;
+
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Messaging;
@@ -104,6 +106,7 @@ public sealed class TypedDispatchAllocationShould
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<AllocationCommand, AllocationCommandHandler>(ServiceLifetime.Singleton);
 		_ = services.AddActionHandler<AllocationQuery, int, AllocationQueryHandler>(ServiceLifetime.Singleton);
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<AllocationCommand>), typeof(IActionHandler<AllocationQuery, int>));
 		return services.BuildServiceProvider();
 	}
 

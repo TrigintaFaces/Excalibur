@@ -97,9 +97,9 @@ public sealed class JsonSerializationSourceGenerator : IIncrementalGenerator
 
 	private static void GenerateJsonContext(SourceProductionContext context, ImmutableArray<MessageTypeInfo> messageTypes)
 	{
-		var concreteTypes = messageTypes.IsDefaultOrEmpty
-			? Array.Empty<MessageTypeInfo>()
-			: messageTypes.Where(static m => !m.IsAbstract).ToArray();
+		MessageTypeInfo[] concreteTypes = messageTypes.IsDefaultOrEmpty
+			? []
+			: [.. messageTypes.Where(static m => !m.IsAbstract)];
 
 		// Generate the type name registry (existing output)
 		GenerateTypeRegistry(context, concreteTypes);

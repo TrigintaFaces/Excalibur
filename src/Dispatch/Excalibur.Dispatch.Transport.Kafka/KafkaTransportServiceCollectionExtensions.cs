@@ -106,11 +106,13 @@ public static class KafkaTransportServiceCollectionExtensions
 		configure(builder);
 
 
-		// The adapter binds the UNNAMED KafkaCloudEventOptions, so this registers unnamed too.
-		// A transport that also copies values into these options registers that copy separately;
-		// where both apply, the later registration wins.
+		// Preserve the legacy unnamed callback and apply it to this endpoint's named options too.
+		// Core producer-option copies are registered later and keep their existing precedence.
 		if (builder.CloudEventsConfigure is not null)
 		{
+			_ = services.AddOptions<KafkaCloudEventOptions>(name)
+				.Configure(builder.CloudEventsConfigure)
+				.ValidateOnStart();
 			_ = services.AddOptions<KafkaCloudEventOptions>()
 				.Configure(builder.CloudEventsConfigure)
 				.ValidateOnStart();
@@ -301,7 +303,7 @@ public static class KafkaTransportServiceCollectionExtensions
 
 		// Register the Kafka consumer used by the transport subscriber/receiver, and the progress
 		// tracker its rebalance handlers and the receiver settle through.
-		RegisterConsumer(services, transportName);
+		RegisterConsumer(services, transportName, transportOptions);
 
 		// The bus is published keyed by transport name only (see the named registration above). An unkeyed
 		// registration by implementation type served nobody, and a container validated on build rejected it
@@ -328,27 +330,9 @@ public static class KafkaTransportServiceCollectionExtensions
 	/// </remarks>
 	/// <param name="services">The service collection to register into.</param>
 	/// <param name="transportName">The named transport whose options configure the consumer.</param>
-	private static void RegisterConsumer(IServiceCollection services, string transportName)
-	{
-		services.TryAddSingleton<KafkaPartitionProgress>();
-
-		// The subscriber resolves IConsumer<string, byte[]> from DI (see RegisterSubscriber); without this
-		// registration, resolving the keyed ITransportSubscriber throws because no consumer is registered.
-		// The consumer carries the configured GroupId and manual-commit policy (EnableAutoCommit defaults
-		// to false) so it consumes from a real broker.
-		services.TryAddSingleton<IConsumer<string, byte[]>>(sp =>
-		{
-			var kafkaOptions = sp.GetRequiredService<IOptionsMonitor<KafkaOptions>>().Get(transportName);
-			var config = KafkaConsumerConfigBuilder.Build(kafkaOptions);
-
-			var rebalanceLogger = sp.GetRequiredService<ILoggerFactory>()
-				.CreateLogger("Excalibur.Dispatch.Transport.Kafka.KafkaConsumerRebalance");
-			var builder = new ConsumerBuilder<string, byte[]>(config);
-			KafkaConsumerRebalance.Configure(builder, rebalanceLogger, sp.GetRequiredService<KafkaPartitionProgress>());
-
-			return builder.Build();
-		});
-	}
+	/// <param name="transportOptions">The configured topic mappings.</param>
+	private static void RegisterConsumer(IServiceCollection services, string transportName, KafkaTransportOptions transportOptions)
+		=> KafkaConsumerRegistration.Register(services, transportName, transportOptions);
 
 	/// <summary>
 	/// Registers Confluent Schema Registry services with the service collection.
@@ -451,14 +435,23 @@ public static class KafkaTransportServiceCollectionExtensions
 
 		// Register factory in TransportRegistry for lifecycle management
 		// Uses keyed service resolution to support multi-transport scenarios
-		var registry = ServiceCollectionTransportExtensions.GetOrCreateTransportRegistry(services);
-		registry.RegisterTransportFactory(
-			name,
-			KafkaTransportAdapter.TransportTypeName,
-			Excalibur.Dispatch.Transport.TransportLocality.Remote,
-			sp => sp.GetRequiredKeyedService<KafkaTransportAdapter>(name));
+		if (!services.Any(descriptor => descriptor.ServiceType == typeof(KafkaAdapterFactoryRegistration)
+			&& descriptor.IsKeyedService && Equals(descriptor.ServiceKey, name)))
+		{
+			var registry = ServiceCollectionTransportExtensions.GetOrCreateTransportRegistry(services);
+			registry.RegisterTransportFactory(
+				name,
+				KafkaTransportAdapter.TransportTypeName,
+				Excalibur.Dispatch.Transport.TransportLocality.Remote,
+				sp => sp.GetRequiredKeyedService<KafkaTransportAdapter>(name));
+			// Record success only. Repeated Kafka configuration composes options and adapters above;
+			// the one lazy factory resolves their final keyed registration. Other transport collisions fail.
+			services.AddKeyedSingleton(name, new KafkaAdapterFactoryRegistration());
+		}
 
 		// Ensure hosted service lifecycle manager is registered (idempotent)
 		_ = services.AddTransportAdapterLifecycle();
 	}
+
+	private sealed class KafkaAdapterFactoryRegistration;
 }

@@ -1,4 +1,4 @@
-﻿using Company.ExcaliburCqrs.Domain.Events;
+using Company.ExcaliburCqrs.Domain.Events;
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 
@@ -7,7 +7,7 @@ namespace Company.ExcaliburCqrs.Domain.Aggregates;
 /// <summary>
 /// Order aggregate root demonstrating event sourcing with pattern matching.
 /// </summary>
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderItem> _items = [];

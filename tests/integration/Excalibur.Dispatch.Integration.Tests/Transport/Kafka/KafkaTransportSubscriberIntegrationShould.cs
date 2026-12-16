@@ -249,7 +249,7 @@ public sealed class KafkaTransportSubscriberIntegrationShould
 
 		// Assert
 		receivedMsg.ShouldNotBeNull();
-		receivedMsg.Id.ShouldBe("msg-unique-1");
+		receivedMsg.DeliveryId.ShouldBe("msg-unique-1");
 		receivedMsg.ContentType.ShouldBe("application/json");
 		receivedMsg.MessageType.ShouldBe("OrderCreated");
 		receivedMsg.CorrelationId.ShouldBe("corr-123");

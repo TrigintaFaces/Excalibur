@@ -28,7 +28,7 @@ public sealed class KafkaSubscriberBudgetIntegrationShould(KafkaContainerFixture
 	{
 		fixture.DockerAvailable.ShouldBeTrue(fixture.InitializationError ?? "this arm needs Kafka and is never skipped");
 
-		// The subscriber reads the topic named by its group id.
+		// The fixture explicitly configures its subscription topic.
 		var topic = $"budget-{Guid.NewGuid():N}";
 		var name = $"kafka-budget-{Guid.NewGuid():N}";
 		var services = new ServiceCollection().AddLogging();
@@ -41,6 +41,7 @@ public sealed class KafkaSubscriberBudgetIntegrationShould(KafkaContainerFixture
 				.EnableAutoCommit(false)
 				.SessionTimeout(TimeSpan.FromSeconds(6))
 				.MaxPollInterval(TimeSpan.FromSeconds(8))));
+		_ = services.Configure<KafkaOptions>(name, options => options.Topic = topic);
 		await using var provider = services.BuildServiceProvider();
 		var subscriber = provider.GetRequiredKeyedService<ITransportSubscriber>(name);
 

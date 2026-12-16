@@ -1,5 +1,5 @@
 -- SQL Server Schema for Excalibur.Data.DataProcessing — TASK REQUEST QUEUE
--- Version: 1.0
+-- Version: 2.0 (existing installations must run 002_AddBackfillWindow.sql)
 --
 -- Creates the table the data-processing orchestrator uses to queue bulk and backfill work
 -- items. The orchestrator never creates this table at runtime: run this script against the
@@ -47,6 +47,19 @@ CREATE TABLE [DataProcessor].[DataTaskRequests]
     [FetchCursor]     NVARCHAR(512)       NULL,
     [ProcessedCursor] NVARCHAR(512)       NULL,
 
-    CONSTRAINT [PK_DataTaskRequests] PRIMARY KEY CLUSTERED ([DataTaskId])
+    -- Immutable source window for opt-in missing-only backfill. NULL means ordinary processing.
+    [BackfillOperationId] UNIQUEIDENTIFIER NULL,
+    [BackfillCutoffUtc] DATETIMEOFFSET NULL,
+    [BackfillFromUtc] DATETIMEOFFSET NULL,
+
+    CONSTRAINT [PK_DataTaskRequests] PRIMARY KEY CLUSTERED ([DataTaskId]),
+    CONSTRAINT [CK_DataTaskRequests_BackfillWindow] CHECK
+    (
+        (BackfillOperationId IS NULL AND BackfillCutoffUtc IS NULL AND BackfillFromUtc IS NULL)
+        OR
+        (BackfillOperationId IS NOT NULL AND BackfillCutoffUtc IS NOT NULL
+         AND BackfillOperationId <> '00000000-0000-0000-0000-000000000000'
+         AND (BackfillFromUtc IS NULL OR BackfillFromUtc < BackfillCutoffUtc))
+    )
 );
 GO

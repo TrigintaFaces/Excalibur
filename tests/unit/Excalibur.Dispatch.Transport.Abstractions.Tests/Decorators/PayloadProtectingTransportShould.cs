@@ -65,7 +65,7 @@ public sealed class PayloadProtectingTransportShould
 		var receiver = A.Fake<ITransportReceiver>();
 		var message = new TransportReceivedMessage
 		{
-			Id = "m-1",
+			DeliveryId = "m-1",
 			Body = "cba"u8.ToArray(),
 			Properties = new Dictionary<string, object>(StringComparer.Ordinal) { ["DispatchEncryption"] = "rev" },
 		};
@@ -92,10 +92,10 @@ public sealed class PayloadProtectingTransportShould
 		var throwing = A.Fake<ITransportPayloadProtector>();
 		_ = A.CallTo(() => throwing.UnprotectAsync(A<ReadOnlyMemory<byte>>._, A<string>._, A<string?>._, A<CancellationToken>._))
 			.ThrowsAsync(new System.Security.Cryptography.CryptographicException("the key was not found"));
-		var plain = new TransportReceivedMessage { Id = "m-plain", Body = "abc"u8.ToArray() };
+		var plain = new TransportReceivedMessage { DeliveryId = "m-plain", Body = "abc"u8.ToArray() };
 		var protectedMessage = new TransportReceivedMessage
 		{
-			Id = "m-2",
+			DeliveryId = "m-2",
 			Body = "cipher"u8.ToArray(),
 			Properties = new Dictionary<string, object>(StringComparer.Ordinal) { ["DispatchEncryption"] = "rev" },
 		};
@@ -107,10 +107,10 @@ public sealed class PayloadProtectingTransportShould
 
 		var received = await restoring.ReceiveAsync(2, CancellationToken.None);
 
-		var failed = received.Single(static m => m.Id == "m-2");
+		var failed = received.Single(static m => m.DeliveryId == "m-2");
 		failed.ProviderData.ShouldContainKey("transport.payload-restore-failed");
 		failed.ProviderData.ShouldNotContainKey("transport.payload-restored");
-		var untouched = received.Single(static m => m.Id == "m-plain");
+		var untouched = received.Single(static m => m.DeliveryId == "m-plain");
 		untouched.Body.ToArray().ShouldBe("abc"u8.ToArray());
 		untouched.ProviderData.ShouldBeEmpty("a message without the marker passes through unchanged");
 	}

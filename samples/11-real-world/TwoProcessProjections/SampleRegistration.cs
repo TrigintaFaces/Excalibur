@@ -107,6 +107,17 @@ internal static class SampleRegistration
 		_ = es.WithProjectionHealthChecks();
 
 		// ───── THE ONE DIFFERENCE BETWEEN THE TWO PROCESSES ─────
+		//
+		// THIS CHOICE GOVERNS INLINE PROJECTIONS TOO, not only the async worker below. Registering an
+		// .Inline() projection starts a background cursor in whichever host registers it, so two
+		// processes that register the same inline projections both advance the same rows. That stays
+		// SAFE -- the positioned write admits one fold per position -- but the loser's fold is
+		// discarded and recomputed, and the host that lost logs a contention warning.
+		//
+		// AddProjectionProcessor therefore stands an inline cursor DOWN, and EnableProjectionProcessing
+		// keeps it running, exactly as they do for the async worker. The split below is the whole
+		// mechanism for both modes. A host that calls NEITHER keeps its cursor, which is why the
+		// single-process quick start needs no call at all.
 		if (role == "jobs")
 		{
 			// The long-running service owns the background poller. One host, one work set, one

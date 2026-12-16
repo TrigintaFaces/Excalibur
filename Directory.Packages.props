@@ -24,9 +24,34 @@
 		     house number would have looked right and changed nothing. 10.0.15 is not flagged.
 		     NU1902 is an error here, so leaving it unpinned does not merely warn: the restore failure
 		     aborts a whole solution build before any test project compiles, which reports NuGet errors
-		     and zero C# errors while test code genuinely does not compile. -->
-		<PackageVersion Include="System.Formats.Cbor" Version="10.0.15" />
-		<PackageVersion Include="System.Text.Json" Version="10.0.13" />
+		     and zero C# errors while test code genuinely does not compile.
+
+		     UPDATED 2026-12-10, 10.0.15 to 10.0.16: a newer advisory (CVE-2026-128145, High, CVSS 7.5)
+		     covers 10.0.15 as well, and its description names crafted JSON OR CBOR input as the attack.
+		     10.0.16 is the fix. The reasoning above is unchanged and is why this pin exists at all; only
+		     the number moved. Two sibling servicing packages are pinned to 10.0.16 for the same advisory,
+		     System.Text.Json and Microsoft.Bcl.Cryptography, so the three now agree rather than this one
+		     being ahead. -->
+		<PackageVersion Include="System.Formats.Cbor" Version="10.0.16" />
+		<!-- 10.0.16, not 10.0.13: CVE-2026-128145 (High, CVSS 7.5) affects System.Text.Json 10.0.0
+		     through 10.0.15, where crafted JSON or CBOR input consumes excessive CPU and gives an
+		     unauthenticated attacker a denial of service. 10.0.16 is the fix and is the highest version
+		     on the 10.0.x line.
+		     NOT 11.0.1, which is what the "dotnet list package" outdated report calls "latest": that is
+		     the .NET 11 line and taking it would be a TFM migration off net10.0, not a package update.
+		     That report gives only the single highest version, so for a repo pinned to a runtime major it
+		     names the upgrade you cannot take and hides the one you must. The authoritative source for
+		     "newest within my major" is the nuget.org flat-container version index for the package.
+		     (An XML comment cannot contain two consecutive hyphens, which is why the flag is spelled out
+		     in prose here. That rule broke this file once already.) -->
+		<PackageVersion Include="System.Text.Json" Version="10.0.16" />
+		<!-- Microsoft.Bcl.Cryptography is pinned here even though nothing in this repository references it
+		     directly. It arrives transitively at 10.0.2, which the same advisory that covers
+		     System.Text.Json below 10.0.16 also names as affected, and a fresh audit reports it as high
+		     severity. 10.0.16 is the fix and is the highest version on the 10.0.x line. Central package
+		     management applies this pin to the transitive reference because transitive pinning is enabled
+		     at the top of this file. -->
+		<PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 		<!-- The first-party AI function abstraction Excalibur.Dispatch.AgentTools binds to. The lowest line
 		     that carries every member the package uses; a consumer's higher version wins at restore, and a
 		     pin test compiles and runs the tool against the newest line too. Microsoft.Extensions.AI (the

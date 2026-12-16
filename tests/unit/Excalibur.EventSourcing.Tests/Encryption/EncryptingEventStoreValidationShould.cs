@@ -105,6 +105,86 @@ public sealed class EncryptingEventStoreValidationShould
         fixture.Event.Email.ShouldBe(SubjectEvent.Plaintext);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RejectDuplicateBatchIdentitiesBeforeEncryptingAnyEvent(bool transactional, bool sameInstance)
+    {
+        foreach (var mode in new[] { EncryptionMode.EncryptAndDecrypt, EncryptionMode.EncryptNewDecryptAll })
+        {
+            var fixture = new Fixture(mode);
+            var first = Encode(fixture.Event);
+            var second = sameInstance ? first : Encode(fixture.Event with { Email = "second@example.test" });
+            var error = await Should.ThrowAsync<ArgumentException>(() => fixture.AppendSerialized(
+                transactional, [first, second], CancellationToken.None));
+
+            error.ParamName.ShouldBe("events");
+            fixture.AssertUntouched();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EnumerateOnceAndEncryptCaseDistinctIdentities(bool transactional)
+    {
+        var fixture = new Fixture(EncryptionMode.EncryptAndDecrypt);
+        var first = Encode(fixture.Event);
+        var second = Encode(fixture.Event with { EventId = "EVENT" });
+        var enumerations = 0;
+        using var cancellation = new CancellationTokenSource();
+
+        IEnumerable<EventData> Events()
+        {
+            enumerations++;
+            enumerations.ShouldBe(1);
+            yield return first;
+            yield return second;
+        }
+
+        await fixture.AppendSerialized(transactional, Events(), cancellation.Token);
+
+        enumerations.ShouldBe(1);
+        Fake.GetCalls(fixture.FieldEncryptor).Count(call => call.Method.Name == "EncryptAsync").ShouldBe(2);
+        var target = transactional ? (object)fixture.Transactional : fixture.Inner;
+        var append = Fake.GetCalls(target).Single(call => call.Method.Name.StartsWith("Append", StringComparison.Ordinal));
+        var written = ((IEnumerable<EventData>)append.Arguments[2]!).ToArray();
+        written.Select(item => item.EventId).ShouldBe(new[] { first.EventId, second.EventId });
+        foreach (var item in written)
+        {
+            Fixture.Serializer.DeserializeEvent(item.Data.ToArray(), typeof(SubjectEvent)).ShouldBeOfType<SubjectEvent>()
+                .Email.ShouldNotBe(SubjectEvent.Plaintext);
+        }
+        append.Arguments[transactional ? 5 : 4].ShouldBe(cancellation.Token);
+        fixture.Event.Email.ShouldBe(SubjectEvent.Plaintext);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StopBeforeEncryptionWhenProducerCancels(bool transactional)
+    {
+        var fixture = new Fixture(EncryptionMode.EncryptAndDecrypt);
+        using var cancellation = new CancellationTokenSource();
+        IEnumerable<EventData> Events()
+        {
+            yield return Encode(fixture.Event);
+            cancellation.Cancel();
+        }
+
+        var error = await Should.ThrowAsync<OperationCanceledException>(() =>
+            fixture.AppendSerialized(transactional, Events(), cancellation.Token));
+
+        error.CancellationToken.ShouldBe(cancellation.Token);
+        fixture.AssertUntouched();
+    }
+
+    private static EventData Encode(SubjectEvent domainEvent) => new(
+        domainEvent.EventId, "Test.Validation.SubjectEvent", domainEvent.OccurredAt,
+        Fixture.Serializer.SerializeEvent(domainEvent), null);
+
     private sealed class Fixture
     {
         internal readonly IEventStore Inner = A.Fake<IEventStore>();
@@ -139,6 +219,20 @@ public sealed class EncryptingEventStoreValidationShould
             else
             {
                 await _decorator.AppendAsync(id, type, events.ToEventData(id, type), -1, cancellationToken);
+            }
+        }
+
+        internal async Task AppendSerialized(bool transactional, IEnumerable<EventData> events, CancellationToken cancellationToken)
+        {
+            if (transactional)
+            {
+                var capability = (ITransactionalEventStore)_decorator.GetService(typeof(ITransactionalEventStore))!;
+                await capability.AppendWithOutboxStagingAsync("aggregate", "Order", events, -1,
+                    static (_, _) => ValueTask.CompletedTask, cancellationToken);
+            }
+            else
+            {
+                await _decorator.AppendAsync("aggregate", "Order", events, -1, cancellationToken);
             }
         }
 

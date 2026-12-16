@@ -202,9 +202,9 @@ public static partial class BackgroundTaskRunner
 			}
 		}
 
-		static InFlightWork[] PendingWork() => InFlight.Values.Where(static work => !work.Task.IsCompleted).ToArray();
+		static InFlightWork[] PendingWork() => [.. InFlight.Values.Where(static work => !work.Task.IsCompleted)];
 
-		static Task[] Pending() => PendingWork().Select(static work => work.Task).ToArray();
+		static Task[] Pending() => [.. PendingWork().Select(static work => work.Task)];
 	}
 
 	private static void SignalShutdown(CancellationTokenSource? shutdown)

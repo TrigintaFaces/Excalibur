@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 
+using Excalibur.Domain.Model;
 using Excalibur.EventSourcing.Diagnostics;
 
 using Microsoft.Extensions.Logging;
@@ -75,6 +76,24 @@ public sealed partial class EventBatchMigrator : IEventBatchMigrator
 		// it rejects a value made only of whitespace, never one that merely ends in a space.
 		StreamIdentity.ThrowIfSurroundingWhitespace(plan.TargetAggregateId, nameof(plan));
 		StreamIdentity.ThrowIfSurroundingWhitespace(targetType, nameof(plan));
+
+		// A NEW category is held to the full addressability rule, not just to the padding rule above. The
+		// reasoning in the comment above is the author's and is correct; what it applied to the target was
+		// the weaker of the two rules this framework owns. A category reaches storage verbatim, so a
+		// target of "orders/2024" is refused by the attribute and refused by the repository, and was
+		// accepted here -- which made this operation the one public surface that could write a category
+		// nothing else in the framework would accept, and this is the operation consumers would use to
+		// REPAIR events sitting under such a category.
+		//
+		// ONLY WHEN A TARGET WAS ACTUALLY SUPPLIED. targetType falls back to the SOURCE category when the
+		// plan does not change it, and the source is deliberately not validated for the reason above: a
+		// category already in the consumer's store is not ours to invalidate, and refusing it would make
+		// the history this operation exists to move unmovable. Validating the fallback would therefore
+		// block the repair migration rather than enable it.
+		if (plan.TargetAggregateType is not null)
+		{
+			StreamNameAttribute.ThrowIfNotAddressable(plan.TargetAggregateType, nameof(plan));
+		}
 		if (string.Equals(plan.SourceAggregateId, plan.TargetAggregateId, StringComparison.Ordinal)
 			&& string.Equals(plan.AggregateType, targetType, StringComparison.Ordinal))
 		{

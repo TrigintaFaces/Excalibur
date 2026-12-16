@@ -18,7 +18,7 @@ namespace Excalibur.EventSourcing.Oracle;
 /// <typeparam name="TProjection">Read model type.</typeparam>
 /// <remarks>Provision its dedicated schema explicitly.</remarks>
 public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProjection>, ITransactionalProjectionStore<TProjection>, IPositionedProjectionStore<TProjection>,
-    IProjectionTenantBoundary, IProjectionDestinationIdentity, IProjectionSchemaProbe where TProjection : class
+    IProjectionDestinationIdentity, IProjectionSchemaProbe where TProjection : class
 {
     private readonly RelationalTransactionalProjectionStore<TProjection> _store;
     private readonly string _connectionString;
@@ -68,8 +68,38 @@ public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProje
             RelationalProjectionDialect.ForOracle(static error => error is OracleException { Number: 1 }));
     }
 
-    ProjectionTenantBoundary IProjectionTenantBoundary.Boundary => ProjectionTenantBoundary.Partition(TenantScope.Scoped(_tenantContext.TenantId).TenantId);
     string IProjectionDestinationIdentity.Identity => "oracle:" + _qualifiedTable;
+
+    /// <summary>
+    /// The tenant partition this store enforces, or <see langword="null"/> when no tenant is set and it
+    /// therefore cannot name one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>A CAPABILITY PROBE ANSWERS YES OR NO; IT DOES NOT RAISE.</b> This store used to declare the
+    /// boundary capability on the class and hand back itself, so the lookup succeeded and the throw
+    /// surfaced one frame later when the caller read the property — out of a contract that permits one
+    /// exception and names a null return as the way to decline. Answering through the capability lookup
+    /// instead, and no longer declaring the interface on the class, removes the throwing path rather than
+    /// guarding it: there is no longer a reference a caller could hold to reach it.
+    /// </para>
+    /// <para>
+    /// Returning null is how the absence is REPORTED, not how it is tolerated. The caller refuses on it,
+    /// with a diagnostic naming the contract to implement — which it could never reach while the
+    /// exception escaped first.
+    /// </para>
+    /// </remarks>
+    private ProjectionTenantBoundary? TenantBoundaryOrNull()
+    {
+        var tenantId = _tenantContext.TenantId;
+
+        // Partition, NOT TenantScope.Scoped. The old shape scoped first and so rejected the explicit
+        // untenanted sentinel with an ArgumentException, where the two other relational providers accepted
+        // it and declared an untenanted partition -- the same input, two answers, on a path a shipped
+        // ambient context reaches. Partition recognises the sentinel itself; only a genuinely absent
+        // tenant leaves nothing to name.
+        return string.IsNullOrWhiteSpace(tenantId) ? null : ProjectionTenantBoundary.Partition(tenantId);
+    }
 
     ProjectionSchemaRequirement IProjectionSchemaProbe.SchemaRequirement => new(
         _qualifiedTable,
@@ -147,6 +177,8 @@ public sealed class OracleProjectionStore<TProjection> : IProjectionStore<TProje
         {
             return null;
         }
+
+        if (serviceType == typeof(IProjectionTenantBoundary)) { return TenantBoundaryOrNull(); }
 
         return serviceType.IsInstanceOfType(this) ? this : ((IServiceProvider)_store).GetService(serviceType);
     }

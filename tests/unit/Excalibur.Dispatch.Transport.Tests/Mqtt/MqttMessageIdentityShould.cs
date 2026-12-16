@@ -123,8 +123,8 @@ public sealed class MqttMessageIdentityShould : IAsyncDisposable
 		var first = await DeliverAndReceiveAsync("first", producerId: "order-42", duplicate: false);
 		var redelivery = await DeliverAndReceiveAsync("redelivery", producerId: "order-42", duplicate: true);
 
-		first.Id.ShouldBe("order-42");
-		redelivery.Id.ShouldBe("order-42",
+		first.DeliveryId.ShouldBe("order-42");
+		redelivery.DeliveryId.ShouldBe("order-42",
 			"a QoS 1 redelivery carries the same user properties, so a consumer deduplicating on the "
 			+ "received message's Id must see the same value both times");
 		redelivery.DeliveryCount.ShouldBeNull("DUP says delivered before, not how often");
@@ -140,7 +140,7 @@ public sealed class MqttMessageIdentityShould : IAsyncDisposable
 
 		var received = await RaiseAndReceiveAsync(_published.ShouldHaveSingleItem(), "round-trip");
 
-		received.Id.ShouldBe("order-45", "the sender and the receiver must agree on the property that carries the id");
+		received.DeliveryId.ShouldBe("order-45", "the sender and the receiver must agree on the property that carries the id");
 	}
 
 	/// <summary>
@@ -153,7 +153,7 @@ public sealed class MqttMessageIdentityShould : IAsyncDisposable
 	{
 		var first = await DeliverAndReceiveAsync("first", producerId: "order-42", duplicate: false);
 		var second = await DeliverAndReceiveAsync("second", producerId: "order-42", duplicate: true);
-		first.Id.ShouldBe(second.Id, "the condition under test: both deliveries report one identity");
+		first.DeliveryId.ShouldBe(second.DeliveryId, "the condition under test: both deliveries report one identity");
 
 		await Receiver.AcknowledgeAsync(first, CancellationToken.None);
 		_acknowledged.ShouldBe(["first"], "acknowledging one delivery settled a different packet");
@@ -176,9 +176,9 @@ public sealed class MqttMessageIdentityShould : IAsyncDisposable
 		var first = await DeliverAndReceiveAsync("first", producerId, duplicate: false);
 		var second = await DeliverAndReceiveAsync("second", producerId, duplicate: false);
 
-		first.Id.ShouldNotBeNullOrWhiteSpace();
-		second.Id.ShouldNotBeNullOrWhiteSpace();
-		first.Id.ShouldNotBe(second.Id);
+		first.DeliveryId.ShouldNotBeNullOrWhiteSpace();
+		second.DeliveryId.ShouldNotBeNullOrWhiteSpace();
+		first.DeliveryId.ShouldNotBe(second.DeliveryId);
 
 		await Receiver.AcknowledgeAsync(second, CancellationToken.None);
 		_acknowledged.ShouldBe(["second"]);

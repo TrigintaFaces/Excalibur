@@ -59,7 +59,7 @@ internal sealed class TenantShardBindingCache : IDisposable, IAsyncDisposable
             if (_disposeTask is null)
             {
                 _disposed = true;
-                detached = _bindings.Values.ToArray();
+                detached = [.. _bindings.Values];
                 _bindings.Clear();
                 completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _disposeTask = completion.Task;

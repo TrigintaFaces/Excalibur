@@ -54,7 +54,7 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
         };
 
         var receiver = new DeadLetterTransportReceiver(inner, handler, "TestTransport", _meter);
-        var message = new TransportReceivedMessage { Id = "msg-1" };
+        var message = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
         await receiver.RejectAsync(message, "bad format", false, CancellationToken.None);
 
@@ -76,7 +76,7 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
         };
 
         var receiver = new DeadLetterTransportReceiver(inner, handler, "TestTransport");
-        var message = new TransportReceivedMessage { Id = "msg-1" };
+        var message = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
         await receiver.RejectAsync(message, "retry", true, CancellationToken.None);
 
@@ -130,17 +130,17 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
     {
         var records = new Dictionary<string, TransportReceivedMessage>();
         var inner = A.Fake<ITransportReceiver>();
-        var message = new TransportReceivedMessage { Id = "terminal-failure" };
+        var message = new TransportReceivedMessage { DeliveryId ="terminal-failure" };
         var terminalFailure = new InvalidOperationException("source rejection failed");
         A.CallTo(() => inner.RejectAsync(message, "poison", false, A<CancellationToken>._))
             .ReturnsLazily(() =>
             {
-                records[message.Id].ShouldBeSameAs(message);
+                records[message.DeliveryId].ShouldBeSameAs(message);
                 return Task.FromException(terminalFailure);
             });
         var receiver = new DeadLetterTransportReceiver(inner, (received, _, _) =>
         {
-            records.TryAdd(received.Id, received);
+            records.TryAdd(received.DeliveryId, received);
             return Task.CompletedTask;
         }, "TestTransport");
 
@@ -149,7 +149,7 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
 
         observed.ShouldBeSameAs(terminalFailure);
         records.Count.ShouldBe(1);
-        records[message.Id].ShouldBeSameAs(message);
+        records[message.DeliveryId].ShouldBeSameAs(message);
         A.CallTo(() => inner.RejectAsync(message, "poison", false, A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
@@ -160,12 +160,12 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var records = new Dictionary<string, TransportReceivedMessage>();
         var inner = A.Fake<ITransportReceiver>();
-        var message = new TransportReceivedMessage { Id = "quarantine-ordering" };
+        var message = new TransportReceivedMessage { DeliveryId ="quarantine-ordering" };
         var writeFailure = new InvalidOperationException("quarantine write failed");
         A.CallTo(() => inner.RejectAsync(message, "poison", false, A<CancellationToken>._))
             .ReturnsLazily(() =>
             {
-                records[message.Id].ShouldBeSameAs(message);
+                records[message.DeliveryId].ShouldBeSameAs(message);
                 return Task.CompletedTask;
             });
         var receiver = new DeadLetterTransportReceiver(inner, async (received, _, _) =>
@@ -177,7 +177,7 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
                 throw writeFailure;
             }
 
-            records.Add(received.Id, received);
+            records.Add(received.DeliveryId, received);
         }, "TestTransport");
         var operation = receiver.RejectAsync(message, "poison", false, CancellationToken.None);
         try
@@ -200,7 +200,7 @@ public sealed class DeadLetterTransportReceiverShould : IDisposable
             {
                 await operation.WaitAsync(TimeSpan.FromSeconds(5));
                 records.Count.ShouldBe(1);
-                records[message.Id].ShouldBeSameAs(message);
+                records[message.DeliveryId].ShouldBeSameAs(message);
                 A.CallTo(() => inner.RejectAsync(message, "poison", false, A<CancellationToken>._))
                     .MustHaveHappenedOnceExactly();
             }

@@ -59,7 +59,10 @@ not added.** The comparison is in the update's filter, so the
 server decides it in the same operation as the write: a filter that excludes a later stored key turns the
 upsert into an insert, the unique `(processor_id, namespace)` index rejects it as a duplicate key, and the
 store re-reads the key to tell a stale save from a first-write race (which still reports `Contended`).
-The typed `SavePositionAsync` does not throw on a refusal, because the stored position is already later.
+The typed `SavePositionAsync` does not throw on a refusal, because the stored position is already later —
+it RETURNS `RefusedAsStale`. The processor moves its confirmed position, which is the resume token the
+change stream is reopened from, only on `Advanced`: a refused or undecided save leaves the resume point
+where it was, so a reopen cannot skip past changes no stored checkpoint covers.
 
 The hex `_data` form is a key-string encoding whose byte order is event order; an ordinal string
 comparison is therefore the server's own order for MongoDB 4.2 and later.

@@ -8,6 +8,75 @@ description: Capture database changes as events with SQL Server CDC
 
 CDC captures row-level changes from your database and publishes them as events, enabling real-time data synchronization without modifying application code.
 
+## Run CDC alongside historical backfill
+
+SQL Server CDC and DataProcessing can share one persisted cutoff. Initialize it before either
+job starts, using a stable operation ID from configuration:
+
+```csharp
+using Excalibur.Cdc.SqlServer;
+using Excalibur.Data;
+using Excalibur.Data.DataProcessing;
+using Microsoft.Data.SqlClient;
+
+public static class CustomerHistory
+{
+    public static async Task StartAsync(Guid operationId, DateTimeOffset cutoffUtc, DateTimeOffset? fromUtc,
+        string sourceConnectionString, string stateConnectionString, DatabaseOptions databaseOptions,
+        IDataOrchestrationManager orchestration, CancellationToken cancellationToken)
+    {
+        var window = new BackfillWindow(operationId, cutoffUtc, fromUtc);
+        var coordinator = new SqlServerCdcCutoverCoordinator(
+            () => new SqlConnection(sourceConnectionString),
+            () => new SqlConnection(stateConnectionString));
+        var cutover = await coordinator.GetOrCreateAsync(
+            window, databaseOptions, TimeZoneInfo.Utc, cancellationToken);
+
+        // Set before building the CDC processor or starting the Quartz host.
+        databaseOptions.UseCutover(cutover);
+        await orchestration.AddDataTaskForRecordTypeAsync(
+            "CustomerHistory", cutover.Window, cancellationToken);
+    }
+}
+```
+
+Use `Excalibur.Data`, `Excalibur.Cdc.SqlServer`, and `Microsoft.Data.SqlClient` namespaces.
+For Quartz jobs, obtain each `databaseOptions` from the host's resolved
+`IOptions<CdcJobOptions>.Value.DatabaseConfigs` after configuration binding and before calling
+`StartAsync` or `RunAsync` on the host. Attach to those instances; a separate `DatabaseOptions`
+object does not configure the scheduled job. Finish initialization and enqueue before starting the host.
+Install `003_CreateCdcBackfillCutoverSchema.sql` in the state database and the DataProcessing
+backfill-window schema upgrade before deploying. The timezone argument describes SQL Server's
+commit clock; use UTC only for a source configured accordingly. Ambiguous local cutoffs are rejected.
+
+The historical fetcher receives the persisted window on every run. It selects
+`FromUtc <= sourceDate < CutoffUtc` (no lower bound when `FromUtc` is null), in descending
+`(sourceDate, uniqueKey)` order. CDC starts inclusively at the corresponding transaction position.
+An update committed after the cutoff still reaches CDC when the row was created years earlier.
+SQL Server commit time and a row's business date are different concepts. Coverage is the requested
+historical population plus subsequent commits; an arbitrary date column does not establish a complete
+database snapshot. Choose the historical predicate accordingly.
+
+Restart with the same operation ID, cutoff, source identity, capture set, and state database. The
+coordinator returns the stored initialization and rejects incompatible reuse. Each operation has an
+independent `backfill/{OperationId:N}` checkpoint and deduplication identity. Existing progress for
+that operation wins over its initial position; legacy checkpoints are not adopted. Keep the target
+and consumer semantics stable for that operation. Capture lag prevents initialization until capture
+reaches the cutoff; expired history or a capture created after the cutoff produces an error.
+
+Backfill uses consumer-defined `ExistsAsync`, optional `ExistsBatchAsync`, and an atomic
+`InsertIfMissingAsync`. Both live target rows and durable deletion markers count as covered. A batch
+probe saves round trips, but a CDC write can race after the probe: the final insert must still refuse to
+replace existing coverage. See [missing-only backfill](./data-processing.md#missing-only-backfill)
+for the consumer contract. The executable `samples/10-aot/CdcBackfillCutover` example exercises these
+paths against SQL Server. This does not change the NativeAOT support status of Quartz hosting.
+
+For SQL targets, use the [reusable SQL Server target helper](./data-processing.md#reusable-sql-server-target-helper)
+to share batch coverage, atomic missing-only inserts, and retained tombstone writes. Its startup
+validation checks the target's complete unique identity and supported schema. CDC updates remain
+application-owned and ordered; a delete uses `MarkDeletedAsync` instead of physically removing the
+coverage row. Resolve or retry an uncertain delete before applying a later event for that key.
+
 ## Before You Start
 
 - **.NET 10.0**
@@ -38,6 +107,7 @@ Apply the scripts to the target database **before starting the processor**:
 |---|---|---|
 | `001_CreateCdcStateSchema.sql` | `[Cdc].[CdcProcessingState]` | Always |
 | `002_CreateCdcIdempotencySchema.sql` | `[Cdc].[CdcProcessedEvents]` | Only with the SQL Server idempotency filter — see [Idempotency Filtering](#idempotency-filtering) |
+| `003_CreateCdcBackfillCutoverSchema.sql` | `dbo.CdcBackfillCutovers` | Only for a shared CDC/backfill cutoff |
 
 Both ship under `scripts/` in the NuGet package, so after a restore they are on disk at:
 
@@ -1060,6 +1130,8 @@ services.AddCdcProcessor(cdc =>
 The framework provides `ICdcStateStore` for checkpoint management. The state store tracks processing positions per database and capture instance:
 
 ```csharp
+using Excalibur.Dispatch;
+
 public class CdcManager
 {
     private readonly ICdcStateStore _stateStore;
@@ -1079,12 +1151,17 @@ public class CdcManager
 
     // ChangePosition is abstract: the provider supplies the concrete position, so pass it through
     // rather than assembling one from provider-specific fields.
-    public async Task UpdatePositionAsync(
+    //
+    // The save ANSWERS, and a store with a monotonic guard can decline. Test for Advanced by name,
+    // never by excluding the refusals: Unknown is the value a default produces, so excluding
+    // refusals would report a checkpoint that was never written as durable.
+    public async Task<bool> TryUpdatePositionAsync(
         string consumerId,
         ChangePosition position,
         CancellationToken ct)
     {
-        await _stateStore.SavePositionAsync(consumerId, position, ct);
+        var outcome = await _stateStore.SavePositionAsync(consumerId, position, ct);
+        return outcome == CdcPositionSaveOutcome.Advanced;
     }
 }
 ```
@@ -1238,7 +1315,7 @@ services.AddCdcProcessor(cdc =>
 
 **Delivery semantics are provider-specific — this page does not state one guarantee that holds for every CDC provider.** Several providers are **at-least-once**: an event may be replayed after a crash, restart, or stale position reset. **That is not true of all of them**, so treat "at-least-once" as a property of the provider you have chosen rather than of CDC in this framework, and do not assume exactly-once anywhere. **Make your handlers idempotent: that obligation is correct for every provider**, and it is the one thing to implement unconditionally. Where they are not naturally idempotent, enable an **idempotency filter** to deduplicate events before they reach your handler.
 
-**Replay is not the only failure mode, and an idempotency filter does not defend against the other one.** Reading pending changes is destructive in the in-memory provider, so changes handed to a handler that then throws are not seen again. On the DynamoDB and Firestore providers the batch path does not durably record its position — only their continuous and streaming paths do. **If delivery *completeness* matters to you, verify it against your source tables rather than against your own pipeline's counts**: a deduplicating filter and a dropped batch produce the same shortfall downstream, and the filter gives you a documented reason to expect it.
+**Replay is not the only failure mode, and an idempotency filter does not defend against the other one.** Reading pending changes is destructive in the in-memory provider, so changes handed to a handler that then throws are not seen again. On DynamoDB the batch path does not durably record its position — only its continuous and streaming paths do. Firestore refuses manual batches with `NotSupportedException`; use its continuous listener through `StartAsync`. That listener observes snapshots and does not guarantee every deletion, intermediate version, or change made while detached. **If delivery *completeness* matters to you, verify it against your source tables rather than against your own pipeline's counts**: a deduplicating filter and a dropped batch produce the same shortfall downstream, and the filter gives you a documented reason to expect it.
 
 When registered, the CDC processor checks each event's `(tableName, LSN, seqVal)` composite key before invoking the handler. Events that have already been processed are skipped automatically. This is an opt-in feature — when no filter is registered, all events are processed without deduplication.
 
@@ -1885,7 +1962,7 @@ public class CdcProcessorFunction
 | Cosmos DB | No | the stored position | Yes |
 | MongoDB | No, with one exception: an invalidation met before any change was handed to your handler | the stored position | Yes |
 | DynamoDB | No | the in-memory position within one process; the stored position after a restart | Yes |
-| Firestore | Not applicable | Not applicable | **No: `ProcessBatchAsync` throws `NotSupportedException` on Firestore. Firestore has no change log, and a manual batch over current documents cannot advance a checkpoint without skipping changes. Use the continuous path (`StartAsync`).** |
+| Firestore | Not applicable | Not applicable | **No: `ProcessBatchAsync` throws `NotSupportedException` before reading documents, invoking the handler, or accessing the checkpoint store. This provider supports the continuous snapshot listener (`StartAsync`), not manual batches.** |
 
 On Cosmos DB and MongoDB a host that does not confirm (because its own commit failed, say) gets the same changes
 again on its next call. On DynamoDB, within one process, the next batch moves on and a later confirm covers both
@@ -1901,6 +1978,15 @@ change, so it never names a change no handler saw — including after a handler 
 stays at the last change that succeeded. Under overlapping invocations two confirms may store positions
 out of order, which can re-deliver an already-handled change: duplication, not loss, and CDC handlers
 must be idempotent regardless.
+
+**On PostgreSQL, a confirm the checkpoint store refuses leaves the position where it was.** Confirming
+acknowledges the replication slot, which lets the server discard the write-ahead log behind it, so the
+processor acknowledges only when the save outcome establishes that the stored position covers the one you
+offered. If the save is contended or its result undecided, nothing is acknowledged, a warning is logged,
+and `GetCurrentPositionAsync` still reports the previous position — so a confirm-then-read sequence can
+report the older value, and you should treat that as "not yet checkpointed" rather than retry in a tight
+loop. The changes are redelivered. The cost of the refusal path is retained write-ahead log on the
+server, which is the safe direction: releasing it is what cannot be undone.
 
 **Using `StartAsync` instead?** Then the processor confirms for you and none of this applies.
 :::

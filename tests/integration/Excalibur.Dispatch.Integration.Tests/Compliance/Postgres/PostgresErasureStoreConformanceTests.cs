@@ -143,6 +143,29 @@ public sealed class PostgresErasureStoreConformanceTests : ErasureStoreConforman
 	[Fact]
 	public Task GetStatusAsync_NonExistent_ShouldReturnNull_Test() => GetStatusAsync_NonExistent_ShouldReturnNull();
 
+	/// <summary>
+	/// Wraps the kit's tenant-partition round-trip arm. Real Postgres is the point here: the partition is
+	/// a column round-trip, so an in-memory pass says nothing about whether the provider persists it.
+	/// </summary>
+	[Fact]
+	public Task SaveRequestAsync_ShouldRoundTripTheTenantPartitionUnchanged_Test() =>
+		SaveRequestAsync_ShouldRoundTripTheTenantPartitionUnchanged();
+
+	/// <summary>
+	/// Wraps the kit's arm binding that a store refuses a request naming an unresolved tenant.
+	/// </summary>
+	[Fact]
+	public Task SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve_Test() =>
+		SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve();
+
+	/// <summary>
+	/// Wraps the kit's arm rejecting a constant partition, against real Postgres where the partition is a
+	/// persisted column.
+	/// </summary>
+	[Fact]
+	public Task SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner_Test() =>
+		SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner();
+
 	[Fact]
 	public Task UpdateStatusAsync_ShouldUpdateStatus_Test() => UpdateStatusAsync_ShouldUpdateStatus();
 
@@ -151,8 +174,8 @@ public sealed class PostgresErasureStoreConformanceTests : ErasureStoreConforman
 		ClaimForExecutionAsync_ShouldSetExecutedAt();
 
 	[Fact]
-	public Task UpdateStatusAsync_NonExistent_ShouldReturnFalse_Test() =>
-		UpdateStatusAsync_NonExistent_ShouldReturnFalse();
+	public Task UpdateStatusAsync_NonExistent_ShouldReportNotFound_Test() =>
+		UpdateStatusAsync_NonExistent_ShouldReportNotFound();
 
 	[Fact]
 	public Task RecordCompletionAsync_PresentingASupersededClaim_ShouldBeRefused_Test() =>
@@ -364,6 +387,14 @@ public sealed class PostgresErasureStoreConformanceTests : ErasureStoreConforman
 	[Fact]
 	public Task ListRequestsAsync_WithDateRange_ShouldFilterByDates_Test() =>
 		ListRequestsAsync_WithDateRange_ShouldFilterByDates();
+
+	[Fact]
+	public Task ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet_Test() =>
+		ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet();
+
+	[Fact]
+	public Task RecordCompletionAsync_AfterAMidRunLegalHold_ShouldReportTheRequestLeftTheRun_Test() =>
+		RecordCompletionAsync_AfterAMidRunLegalHold_ShouldReportTheRequestLeftTheRun();
 
 	#endregion Query
 

@@ -4,7 +4,7 @@ Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore
 Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.ClearStateAsync(string! processorId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.GetAllStatesAsync(string! processorId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Cdc.MongoDB.MongoDbCdcStateEntry!>!>!
 Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.GetLastPositionAsync(string! processorId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.MongoDB.MongoDbCdcPosition>!
-Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
 Excalibur.Cdc.MongoDB.IMongoDbCdcStateStore.SaveStateAsync(Excalibur.Cdc.MongoDB.MongoDbCdcStateEntry! entry, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.MongoDB.MongoDbArrayTruncation
 Excalibur.Cdc.MongoDB.MongoDbArrayTruncation.Field.get -> string!
@@ -79,7 +79,7 @@ Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.DisposeAsync() -> System.Threading.Ta
 Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.GetAllStatesAsync(string! processorId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Excalibur.Cdc.MongoDB.MongoDbCdcStateEntry!>!>!
 Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.GetLastPositionAsync(string! processorId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Cdc.MongoDB.MongoDbCdcPosition>!
 Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.MongoDbCdcStateStore(MongoDB.Driver.IMongoClient! client, Microsoft.Extensions.Options.IOptions<Excalibur.Cdc.MongoDB.MongoDbCdcStateStoreOptions!>! options) -> void
-Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.SavePositionAsync(string! processorId, Excalibur.Cdc.MongoDB.MongoDbCdcPosition position, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.CdcPositionSaveOutcome>!
 Excalibur.Cdc.MongoDB.MongoDbCdcStateStore.SaveStateAsync(Excalibur.Cdc.MongoDB.MongoDbCdcStateEntry! entry, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Cdc.MongoDB.MongoDbCdcStateStoreOptions
 Excalibur.Cdc.MongoDB.MongoDbCdcStateStoreOptions.CollectionName.get -> string!

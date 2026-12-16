@@ -58,7 +58,7 @@ public sealed class ErasedEventReplayShould
 {
 	private const string AggregateTypeName = "ErasedReplayAggregate";
 
-	[MessageName("ErasedReplayAggregate")]
+	[StreamName("ErasedReplayAggregate")]
 	internal sealed class ErasedReplayAggregate : AggregateRoot
 	{
 		public ErasedReplayAggregate() { }

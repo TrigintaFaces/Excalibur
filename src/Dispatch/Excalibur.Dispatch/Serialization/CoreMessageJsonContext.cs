@@ -42,6 +42,14 @@ namespace Excalibur.Dispatch.Serialization;
 [JsonSerializable(typeof(byte[]))]
 [JsonSerializable(typeof(DateTimeOffset))]
 [JsonSerializable(typeof(Guid))]
+
+// Uri was previously resolvable through this codec only because the CloudEvents source-generated context
+// was composed into the same chain and declares it for the source and dataschema attributes. Moving the
+// CloudEvents encoding to its own package would therefore have taken Uri serialization away from a
+// consumer who never mentions CloudEvents -- a second breaking change, incidental to the first. It is
+// declared here instead: Uri is a BCL type, it generates without a dependency on anything, and keeping it
+// means the only behaviour that changed is where the CloudEvents types live.
+[JsonSerializable(typeof(Uri))]
 internal partial class CoreMessageJsonContext : JsonSerializerContext
 {
 	// ONE context, ONE option set. This type used to carry a second instance built from a private

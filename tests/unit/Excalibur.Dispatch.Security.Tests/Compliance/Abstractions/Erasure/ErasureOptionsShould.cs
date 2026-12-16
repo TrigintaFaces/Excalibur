@@ -19,7 +19,7 @@ public sealed class ErasureOptionsShould
         options.DefaultGracePeriod.ShouldBe(TimeSpan.FromHours(72));
         options.MinimumGracePeriod.ShouldBe(TimeSpan.FromHours(1));
         options.MaximumGracePeriod.ShouldBe(TimeSpan.FromDays(30));
-        options.EnableAutoDiscovery.ShouldBeTrue();
+        options.EnableDataInventoryLookup.ShouldBeTrue();
         options.VerificationMethods.ShouldBe(VerificationMethod.AuditLog | VerificationMethod.KeyManagementSystem);
         options.Retention.CertificateRetentionPeriod.ShouldBe(TimeSpan.FromDays(365 * 7));
         options.Execution.BatchSize.ShouldBe(100);

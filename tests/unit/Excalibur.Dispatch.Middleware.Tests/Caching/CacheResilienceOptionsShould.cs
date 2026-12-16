@@ -31,13 +31,10 @@ public sealed class CacheResilienceOptionsShould : UnitTestBase
 		// Arrange & Act
 		var options = new CacheCircuitBreakerOptions();
 
-		// Assert
+		// Assert -- Enabled is the only member the framework reads, so it is the only default worth
+		// asserting. The five tuning properties that used to be checked here were removed: nothing acted
+		// on them, so their "defaults" described no behaviour.
 		options.Enabled.ShouldBeTrue();
-		options.FailureThreshold.ShouldBe(5);
-		options.FailureWindow.ShouldBe(TimeSpan.FromMinutes(1));
-		options.BreakDuration.ShouldBe(TimeSpan.FromSeconds(30));
-		options.HalfOpenTestLimit.ShouldBe(3);
-		options.HalfOpenSuccessThreshold.ShouldBe(2);
 	}
 
 	[Fact]
@@ -72,26 +69,15 @@ public sealed class CacheResilienceOptionsShould : UnitTestBase
 	}
 
 	[Fact]
-	public void CircuitBreaker_CanBeConfigured()
+	public void CircuitBreaker_CanBeDisabled()
 	{
-		// Arrange
-		var options = new CacheCircuitBreakerOptions
-		{
-			Enabled = false,
-			FailureThreshold = 10,
-			FailureWindow = TimeSpan.FromMinutes(5),
-			BreakDuration = TimeSpan.FromMinutes(1),
-			HalfOpenTestLimit = 5,
-			HalfOpenSuccessThreshold = 3,
-		};
+		// Arrange -- Enabled is the only member the framework reads; the five tuning properties this arm
+		// used to set were removed because nothing acted on them. Tuning is configured on the core
+		// CircuitBreakerOptions that the injected ICircuitBreakerPolicy is actually built from.
+		var options = new CacheCircuitBreakerOptions { Enabled = false };
 
 		// Assert
 		options.Enabled.ShouldBeFalse();
-		options.FailureThreshold.ShouldBe(10);
-		options.FailureWindow.ShouldBe(TimeSpan.FromMinutes(5));
-		options.BreakDuration.ShouldBe(TimeSpan.FromMinutes(1));
-		options.HalfOpenTestLimit.ShouldBe(5);
-		options.HalfOpenSuccessThreshold.ShouldBe(3);
 	}
 
 	[Fact]

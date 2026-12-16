@@ -259,7 +259,16 @@ internal static class EventSourcingEventId
 	/// <summary>The async projection host is running but another instance holds leadership.</summary>
 	public const int AsyncProjectionStandby = 113208;
 
-	/// <summary>Two readers are processing one subscription; the contested span may be applied twice.</summary>
+	/// <summary>
+	/// Two writers are advancing one projection; the losing fold is discarded and recomputed on
+	/// redelivery.
+	/// </summary>
+	/// <remarks>
+	/// This id was reserved and left unused, and its summary read "the contested span may be applied
+	/// twice". That was true of an unpositioned write and is false of a positioned one: the store's
+	/// compare-and-set admits exactly one fold per position, so the contested span is applied once and
+	/// the loser is refused outright. The corrected sense is what the event now reports.
+	/// </remarks>
 	public const int AsyncProjectionContested = 113209;
 
 	// 113210 is RETIRED and deliberately not reused. It reported that the global stream head could not

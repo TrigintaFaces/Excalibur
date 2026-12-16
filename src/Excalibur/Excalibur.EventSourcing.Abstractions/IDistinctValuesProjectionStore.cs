@@ -10,10 +10,15 @@ namespace Excalibur.EventSourcing;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Providers implement this interface to offer native distinct value extraction
-/// (e.g., <c>SELECT DISTINCT</c> in SQL, aggregation pipeline in MongoDB,
-/// terms aggregation in Elasticsearch). This avoids the default fallback which
-/// loads all matching projections into memory.
+/// A store MAY implement this interface to offer native distinct-value extraction
+/// (<c>SELECT DISTINCT</c> in SQL, an aggregation pipeline in MongoDB, a terms aggregation in a
+/// search engine), avoiding the fallback below. No in-box store implements it today, so unless you
+/// supply your own, expect the fallback.
+/// </para>
+/// <para>
+/// THE FALLBACK LOADS EVERY MATCHING PROJECTION INTO MEMORY, so its cost grows with the number of
+/// rows the filters admit, not with the number of distinct values returned. On a large projection
+/// set, scope the call with filters or maintain the distinct set yourself.
 /// </para>
 /// <para>
 /// Consumers use the extension method <see cref="ProjectionStoreExtensions.DistinctValuesAsync{TProjection}"/>

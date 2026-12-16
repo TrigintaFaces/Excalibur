@@ -50,6 +50,16 @@ namespace Excalibur.Compliance.Erasure;
 /// either scope-validation setting — so it costs a host nothing at run time and nothing at startup
 /// beyond two dictionary lookups.
 /// </para>
+/// <para>
+/// <b>REGISTRATION ALONE IS NOT THE PROPERTY, and reading it alone made this check unable to fail for
+/// the configuration it exists to refuse.</b> The scheduler's <c>ExecuteAsync</c> returns at its first
+/// statement when <see cref="ErasureSchedulerOptions.Enabled"/> is false, before the advance runs, so a
+/// host that registers the scheduler and disables it reaches exactly the state described above —
+/// a record present, readable and empty forever — while a registration probe reports success. The
+/// effective check therefore reads that flag as well. Options are singletons, so this resolves no
+/// scoped service and roots no captive; the constraint in the paragraph above is about not resolving the
+/// probed service, not about reading configuration.
+/// </para>
 /// </remarks>
 internal sealed class ErasureRetentionAdvanceWiringValidator : IValidateOptions<AggregateRetentionOptions>
 {
@@ -97,10 +107,37 @@ internal sealed class ErasureRetentionAdvanceWiringValidator : IValidateOptions<
 			return ValidateOptionsResult.Success;
 		}
 
-		// The scheduler's poll is the only thing that advances the record.
+		// The scheduler's poll is the only thing that advances the record -- but only while the scheduler
+		// actually polls. REGISTRATION IS NOT THE PROPERTY: ErasureSchedulerBackgroundService.ExecuteAsync
+		// returns at its first statement when Enabled is false, before the advance, so a registered-and-
+		// disabled scheduler satisfies a registration probe and publishes nothing. That is the exact state
+		// this validator's own failure message describes, reached by a configuration it used to pass.
+		//
+		// Reading the options here does not breach the no-resolve constraint stated above, which is about
+		// not resolving the probed SERVICE: IOptions<T> is a singleton, so this roots no captive and
+		// throws under neither scope-validation setting.
 		if (isService.IsService(typeof(ErasureSchedulerBackgroundService)))
 		{
-			return ValidateOptionsResult.Success;
+			var scheduler = _services.GetService<IOptions<ErasureSchedulerOptions>>();
+			if (scheduler?.Value.Enabled != false)
+			{
+				return ValidateOptionsResult.Success;
+			}
+
+			return ValidateOptionsResult.Fail(
+				"This host declares "
+				+ options.Aggregates.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)
+				+ " aggregate retention(s) and registers a deployment-wide retention record, and the "
+				+ "erasure scheduler is registered but DISABLED ("
+				+ nameof(ErasureSchedulerOptions) + "." + nameof(ErasureSchedulerOptions.Enabled)
+				+ " is false), so nothing will ever write this instance's declarations into that record. "
+				+ "The record stays empty and every destruction is checked against nothing. A key "
+				+ "covering data this deployment is legally obliged to keep would be destroyed "
+				+ "irreversibly, on every erasure, while the erasure record attests the request was "
+				+ "discharged. The scheduler's poll is what advances the record, and a disabled scheduler "
+				+ "does not poll. Either enable it, or do not declare retentions against a shared record: "
+				+ "use a deployment-local erasure store that registers no record, where there is no other "
+				+ "instance to be stale against.");
 		}
 
 		return ValidateOptionsResult.Fail(

@@ -26,6 +26,7 @@ public sealed class BenchmarkValidationLifecycleShould
     [InlineData(4, 1)]
     public void FailTheActualRunnerWhenIterationCleanupFails(int failOnCleanup, int expectedExitCode)
     {
+        BenchmarkBuild.RequireOptimizedTestAssembly();
         LifecycleBenchmark.FailOnCleanup = failOnCleanup;
         LifecycleBenchmark.CleanupCalls = 0;
         var artifacts = Path.Combine(Path.GetTempPath(), "es15-bdn", Guid.NewGuid().ToString("N"));

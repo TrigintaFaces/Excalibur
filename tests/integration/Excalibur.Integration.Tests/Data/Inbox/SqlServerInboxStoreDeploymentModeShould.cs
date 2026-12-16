@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Globalization;
+
 using Excalibur.Dispatch;
 using Excalibur.Inbox;
 using Excalibur.Inbox.SqlServer;
@@ -10,6 +12,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 using Shouldly;
+
+using Tests.Shared.Helpers;
 
 using Xunit;
 
@@ -61,7 +65,8 @@ public sealed class SqlServerInboxStoreDeploymentModeShould : IClassFixture<SqlS
         "ProcessedAt DATETIMEOFFSET NULL, Status INT NOT NULL DEFAULT 0, " +
         "RetryCount INT NOT NULL DEFAULT 0, LastError NVARCHAR(MAX) NULL, " +
         "LastAttemptAt DATETIMEOFFSET NULL, NextAttemptAt DATETIMEOFFSET NULL, " +
-        "LeaseExpiresAtUtc DATETIMEOFFSET NULL, CorrelationId NVARCHAR(255) NULL, " +
+        "RecoveryDisposition INT NOT NULL DEFAULT 0, " +
+        "LeaseToken VARCHAR(32) COLLATE Latin1_General_BIN2 NULL, LeaseExpiresAtUtc DATETIMEOFFSET NULL, CorrelationId NVARCHAR(255) NULL, " +
         "Source NVARCHAR(255) NULL";
 
     private readonly SqlServerInboxStoreContainerFixture _fixture;
@@ -207,6 +212,114 @@ public sealed class SqlServerInboxStoreDeploymentModeShould : IClassFixture<SqlS
 
     // Mode is RequireTenant (the only mode input); emission is driven by the fixture's actual schema (pair vs
     // triple), read at first op. tenantContext supplies the tenant VALUE for the MT isolation arms.
+    [Fact]
+    [Trait("Pattern", "Inbox")]
+    public async Task Reject_A_Schema_Without_The_Ownership_Identity_Column()
+    {
+        var table = await NewPairTableAsync().ConfigureAwait(false);
+        await ExecuteAsync($"ALTER TABLE [{SchemaName}].[{table}] DROP COLUMN LeaseToken").ConfigureAwait(false);
+        var store = CreateStore(table, requireTenant: false);
+        var error = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await store.ValidateSchemaAsync(CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+        error.Message.ShouldContain("002_AddLeaseToken.sql");
+    }
+
+    [Fact]
+    [Trait("Pattern", "Inbox")]
+    public async Task Reject_A_Schema_Without_The_Recovery_Disposition_Column()
+    {
+        var table = await NewPairTableAsync(includeRecoveryDisposition: false).ConfigureAwait(false);
+        var store = CreateStore(table, requireTenant: false);
+        var error = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await store.ValidateSchemaAsync(CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+        error.Message.ShouldContain("003_AddRecoveryDisposition.sql");
+    }
+
+    [Fact]
+    [Trait("Pattern", "Inbox")]
+    public async Task Upgrade_Legacy_Recovery_And_Preserve_Acknowledgement_When_Migration_Replays()
+    {
+        var table = await NewPairTableAsync(includeRecoveryDisposition: false).ConfigureAwait(false);
+        await ExecuteAsync($"ALTER TABLE [{SchemaName}].[{table}] DROP COLUMN LeaseToken").ConfigureAwait(false);
+        await ExecuteAsync(
+            $"INSERT INTO [{SchemaName}].[{table}] (MessageId, HandlerType, MessageType, Payload, Metadata, ReceivedAt, Status, RetryCount, LastError, LastAttemptAt) " +
+            "VALUES ('legacy-recovery', 'TestHandler', 'LegacyMessage', 0x0102FF, N'{\"seed\":\"kept\"}', " +
+            "CAST('2020-01-02T03:04:05+00:00' AS DATETIMEOFFSET), 3, 7, N'legacy-failure', NULL)").ConfigureAwait(false);
+
+        await using (var connection = _fixture.CreateConnection())
+        {
+            await connection.OpenAsync().ConfigureAwait(false);
+            await using var read = connection.CreateCommand();
+            read.CommandText =
+                $"SELECT COUNT(*) FROM [{SchemaName}].[{table}] WHERE MessageId = 'legacy-recovery' AND HandlerType = 'TestHandler' " +
+                "AND Status = 3 AND RetryCount = 7 AND LastAttemptAt IS NULL AND Payload = 0x0102FF " +
+                "AND Metadata = N'{\"seed\":\"kept\"}' AND ReceivedAt = CAST('2020-01-02T03:04:05+00:00' AS DATETIMEOFFSET)";
+            Convert.ToInt32(await read.ExecuteScalarAsync().ConfigureAwait(false), CultureInfo.InvariantCulture)
+                .ShouldBe(1, "the legacy row must exist with its fixed payload, count, reception time and null last-attempt time before upgrading");
+        }
+
+        string[] ReadMigration(string name) =>
+            [.. ShippedSchemaScript.ReadSqlCmdBatches("src/Excalibur/Excalibur.Inbox.SqlServer/Scripts/" + name)
+                .Select(sql => sql.Replace("dbo.inbox_messages", $"{SchemaName}.{table}", StringComparison.Ordinal)
+                    .Replace("[dbo].[inbox_messages]", $"[{SchemaName}].[{table}]", StringComparison.Ordinal)
+                    .Replace("DF_Inbox_RecoveryDisposition", $"DF_{table}_Recovery", StringComparison.Ordinal))];
+
+        var ownershipMigration = ReadMigration("002_AddLeaseToken.sql");
+        var recoveryMigration = ReadMigration("003_AddRecoveryDisposition.sql");
+        foreach (var sql in ownershipMigration.Concat(recoveryMigration))
+        {
+            await ExecuteAsync(sql).ConfigureAwait(false);
+        }
+
+        var store = CreateStore(table, requireTenant: false);
+        await store.ValidateSchemaAsync(CancellationToken.None).ConfigureAwait(false);
+        var upgraded = (await store.GetEntryAsync("legacy-recovery", HandlerType, CancellationToken.None)
+            .ConfigureAwait(false)).ShouldNotBeNull();
+        upgraded.MessageType.ShouldBe("LegacyMessage");
+        upgraded.Status.ShouldBe(InboxStatus.Failed);
+        upgraded.RecoveryDisposition.ShouldBe(InboxRecoveryDisposition.None);
+        upgraded.RetryCount.ShouldBe(7);
+        upgraded.LastAttemptAt.ShouldBeNull();
+        upgraded.LastError.ShouldBe("legacy-failure");
+        upgraded.ReceivedAt.ShouldBe(new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        upgraded.Payload.ShouldBe(new byte[] { 1, 2, 255 });
+        upgraded.Metadata["seed"].ShouldBeOfType<System.Text.Json.JsonElement>().GetString().ShouldBe("kept");
+        var olderThan = new DateTimeOffset(2021, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var recovery = await store.GetAllTenantsRecoveryEntriesAsync(olderThan, 10, CancellationToken.None).ConfigureAwait(false);
+        recovery.ShouldContain(entry => entry.MessageId == upgraded.MessageId && entry.HandlerType == HandlerType);
+
+        // This isolated table has no competing lifecycle writer; admin finalization's exclusion precondition holds.
+        (await store.RecordRecoveryDispositionAsync(
+            KeyedTenantPartition.FromStoredValue(upgraded.TenantId), upgraded.MessageId, HandlerType, 7,
+            InboxRecoveryDisposition.DeadLetterAcknowledged, recordFailure: false, "acknowledged", CancellationToken.None)
+            .ConfigureAwait(false)).ShouldBeTrue();
+
+        foreach (var sql in recoveryMigration)
+        {
+            await ExecuteAsync(sql).ConfigureAwait(false);
+        }
+
+        var replayed = (await store.GetEntryAsync(upgraded.MessageId, HandlerType, CancellationToken.None)
+            .ConfigureAwait(false)).ShouldNotBeNull();
+        replayed.RecoveryDisposition.ShouldBe(InboxRecoveryDisposition.DeadLetterAcknowledged);
+        replayed.Status.ShouldBe(InboxStatus.Failed);
+        replayed.RetryCount.ShouldBe(7);
+        replayed.LastAttemptAt.ShouldBeNull();
+        replayed.LastError.ShouldBe("acknowledged");
+        replayed.ReceivedAt.ShouldBe(upgraded.ReceivedAt);
+        replayed.Payload.ShouldBe(upgraded.Payload);
+        replayed.Metadata["seed"].ShouldBeOfType<System.Text.Json.JsonElement>().GetString().ShouldBe("kept");
+        (await store.GetAllTenantsRecoveryEntriesAsync(olderThan, 10, CancellationToken.None).ConfigureAwait(false))
+            .ShouldBeEmpty();
+
+        var fresh = await store.CreateEntryAsync(
+            "fresh-recovery", HandlerType, "NewMessage", [4, 5], new Dictionary<string, object>(), CancellationToken.None)
+            .ConfigureAwait(false);
+        fresh.RecoveryDisposition.ShouldBe(InboxRecoveryDisposition.None);
+        (await store.GetEntryAsync(fresh.MessageId, HandlerType, CancellationToken.None).ConfigureAwait(false))
+            .ShouldNotBeNull().RecoveryDisposition.ShouldBe(InboxRecoveryDisposition.None);
+    }
+
     private SqlServerInboxStore CreateStore(string tableName, bool requireTenant, ITenantContext? tenantContext = null)
     {
         _fixture.DockerAvailable.ShouldBeTrue(
@@ -229,11 +342,14 @@ public sealed class SqlServerInboxStoreDeploymentModeShould : IClassFixture<SqlS
     }
 
     // Non-MT (single-tenant) shipped shape: pair PK, NO TenantId column. Mirrors 001_CreateInboxSchema.sql.
-    private async Task<string> NewPairTableAsync()
+    private async Task<string> NewPairTableAsync(bool includeRecoveryDisposition = true)
     {
         var table = "inbox_pair_" + Guid.NewGuid().ToString("N");
+        var columns = includeRecoveryDisposition
+            ? SharedColumns
+            : SharedColumns.Replace("RecoveryDisposition INT NOT NULL DEFAULT 0, ", string.Empty, StringComparison.Ordinal);
         await ExecuteAsync(
-            $"CREATE TABLE [{SchemaName}].[{table}] ({SharedColumns}, " +
+            $"CREATE TABLE [{SchemaName}].[{table}] ({columns}, " +
             $"CONSTRAINT [PK_{table}] PRIMARY KEY (MessageId, HandlerType));").ConfigureAwait(false);
         return table;
     }

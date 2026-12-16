@@ -25,6 +25,18 @@ namespace Excalibur.Data.Tests.DataProcessing;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class DataTaskEnqueueShould : UnitTestBase
 {
+    [Fact]
+    public async Task ReturnStableBackfillIdentityForRetriesAndDifferentIdentitiesForDifferentProcessors()
+    {
+        var window = new BackfillWindow(Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var manager = CreateManager(new CountingDbConnection(affectedRows: 0), new DataProcessingOptions());
+        var first = await manager.AddDataTaskForRecordTypeAsync("Orders", window, CancellationToken.None);
+        var repeated = await manager.AddDataTaskForRecordTypeAsync("Orders", window, CancellationToken.None);
+        var other = await manager.AddDataTaskForRecordTypeAsync("Customers", window, CancellationToken.None);
+        repeated.ShouldBe(first);
+        other.ShouldNotBe(first);
+    }
+
 	[Fact]
 	public async Task WriteToTheConfiguredSchemaQualifiedTable()
 	{

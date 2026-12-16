@@ -219,7 +219,6 @@ public static class DispatchBuilderExtensions
 	/// </para>
 	/// </remarks>
 	[RequiresUnreferencedCode("Scans the entry assembly for handler types, which trimming may remove. Name your handlers -- with the source-generated registration for an ahead-of-time compatible composition -- instead.")]
-	[RequiresDynamicCode("Scans the entry assembly for handler types and constructs typed invokers at runtime. Name your handlers -- with the source-generated registration for an ahead-of-time compatible composition -- instead.")]
 	public static IDispatchBuilder AddHandlersFromEntryAssembly(this IDispatchBuilder builder)
 	{
 		ArgumentNullException.ThrowIfNull(builder);

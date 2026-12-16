@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Transactions;
 
 using Excalibur.Application.Requests;
 using Excalibur.Application.Requests.Commands;
@@ -173,39 +172,12 @@ public sealed class CommandBaseShould : UnitTestBase
 
 	#endregion
 
-	#region Transaction Properties Tests
-
-	[Fact]
-	public void TransactionBehavior_DefaultsToRequired()
-	{
-		// Arrange
-		var command = new TestCommand(Guid.NewGuid());
-
-		// Act & Assert
-		command.TransactionBehavior.ShouldBe(TransactionScopeOption.Required);
-	}
-
-	[Fact]
-	public void TransactionIsolation_DefaultsToReadCommitted()
-	{
-		// Arrange
-		var command = new TestCommand(Guid.NewGuid());
-
-		// Act & Assert
-		command.TransactionIsolation.ShouldBe(IsolationLevel.ReadCommitted);
-	}
-
-	[Fact]
-	public void TransactionTimeout_DefaultsToOneMinute()
-	{
-		// Arrange
-		var command = new TestCommand(Guid.NewGuid());
-
-		// Act & Assert
-		command.TransactionTimeout.ShouldBe(TimeSpan.FromMinutes(1));
-	}
-
-	#endregion
+	// REMOVED: three arms asserting CommandBase.TransactionBehavior / TransactionIsolation /
+	// TransactionTimeout defaults. Those properties were public surface that NOTHING in the framework
+	// read -- a consumer could set an isolation level on their command and no transaction honoured it.
+	// They are deleted, and the capability now lives where the mechanism actually is: [Transaction] on
+	// the message type, honoured by TransactionMiddleware and TransactionScopeTransactionService. These
+	// arms asserted a default that was never applied, so they could not be flipped, only removed.
 
 	#region ICommand Interface Tests
 

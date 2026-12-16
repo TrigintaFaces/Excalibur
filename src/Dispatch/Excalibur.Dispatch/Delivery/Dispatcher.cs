@@ -74,7 +74,7 @@ internal sealed class Dispatcher(
 	/// Combined per-type dispatch info cache used across dispatch paths to avoid repeated type checks
 	/// and per-dispatch applicability lookups.
 	/// </summary>
-	private readonly ConcurrentDictionary<Type, MessageDispatchInfo> _messageDispatchInfoCache = new();
+	private readonly ConcurrentDictionary<(Type MessageType, long Epoch), MessageDispatchInfo> _messageDispatchInfoCache = new();
 	private readonly DispatchMiddlewareInvoker? _concreteMiddlewareInvoker =
 		(middlewareInvoker ?? throw new ArgumentNullException(nameof(middlewareInvoker))) as DispatchMiddlewareInvoker;
 	private readonly bool _canBypassAllMiddleware = middlewareInvoker is DispatchMiddlewareInvoker { HasMiddleware: false };
@@ -117,12 +117,6 @@ internal sealed class Dispatcher(
 	/// <param name="cancellationToken"> The cancellation token. </param>
 	/// <returns> A task representing the dispatch result. </returns>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Dispatch uses reflection-based handler resolution and typed invoker construction.")]
-	[RequiresDynamicCode("Dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
-	[UnconditionalSuppressMessage("Trimming", "IL2046",
-		Justification = "Dispatcher is internal and has no public constructor, so a consumer reaches dispatch only through registration; the registration surface carries the annotation. The reflective invoker is selected by ConfigureHandlerInvoker, which registers the source-generated HandlerInvokerAot when RuntimeFeature.IsDynamicCodeSupported is false.")]
-	[UnconditionalSuppressMessage("AOT", "IL3051",
-		Justification = "Dispatcher is internal and has no public constructor, so a consumer reaches dispatch only through registration; the registration surface carries the annotation. The reflective invoker is selected by ConfigureHandlerInvoker, which registers the source-generated HandlerInvokerAot when RuntimeFeature.IsDynamicCodeSupported is false.")]
 	public ValueTask<IMessageResult> DispatchAsync<TMessage>(
 		TMessage message,
 		IMessageContext context,
@@ -206,8 +200,6 @@ internal sealed class Dispatcher(
 	/// </para>
 	/// </remarks>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Dispatch uses reflection-based handler resolution and typed invoker construction.")]
-	[RequiresDynamicCode("Dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
 	internal ValueTask<IMessageResult> DispatchAsync<TMessage>(
 		TMessage message,
 		MessageContext context,
@@ -289,12 +281,6 @@ internal sealed class Dispatcher(
 	/// <param name="cancellationToken"> The cancellation token. </param>
 	/// <returns> A task representing the dispatch result with response. </returns>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Dispatch uses reflection-based handler resolution and typed invoker construction.")]
-	[RequiresDynamicCode("Dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
-	[UnconditionalSuppressMessage("Trimming", "IL2046",
-		Justification = "Dispatcher is internal and has no public constructor, so a consumer reaches dispatch only through registration; the registration surface carries the annotation. The reflective invoker is selected by ConfigureHandlerInvoker, which registers the source-generated HandlerInvokerAot when RuntimeFeature.IsDynamicCodeSupported is false.")]
-	[UnconditionalSuppressMessage("AOT", "IL3051",
-		Justification = "Dispatcher is internal and has no public constructor, so a consumer reaches dispatch only through registration; the registration surface carries the annotation. The reflective invoker is selected by ConfigureHandlerInvoker, which registers the source-generated HandlerInvokerAot when RuntimeFeature.IsDynamicCodeSupported is false.")]
 	public ValueTask<MessageResult<TResponse>> DispatchAsync<TMessage, TResponse>(
 		TMessage message,
 		IMessageContext context,
@@ -348,8 +334,6 @@ internal sealed class Dispatcher(
 		return DispatchOptimizedWithResponseAsync<TMessage, TResponse>(message, context, canBypass, cancellationToken);
 	}
 
-	[RequiresUnreferencedCode("Dispatch uses reflection-based handler resolution and typed invoker construction.")]
-	[RequiresDynamicCode("Dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
 	private async ValueTask<IMessageResult> DispatchWithPreRoutingAsync<TMessage>(
 		TMessage message,
 		IMessageContext context,
@@ -379,8 +363,6 @@ internal sealed class Dispatcher(
 		return await DispatchOptimizedAsync(message, context, canBypass, cancellationToken).ConfigureAwait(false);
 	}
 
-	[RequiresUnreferencedCode("Dispatch uses reflection-based handler resolution and typed invoker construction.")]
-	[RequiresDynamicCode("Dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
 	private async ValueTask<MessageResult<TResponse>> DispatchWithPreRoutingAsync<TMessage, TResponse>(
 		TMessage message,
 		IMessageContext context,
@@ -438,8 +420,6 @@ internal sealed class Dispatcher(
 	/// virtual dispatch. It exists because the block was duplicated across three entry points and drifted.
 	/// </remarks>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Direct local dispatch uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Direct local dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
 	private bool TryDispatchFastPath<TMessage>(
 		TMessage message,
 		IMessageContext context,
@@ -477,9 +457,7 @@ internal sealed class Dispatcher(
 
 			// The task is handed to the caller, which awaits it exactly once.
 #pragma warning disable CA2012
-			task = dispatchInfo.ExpectsResponse
-				? DispatchDirectLocalActionUntypedWithResponseAsync(message, action, context, cancellationToken)
-				: DispatchDirectLocalActionAsync(message, action, context, cancellationToken);
+			task = DispatchDirectLocalActionAsync(message, action, context, cancellationToken);
 #pragma warning restore CA2012
 			return true;
 		}
@@ -508,8 +486,6 @@ internal sealed class Dispatcher(
 	/// because the block was duplicated across the typed entry point and its pre-routing continuation.
 	/// </remarks>
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Direct local dispatch uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Direct local dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
 	private ValueTask<MessageResult<TResponse>> DispatchTypedDirectLocalAsync<TMessage, TResponse>(
 		TMessage message,
 		IMessageContext context,
@@ -564,15 +540,16 @@ internal sealed class Dispatcher(
 			{
 				InitializeDirectLocalContext(message, context);
 
-				var invocation = slot.Invoke(localMessageBus!, action, null, context, cancellationToken);
+				var registration = slot.Capture(localMessageBus!);
+				var invocation = slot.InvokeObject(localMessageBus!, registration, action, null, context, cancellationToken);
 
 				if (invocation.IsCompletedSuccessfully)
 				{
-					task = DirectLocalSuccessResultTask;
+					task = new(CreateCapturedUntypedResult(invocation.Result, context, registration));
 					return true;
 				}
 
-				task = AwaitDirectLocalNoResponseAsync(invocation, context);
+				task = AwaitCapturedUntypedAsync(new InvocationExecution(registration, invocation), context);
 
 				return true;
 			}
@@ -614,15 +591,16 @@ internal sealed class Dispatcher(
 			{
 				InitializeDirectLocalContext(message, context);
 
-				var invocation = slot.InvokeObject(localMessageBus!, action, null, context, cancellationToken);
+				var registration = slot.Capture(localMessageBus!);
+				var invocation = slot.InvokeObject(localMessageBus!, registration, action, null, context, cancellationToken);
 
 				if (invocation.IsCompletedSuccessfully)
 				{
-					task = new(SimpleMessageResult.FromResponse(invocation.Result));
+					task = new(CreateCapturedUntypedResult(invocation.Result, context, registration));
 					return true;
 				}
 
-				task = AwaitDirectLocalUntypedWithResponseAsync(invocation, context);
+				task = AwaitCapturedUntypedAsync(new InvocationExecution(registration, invocation), context);
 
 				return true;
 			}
@@ -663,13 +641,15 @@ internal sealed class Dispatcher(
 
 				// The context is PASSED as well as the activation context: a behaviour wrapped around the handler
 				// receives it directly, whether or not the host publishes an ambient value.
-				var invocation = slot.Invoke(localMessageBus!, message, context, context, cancellationToken);
+				var registration = slot.Capture(localMessageBus!);
+				LocalMessageBus.ValidateResponse(registration, typeof(TResponse));
+				var invocation = slot.Invoke(localMessageBus!, registration, message, context, context, cancellationToken);
 				if (invocation.IsCompletedSuccessfully)
 				{
-					return new(CreateDirectLocalTypedSuccessResult(invocation.Result, context));
+					return new(CreateCapturedTypedResult(invocation.Result, context, registration));
 				}
 
-				return AwaitSlotResponseAsync(invocation, context);
+				return AwaitSlotResponseAsync(new InvocationExecution<TResponse>(registration, invocation), context);
 			}
 			catch (OperationCanceledException) when (ShouldReturnCancelledResult(context))
 			{
@@ -683,12 +663,12 @@ internal sealed class Dispatcher(
 	}
 
 	private async ValueTask<MessageResult<TResponse>> AwaitSlotResponseAsync<TResponse>(
-		ValueTask<TResponse> invocation,
+		InvocationExecution<TResponse> execution,
 		IMessageContext context)
 	{
 		try
 		{
-			return CreateDirectLocalTypedSuccessResult(await invocation.ConfigureAwait(false), context);
+			return CreateCapturedTypedResult(await execution.Pending.ConfigureAwait(false), context, execution.Registration);
 		}
 		catch (OperationCanceledException) when (ShouldReturnCancelledResult(context))
 		{
@@ -722,15 +702,17 @@ internal sealed class Dispatcher(
 			{
 				InitializeDirectLocalContext(message, context);
 
-				var invocation = slot.InvokeObject(localMessageBus!, message, null, context, cancellationToken);
+				var registration = slot.Capture(localMessageBus!);
+				LocalMessageBus.ValidateResponse(registration, typeof(TResponse));
+				var invocation = slot.InvokeObject(localMessageBus!, registration, message, null, context, cancellationToken);
 
 				if (invocation.IsCompletedSuccessfully)
 				{
-					task = new(CreateDirectLocalTypedSuccessResult<TResponse>(invocation.Result, context));
+					task = new(CreateCapturedTypedResult(InvocationResultContract<TResponse>.Convert(invocation.Result), context, registration));
 					return true;
 				}
 
-				task = AwaitDirectLocalWithResponseAsync<TResponse>(invocation, context);
+				task = AwaitCapturedTypedAsync<TResponse>(new InvocationExecution(registration, invocation), context);
 
 				return true;
 			}
@@ -1083,6 +1065,35 @@ internal sealed class Dispatcher(
 	}
 
 	/// <summary>
+	/// Proves that an envelope's declared type has no applicable local handler at the admission-time
+	/// registry observation in this finite composition. Required handlers must be registered before
+	/// admission; effects of skipped deserialization, converters, or message constructors, including
+	/// handler registration, are outside this guarantee.
+	/// False includes uncertainty; callers must then restore, deserialize and dispatch normally.
+	/// </summary>
+	internal bool CanProveUnhandled(Type messageType)
+	{
+		ArgumentNullException.ThrowIfNull(messageType);
+		if (!_directLocalNoRouterFastPath || !_canBypassAllMiddleware || localMessageBus is not { } localBus
+			|| !(messageType.IsSealed || messageType.IsValueType) || !finalHandler.CanAdmitAgainst(localBus))
+		{
+			return false;
+		}
+
+		// A conforming deserializer can materialize a subtype of a nonsealed declared type. Such a
+		// subtype may have its own handler. Sealed/value types make the requested-type contract exact.
+		var action = typeof(IDispatchAction).IsAssignableFrom(messageType);
+		var @event = typeof(IDispatchEvent).IsAssignableFrom(messageType);
+		var document = typeof(IDispatchDocument).IsAssignableFrom(messageType);
+		if ((action ? 1 : 0) + (@event ? 1 : 0) + (document ? 1 : 0) != 1)
+		{
+			return false;
+		}
+
+		return localBus.CanProveUnhandled(messageType, @event);
+	}
+
+	/// <summary>
 	/// Gets a value indicating whether dispatching <paramref name="messageType"/> may skip the middleware
 	/// pipeline without changing observable behaviour.
 	/// </summary>
@@ -1092,12 +1103,6 @@ internal sealed class Dispatcher(
 	/// Reports the decision the standard fast path already makes for itself, so a test can assert which
 	/// arm a dispatch took. Cached per message type, so asking is not a per-dispatch cost.
 	/// </remarks>
-	[UnconditionalSuppressMessage(
-		"Trimming", "IL2026:RequiresUnreferencedCode",
-		Justification = "Reads a bool cached per message type; no member is resolved by this call.")]
-	[UnconditionalSuppressMessage(
-		"AOT", "IL3050:RequiresDynamicCode",
-		Justification = "Reads a bool cached per message type; no type is constructed by this call.")]
 	internal bool CanBypassMiddlewareFor(Type messageType)
 	{
 		ArgumentNullException.ThrowIfNull(messageType);
@@ -1105,83 +1110,21 @@ internal sealed class Dispatcher(
 		return GetMessageDispatchInfo(messageType).CanBypassMiddleware;
 	}
 
-	[RequiresUnreferencedCode("Direct local action dispatch uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Direct local action dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
 	private ValueTask<IMessageResult> DispatchDirectLocalActionAsync<TMessage>(
-		TMessage message,
-		IDispatchAction action,
-		IMessageContext context,
-		CancellationToken cancellationToken)
+		TMessage message, IDispatchAction action, IMessageContext context, CancellationToken cancellationToken)
 		where TMessage : IDispatchMessage
 	{
-		// PERF: Null checks removed — already validated by DispatchAsync caller.
-
-		if (cancellationToken.IsCancellationRequested)
-		{
-			if (ShouldReturnCancelledResult(context))
-			{
-				return CancelledResultTask;
-			}
-
-			cancellationToken.ThrowIfCancellationRequested();
-		}
-
 		var previous = PushAmbientContext(context);
 		try
 		{
 			try
 			{
-				var hasUltraLocal = localMessageBus!.TryInvokeUltraLocalNoResponse(
-					action,
-					context,
-					cancellationToken,
-					out var ultraLocalInvocation,
-					out var requiresContext);
-
-				if (hasUltraLocal && !requiresContext)
-				{
-					InitializeDirectLocalContext(message, context);
-
-					if (ultraLocalInvocation.IsCompletedSuccessfully)
-					{
-						return DirectLocalSuccessResultTask;
-					}
-
-					return AwaitDirectLocalNoResponseAsync(ultraLocalInvocation, context);
-				}
-
-				if (requiresContext)
-				{
-					InitializeDirectLocalContext(message, context);
-					if (localMessageBus.TryInvokeDirectNoResponse(action, context, cancellationToken, out var invocation))
-					{
-						if (invocation.IsCompletedSuccessfully)
-						{
-							return DirectLocalSuccessResultTask;
-						}
-
-						return AwaitDirectLocalNoResponseAsync(invocation, context);
-					}
-
-					var sendTaskWithContext = localMessageBus.SendAsync(action, context, cancellationToken);
-					if (sendTaskWithContext.IsCompletedSuccessfully)
-					{
-						_ = sendTaskWithContext.Result;
-						return DirectLocalSuccessResultTask;
-					}
-
-					return AwaitDirectLocalSendNoResponseAsync(sendTaskWithContext, context);
-				}
-
+				cancellationToken.ThrowIfCancellationRequested();
 				InitializeDirectLocalContext(message, context);
-				var sendTask = localMessageBus.SendAsync(action, context, cancellationToken);
-				if (sendTask.IsCompletedSuccessfully)
-				{
-					_ = sendTask.Result;
-					return DirectLocalSuccessResultTask;
-				}
-
-				return AwaitDirectLocalSendNoResponseAsync(sendTask, context);
+				var execution = localMessageBus!.SendExecution(action, context, cancellationToken);
+				return execution.Pending.IsCompletedSuccessfully
+					? new(CreateCapturedUntypedResult(execution.Pending.Result, context, execution.Registration))
+					: AwaitCapturedUntypedAsync(execution, context);
 			}
 			catch (OperationCanceledException) when (ShouldReturnCancelledResult(context))
 			{
@@ -1194,101 +1137,21 @@ internal sealed class Dispatcher(
 		}
 	}
 
-	[RequiresUnreferencedCode("Direct local action dispatch uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Direct local action dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
 	private ValueTask<MessageResult<TResponse>> DispatchDirectLocalActionWithResponseAsync<TMessage, TResponse>(
-		TMessage message,
-		IMessageContext context,
-		CancellationToken cancellationToken)
+		TMessage message, IMessageContext context, CancellationToken cancellationToken)
 		where TMessage : IDispatchAction<TResponse>
 	{
-		// PERF: Null checks removed — already validated by DispatchAsync caller.
-
-		if (cancellationToken.IsCancellationRequested)
-		{
-			if (ShouldReturnCancelledResult(context))
-			{
-				return CancelledResultTaskCache<TResponse>.Task;
-			}
-
-			cancellationToken.ThrowIfCancellationRequested();
-		}
-
 		var previous = PushAmbientContext(context);
 		try
 		{
 			try
 			{
-				var hasTypedUltraLocal = localMessageBus!.TryInvokeUltraLocalTyped<TMessage, TResponse>(
-					message,
-					context,
-					cancellationToken,
-					out var typedUltraLocalInvocation,
-					out var requiresContext);
-
-				if (hasTypedUltraLocal && !requiresContext)
-				{
-					InitializeDirectLocalContext(message, context);
-
-					if (typedUltraLocalInvocation.IsCompletedSuccessfully)
-					{
-						return new(CreateDirectLocalTypedSuccessResult<TResponse>(typedUltraLocalInvocation.Result, context));
-					}
-
-					return AwaitDirectLocalTypedWithResponseAsync<TResponse>(typedUltraLocalInvocation, context);
-				}
-
-				var hasUltraLocal = localMessageBus.TryInvokeUltraLocal(
-					message,
-					context,
-					cancellationToken,
-					out var ultraLocalInvocation,
-					out requiresContext);
-
-				if (hasUltraLocal && !requiresContext)
-				{
-					InitializeDirectLocalContext(message, context);
-
-					if (ultraLocalInvocation.IsCompletedSuccessfully)
-					{
-						return new(
-							CreateDirectLocalTypedSuccessResult<TResponse>(CastUltraLocalResponse<TResponse>(ultraLocalInvocation.Result),
-								context));
-					}
-
-					return AwaitDirectLocalWithResponseAsync<TResponse>(ultraLocalInvocation, context);
-				}
-
-				if (requiresContext)
-				{
-					InitializeDirectLocalContext(message, context);
-					if (localMessageBus.TryInvokeDirect(message, context, cancellationToken, out var invocation))
-					{
-						if (invocation.IsCompletedSuccessfully)
-						{
-							return new(CreateDirectLocalTypedSuccessResult<TResponse>(invocation.Result, context));
-						}
-
-						return AwaitDirectLocalWithResponseAsync<TResponse>(invocation, context);
-					}
-
-					var sendTaskWithContext = localMessageBus.SendAsync(message, context, cancellationToken);
-					if (sendTaskWithContext.IsCompletedSuccessfully)
-					{
-						return new(CreateDirectLocalTypedSuccessResult<TResponse>(sendTaskWithContext.Result, context));
-					}
-
-					return AwaitDirectLocalSendWithResponseAsync<TResponse>(sendTaskWithContext, context);
-				}
-
+				cancellationToken.ThrowIfCancellationRequested();
 				InitializeDirectLocalContext(message, context);
-				var sendTask = localMessageBus.SendAsync(message, context, cancellationToken);
-				if (sendTask.IsCompletedSuccessfully)
-				{
-					return new(CreateDirectLocalTypedSuccessResult<TResponse>(sendTask.Result, context));
-				}
-
-				return AwaitDirectLocalSendWithResponseAsync<TResponse>(sendTask, context);
+				var execution = localMessageBus!.SendExecution(message, context, cancellationToken, typeof(TResponse));
+				return execution.Pending.IsCompletedSuccessfully
+					? new(CreateCapturedTypedResult(InvocationResultContract<TResponse>.Convert(execution.Pending.Result), context, execution.Registration))
+					: AwaitCapturedTypedAsync<TResponse>(execution, context);
 			}
 			catch (OperationCanceledException) when (ShouldReturnCancelledResult(context))
 			{
@@ -1301,95 +1164,42 @@ internal sealed class Dispatcher(
 		}
 	}
 
-	[RequiresUnreferencedCode("Direct local action dispatch uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Direct local action dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
-	private ValueTask<IMessageResult> DispatchDirectLocalActionUntypedWithResponseAsync<TMessage>(
-		TMessage message,
-		IDispatchAction action,
-		IMessageContext context,
-		CancellationToken cancellationToken)
-		where TMessage : IDispatchMessage
+	private IMessageResult CreateCapturedUntypedResult(object? value, IMessageContext context, InvocationRecord registration) =>
+		_emitDirectLocalResultMetadata
+			? FinalDispatchHandler.CreateCapturedResult(value, context, registration.Results)
+			: registration.Results.CreateLeanResult(value, MessageDisposition.Handled);
+
+	private MessageResult<TResponse> CreateCapturedTypedResult<TResponse>(TResponse value, IMessageContext context, InvocationRecord registration)
 	{
-		// PERF: Null checks removed — already validated by DispatchAsync caller.
+		LocalMessageBus.ValidateResponse(registration, typeof(TResponse));
+		return CreateDirectLocalTypedSuccessResult(value, context);
+	}
 
-		if (cancellationToken.IsCancellationRequested)
-		{
-			if (ShouldReturnCancelledResult(context))
-			{
-				return CancelledResultTask;
-			}
-
-			cancellationToken.ThrowIfCancellationRequested();
-		}
-
-		var previous = PushAmbientContext(context);
+	private async ValueTask<IMessageResult> AwaitCapturedUntypedAsync(InvocationExecution execution, IMessageContext context)
+	{
 		try
 		{
-			try
-			{
-				var hasUltraLocal = localMessageBus!.TryInvokeUltraLocal(
-					action,
-					context,
-					cancellationToken,
-					out var ultraLocalInvocation,
-					out var requiresContext);
-
-				if (hasUltraLocal && !requiresContext)
-				{
-					InitializeDirectLocalContext(message, context);
-
-					if (ultraLocalInvocation.IsCompletedSuccessfully)
-					{
-						return new(SimpleMessageResult.FromResponse(ultraLocalInvocation.Result));
-					}
-
-					return AwaitDirectLocalUntypedWithResponseAsync(ultraLocalInvocation, context);
-				}
-
-				if (requiresContext)
-				{
-					InitializeDirectLocalContext(message, context);
-					if (localMessageBus.TryInvokeDirect(action, context, cancellationToken, out var invocation))
-					{
-						if (invocation.IsCompletedSuccessfully)
-						{
-							return new(SimpleMessageResult.FromResponse(invocation.Result));
-						}
-
-						return AwaitDirectLocalUntypedWithResponseAsync(invocation, context);
-					}
-
-					var sendTaskWithContext = localMessageBus.SendAsync(action, context, cancellationToken);
-					if (sendTaskWithContext.IsCompletedSuccessfully)
-					{
-						return new(SimpleMessageResult.FromResponse(sendTaskWithContext.Result));
-					}
-
-					return AwaitDirectLocalSendUntypedWithResponseAsync(sendTaskWithContext, context);
-				}
-
-				InitializeDirectLocalContext(message, context);
-				var sendTask = localMessageBus.SendAsync(action, context, cancellationToken);
-				if (sendTask.IsCompletedSuccessfully)
-				{
-					return new(SimpleMessageResult.FromResponse(sendTask.Result));
-				}
-
-				return AwaitDirectLocalSendUntypedWithResponseAsync(sendTask, context);
-			}
-			catch (OperationCanceledException) when (ShouldReturnCancelledResult(context))
-			{
-				return CancelledResultTask;
-			}
+			return CreateCapturedUntypedResult(await execution.Pending.ConfigureAwait(false), context, execution.Registration);
 		}
-		finally
+		catch (OperationCanceledException) when (ShouldReturnCancelledResult(context))
 		{
-			PopAmbientContext(previous);
+			return MR.Cancelled();
 		}
 	}
 
-	[RequiresUnreferencedCode("Direct local event dispatch uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Direct local event dispatch uses MakeGenericType/MakeGenericMethod for typed handler invocation.")]
+	private async ValueTask<MessageResult<TResponse>> AwaitCapturedTypedAsync<TResponse>(InvocationExecution execution, IMessageContext context)
+	{
+		try
+		{
+			var value = InvocationResultContract<TResponse>.Convert(await execution.Pending.ConfigureAwait(false));
+			return CreateCapturedTypedResult(value, context, execution.Registration);
+		}
+		catch (OperationCanceledException) when (ShouldReturnCancelledResult(context))
+		{
+			return CancelledResultTaskCache<TResponse>.Value;
+		}
+	}
+
 	private ValueTask<IMessageResult> DispatchDirectLocalEventAsync<TMessage>(
 		TMessage message,
 		IDispatchEvent evt,
@@ -1700,23 +1510,19 @@ internal sealed class Dispatcher(
 	/// repeated type checks and middleware applicability queries with one
 	/// <see cref="ConcurrentDictionary{TKey,TValue}"/> access.
 	/// </summary>
-	private bool RequiresLiveHandlerContext(Type messageType) => localMessageBus?.RequiresLiveHandlerContext(messageType) ?? false;
-
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Dispatch info resolution uses reflection for type analysis and fast-path invoker construction.")]
-	[RequiresDynamicCode("Dispatch info resolution uses MakeGenericType/MakeGenericMethod for typed invoker construction.")]
 	private MessageDispatchInfo GetMessageDispatchInfo(Type messageType)
 	{
 		return _messageDispatchInfoCache.GetOrAdd(
-			messageType,
-			static (type, state) =>
+			(messageType, HandlerInvokerRegistry.ResetEpoch),
+			static (key, state) =>
 			{
+				var type = key.MessageType;
 				var canBypass = state._canBypassAllMiddleware ||
 								(state._concreteMiddlewareInvoker?.CanBypassFor(type) ?? false);
 
 				var isAction = typeof(IDispatchAction).IsAssignableFrom(type);
 				var isEvent = typeof(IDispatchEvent).IsAssignableFrom(type);
-				var expectsResponse = false;
 				var directLocalNoResponseEligible = false;
 				var directLocalTypedEligible = false;
 				HandlerSlot? slot = null;
@@ -1725,7 +1531,6 @@ internal sealed class Dispatcher(
 					state._directLocalActionPathEnabled &&
 					state.TryGetDirectLocalSlot(type, out var directExpectsResponse, out var directRequiresContext, out var resolvedSlot))
 				{
-					expectsResponse = directExpectsResponse;
 					if (!directRequiresContext && resolvedSlot is not null)
 					{
 						slot = resolvedSlot;
@@ -1733,34 +1538,19 @@ internal sealed class Dispatcher(
 						directLocalNoResponseEligible = !directExpectsResponse && resolvedSlot is CommandSlot;
 					}
 				}
-				else
-				{
-					foreach (var iface in type.GetInterfaces())
-					{
-						if (iface.IsGenericType && iface.GetGenericTypeDefinition() == typeof(IDispatchAction<>))
-						{
-							expectsResponse = true;
-							break;
-						}
-					}
-				}
 
 				return new MessageDispatchInfo(
 					canBypass,
-					expectsResponse,
 					isAction,
 					isEvent,
 					directLocalNoResponseEligible,
 					directLocalTypedEligible,
-					slot,
-					() => state.RequiresLiveHandlerContext(type));
+					slot);
 			},
 			this);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
-	[RequiresUnreferencedCode("Slot resolution uses reflection-based dispatch plan resolution.")]
-	[RequiresDynamicCode("Slot resolution uses reflection-based dispatch plan resolution.")]
 	private bool TryGetDirectLocalSlot(Type messageType, out bool expectsResponse, out bool requiresContext, out HandlerSlot? slot)
 	{
 		if (localMessageBus is null)
@@ -1780,13 +1570,11 @@ internal sealed class Dispatcher(
 	/// </summary>
 	private readonly struct MessageDispatchInfo(
 		bool canBypassMiddleware,
-		bool expectsResponse,
 		bool isAction,
 		bool isEvent,
 		bool directLocalNoResponseEligible,
 		bool directLocalTypedEligible,
-		HandlerSlot? slot,
-		Func<bool> requiresLiveContext)
+		HandlerSlot? slot)
 	{
 		/// <summary>
 		/// Gets the slot the direct-local path runs for the action, or <see langword="null" /> when the action is not
@@ -1797,9 +1585,6 @@ internal sealed class Dispatcher(
 		/// <summary>Gets a value indicating whether middleware can be bypassed for this message type.</summary>
 		public bool CanBypassMiddleware { get; } = canBypassMiddleware;
 
-		/// <summary>Gets a value indicating whether this message type expects a typed response.</summary>
-		public bool ExpectsResponse { get; } = expectsResponse;
-
 		/// <summary>Gets a value indicating whether this message type implements <see cref="IDispatchAction"/>.</summary>
 		public bool IsAction { get; } = isAction;
 
@@ -1809,12 +1594,12 @@ internal sealed class Dispatcher(
 		/// <summary>
 		/// Gets a value indicating whether the message type can use the pre-validated direct-local no-response path.
 		/// </summary>
-		public bool DirectLocalNoResponseEligible => directLocalNoResponseEligible && !requiresLiveContext();
+		public bool DirectLocalNoResponseEligible => directLocalNoResponseEligible && Slot is { RequiresContext: false };
 
 		/// <summary>
 		/// Gets a value indicating whether the message type can use the pre-validated direct-local typed path.
 		/// </summary>
-		public bool DirectLocalTypedEligible => directLocalTypedEligible && !requiresLiveContext();
+		public bool DirectLocalTypedEligible => directLocalTypedEligible && Slot is { RequiresContext: false };
 	}
 
 	/// <summary>

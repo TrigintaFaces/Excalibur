@@ -39,6 +39,25 @@ namespace Excalibur.Dispatch.Hosting.AspNetCore.Tests.Authorization;
 [Trait("Feature", "Authorization")]
 public sealed class HandlerDeclaredAuthorizationShould
 {
+	/// <summary>
+	/// Registers this fixture's compiled invokers at assembly load.
+	/// </summary>
+	/// <remarks>
+	/// Two handlers for ONE message type, which the registry keys separately because it is keyed on the
+	/// (handler, message) PAIR. See the note on <c>ValueTypeResponseActionShould.RegisterInvokers</c> for
+	/// why this is a module initializer rather than a static constructor.
+	/// </remarks>
+	[System.Runtime.CompilerServices.ModuleInitializer]
+	internal static void RegisterInvokers()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<AdminOnlyHandler, PlainMessage>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<UndecoratedHandler, PlainMessage>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+	}
+
 	// ---------- the bypass ----------
 
 	/// <summary>

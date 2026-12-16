@@ -64,9 +64,10 @@ public sealed class DispatchActionExtensionGenerator : IIncrementalGenerator
 			return null;
 		}
 
-		// Skip abstract, static, and open generic types
+		// Generated extensions live in a separate file and outside the message's containing types.
+		// Skip types that cannot be named there, including inaccessible or open containing types.
 		if (typeSymbol.IsAbstract || typeSymbol.IsStatic ||
-			typeSymbol.TypeParameters.Length > 0)
+			typeSymbol.TypeParameters.Length > 0 || !CanNameType(typeSymbol, context.SemanticModel.Compilation))
 		{
 			return null;
 		}
@@ -87,8 +88,7 @@ public sealed class DispatchActionExtensionGenerator : IIncrementalGenerator
 
 			var responseType = @interface.TypeArguments[0];
 
-			// Skip if response type is an open generic parameter
-			if (responseType.TypeKind == TypeKind.TypeParameter)
+			if (!CanNameType(responseType, context.SemanticModel.Compilation))
 			{
 				continue;
 			}
@@ -102,6 +102,9 @@ public sealed class DispatchActionExtensionGenerator : IIncrementalGenerator
 
 		return null;
 	}
+
+	private static bool CanNameType(ITypeSymbol type, Compilation compilation)
+		=> GeneratorTypeNaming.CanNameType(type, compilation);
 
 	/// <summary>
 	/// Generates a file-scoped, deterministic safe identifier from the type symbol

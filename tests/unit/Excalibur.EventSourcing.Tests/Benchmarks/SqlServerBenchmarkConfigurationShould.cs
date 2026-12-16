@@ -36,6 +36,7 @@ public sealed class SqlServerBenchmarkConfigurationShould
     [Fact]
     public void RejectActualRunnerResultsWithoutSqlConfiguration()
     {
+        BenchmarkBuild.RequireOptimizedTestAssembly();
         var previous = Environment.GetEnvironmentVariable("BENCHMARK_SQL_CONNECTIONSTRING");
         try
         {

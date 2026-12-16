@@ -24,7 +24,7 @@ Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElection.LostLeadership -> S
 Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElection.NotificationsCompleted.get -> System.Threading.Tasks.Task!
 Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElection.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElection.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElection.UpdateHealthAsync(bool isHealthy, System.Collections.Generic.IDictionary<string!, string!>? metadata, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElection.UpdateHealthAsync(bool isHealthy, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? metadata, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.LeaderElection.HealthUpdateOutcome>!
 Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElectionFactory
 Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElectionFactory.CreateElection(string! resourceName, string? candidateId) -> Excalibur.Dispatch.LeaderElection.ILeaderElection!
 Excalibur.LeaderElection.Kubernetes.KubernetesLeaderElectionFactory.CreateHealthBasedElection(string! resourceName, string? candidateId) -> Excalibur.Dispatch.LeaderElection.IHealthBasedLeaderElection!

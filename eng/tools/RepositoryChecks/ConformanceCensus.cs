@@ -23,25 +23,9 @@ internal static class ConformanceCensus
 
         var validated = new HashSet<ProjectId>();
         var evidence = new ConformanceEvidence();
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         foreach (var path in paths)
         {
-            var project = workspace.CurrentSolution.Projects.SingleOrDefault(candidate => candidate.FilePath is not null &&
-                string.Equals(Path.GetFullPath(candidate.FilePath), Path.GetFullPath(path), comparison))
-                ?? await workspace.OpenProjectAsync(path, cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (workspace.CurrentSolution.Projects.Where(candidate => candidate.FilePath is not null &&
-                string.Equals(Path.GetFullPath(candidate.FilePath), Path.GetFullPath(path), comparison)).Take(2).Count() != 1)
-            {
-                throw new InvalidOperationException($"Multiple evaluated variants require explicit configuration coverage: {path}");
-            }
-
-            await CompilationValidation.ValidateProjectClosureAsync(project, cancellationToken, validated).ConfigureAwait(false);
-            await CompilationValidation.ValidateWorkspaceAsync(workspace).ConfigureAwait(false);
-            var compilation = await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidOperationException($"No compilation for {path}.");
-            var published = await PublishedContracts.FindAsync(project, root, cancellationToken).ConfigureAwait(false);
-            var found = evidence.Add(compilation, published, Path.Combine(root, "tests"));
-            await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"Examined {Path.GetRelativePath(root, path)}: {found} private contract bindings.")).ConfigureAwait(false);
+            await AddProjectAsync(workspace, root, path, evidence, validated, cancellationToken).ConfigureAwait(false);
         }
 
         if (evidence.Sources == 0 || evidence.ConcreteTypes == 0 || evidence.PublishedDerivations == 0)
@@ -73,6 +57,35 @@ internal static class ConformanceCensus
         }
 
         return verdict.Passed ? 0 : 1;
+    }
+
+    private static async Task AddProjectAsync(MSBuildWorkspace workspace, string root, string path,
+        ConformanceEvidence evidence, HashSet<ProjectId> validated, CancellationToken cancellationToken)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var project = workspace.CurrentSolution.Projects.SingleOrDefault(candidate => candidate.FilePath is not null &&
+            string.Equals(Path.GetFullPath(candidate.FilePath), Path.GetFullPath(path), comparison))
+            ?? await workspace.OpenProjectAsync(path, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (workspace.CurrentSolution.Projects.Where(candidate => candidate.FilePath is not null &&
+            string.Equals(Path.GetFullPath(candidate.FilePath), Path.GetFullPath(path), comparison)).Take(2).Count() != 1)
+        {
+            throw new InvalidOperationException($"Multiple evaluated variants require explicit configuration coverage: {path}");
+        }
+
+        await CompilationValidation.ValidateProjectClosureAsync(project, cancellationToken, validated).ConfigureAwait(false);
+        await CompilationValidation.ValidateWorkspaceAsync(workspace).ConfigureAwait(false);
+        var compilation = await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"No compilation for {path}.");
+        var published = await PublishedContracts.FindAsync(project, root, cancellationToken).ConfigureAwait(false);
+        var nonTestExecutable = published is not null &&
+            await ConformanceProjectPurpose.IsNonTestExecutableAsync(workspace, project, compilation, root, cancellationToken).ConfigureAwait(false);
+        var found = evidence.Add(compilation, published, Path.Combine(root, "tests"), nonTestExecutable);
+        if (nonTestExecutable)
+        {
+            evidence.NonTestExecutableProjects.Add(Path.GetRelativePath(root, path).Replace('\\', '/'));
+        }
+
+        await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"Examined {Path.GetRelativePath(root, path)}: {found} private contract bindings.")).ConfigureAwait(false);
     }
 
     private static string[] ProjectPaths(string root) =>

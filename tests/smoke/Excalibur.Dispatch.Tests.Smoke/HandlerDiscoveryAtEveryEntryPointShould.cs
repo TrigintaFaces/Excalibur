@@ -60,8 +60,17 @@ public sealed class HandlerDiscoveryAtEveryEntryPointShould
 	/// Composes one entry point into a service collection, optionally with a consumer configuration.
 	/// </summary>
 	/// <remarks>
-	/// Passing <see langword="null" /> and omitting the argument are the same call: the parameter's default
-	/// value is null at every one of these sites.
+	/// <see langword="null" /> here means "the consumer supplied no configuration", which is what each
+	/// entry point's no-argument form means. At most sites that is literally the parameter's default, so
+	/// the argument can be forwarded as-is; where the entry point SPLITS the overload instead of
+	/// defaulting the parameter — <c>services.AddDispatch</c> and the Excalibur-builder bridge — the
+	/// composer selects the no-argument overload, because that is the call a consumer makes.
+	/// <para>
+	/// Superseded wording, quoted so anyone who absorbed it recognises it: "Passing null and omitting the
+	/// argument are the same call: the parameter's default value is null at every one of these sites."
+	/// That stopped being true of the bridge when its overload was split, and forwarding a null into the
+	/// configure overload now throws rather than discovering the entry assembly.
+	/// </para>
 	/// </remarks>
 	private static readonly Dictionary<string, Action<IServiceCollection, Action<IDispatchBuilder>?>> Composers =
 		new(StringComparer.Ordinal)
@@ -90,8 +99,14 @@ public sealed class HandlerDiscoveryAtEveryEntryPointShould
 			["services.AddDispatchWithPostgres(connectionString)"] = static (services, configure) =>
 				_ = services.AddDispatchWithPostgres(PostgresConnectionString, configure),
 
+			// Split overload, exactly like services.AddDispatch above: configure is REQUIRED on the
+			// overload that takes one, and the no-argument form is its own method. That split is what
+			// lets the configure overload carry no trimming or AOT annotation -- while a single method
+			// covered both, its body null-coalesced to the entry-assembly scan, so it had to be
+			// annotated and then warned for every caller, including one that reflected over nothing.
 			["services.AddExcalibur(x => x.AddDispatch())"] = static (services, configure) =>
-				_ = services.AddExcalibur(excalibur => excalibur.AddDispatch(configure)),
+				_ = services.AddExcalibur(excalibur =>
+					_ = configure is null ? excalibur.AddDispatch() : excalibur.AddDispatch(configure)),
 		};
 
 	/// <summary>

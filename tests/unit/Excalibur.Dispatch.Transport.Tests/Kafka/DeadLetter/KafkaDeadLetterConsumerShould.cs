@@ -17,7 +17,7 @@ namespace Excalibur.Dispatch.Transport.Tests.Kafka.DeadLetter;
 /// <summary>
 /// Unit tests for <see cref="KafkaDeadLetterConsumer"/> — validates B2 fix:
 /// <c>Peek</c> reads messages without committing offsets (non-destructive).
-/// <c>Consume</c> commits offsets after reading (destructive).
+/// <c>Consume</c> also leaves newly read records owed until explicit removal is accepted.
 /// </summary>
 /// <remarks>
 /// These drive a FAKE <see cref="IConsumer{TKey,TValue}"/> through the internal constructor.
@@ -103,6 +103,7 @@ public sealed class KafkaDeadLetterConsumerShould : IDisposable
 		// appearing to exercise one. A test whose outcome hinges on which of two stacked rules wins is not
 		// testing the consumer.
 		var consumer = A.Fake<IConsumer<string, byte[]>>();
+		A.CallTo(() => consumer.Assignment).Returns([available.TopicPartition]);
 		A.CallTo<global::Confluent.Kafka.ConsumeResult<string, byte[]>?>(() => consumer.Consume(A<TimeSpan>._))
 			.ReturnsNextFromSequence(available, null);
 

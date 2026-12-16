@@ -29,9 +29,9 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		// changes no handler leaves every step cached and the generator does no work.
 		var handlers = context.SyntaxProvider
 			.CreateSyntaxProvider(
-				predicate: static (s, _) => s is ClassDeclarationSyntax { BaseList: not null },
+				predicate: static (s, _) => s is ClassDeclarationSyntax { BaseList: not null } or RecordDeclarationSyntax { BaseList: not null },
 				transform: static (ctx, ct) => CollectHandlers(
-					ctx.SemanticModel.GetDeclaredSymbol((ClassDeclarationSyntax)ctx.Node, ct) as INamedTypeSymbol))
+					ctx.SemanticModel.GetDeclaredSymbol(ctx.Node, ct) as INamedTypeSymbol, ctx.SemanticModel.Compilation))
 			.SelectMany(static (models, _) => models)
 			.WithTrackingName("HandlerModels")
 			.Collect()
@@ -72,6 +72,8 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 				isEnabledByDefault: true),
 			Location.None));
 
+		ReportMutableInstanceState(context, handlers);
+
 		// Generate handler activator
 		GenerateHandlerActivator(context, handlers);
 
@@ -80,6 +82,49 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 
 		// Generate AOT-safe IDispatchBuilder extension (consumer calls this directly)
 		GenerateDiscoveredHandlersExtension(context, handlers, emitUseSourceGeneration);
+	}
+
+	/// <summary>
+	///     Names each discovered handler that carries mutable instance state, so a consumer learns it at
+	///     compile time rather than from a cross-tenant audit entry in production.
+	/// </summary>
+	/// <remarks>
+	///     INFO, not warning, and the severity is the whole judgement here. The hazard is a shared handler,
+	///     and sharing is decided by the consumer's service registration, which a generator cannot see: a
+	///     handler with a mutable field registered Transient is correct and common. A warning would
+	///     therefore fire on correct code, and under a consumer's TreatWarningsAsErrors it would fail their
+	///     build for a composition that is sound -- which is how an analyzer earns a blanket suppression
+	///     and stops reporting the real violations. So this states the TYPE's property, says plainly that
+	///     it matters only if the handler is shared, and leaves the refusal to the runtime guard that can
+	///     see the registration. It matches the severity of the sibling diagnostics on this generator.
+	/// </remarks>
+	private static void ReportMutableInstanceState(SourceProductionContext context, List<HandlerInfo> handlers)
+	{
+		var reported = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var handler in handlers)
+		{
+			if (handler.MutableInstanceState.Length == 0 || !reported.Add(handler.HandlerType))
+			{
+				continue;
+			}
+
+			context.ReportDiagnostic(Diagnostic.Create(
+				new DiagnosticDescriptor(
+					"HND004",
+					"Handler carries mutable instance state",
+					"Handler '{0}' declares mutable instance state ({1}). This is per-message state, so the handler "
+					+ "is only safe when each dispatch gets its own instance. Register it Transient. Do NOT register "
+					+ "it as a singleton or an instance, and note that Scoped is not sufficient either: two dispatches "
+					+ "in one request or one worker loop share a scope, so they share the handler and overwrite each "
+					+ "other's values. If the state is only a per-dispatch context, take IMessageContextAccessor and "
+					+ "read it per call instead of copying it into a field.",
+					"Excalibur.Dispatch.Messaging.Generators",
+					DiagnosticSeverity.Info,
+					isEnabledByDefault: true),
+				Location.None,
+				handler.HandlerType,
+				handler.MutableInstanceState));
+		}
 	}
 
 	/// <summary>
@@ -94,15 +139,16 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ => false,
 	};
 
-	private static ImmutableArray<HandlerInfo> CollectHandlers(INamedTypeSymbol? classSymbol)
+	private static ImmutableArray<HandlerInfo> CollectHandlers(INamedTypeSymbol? classSymbol, Compilation compilation)
 	{
 		// Every generated form names these types in a typeof(...) or a cast, so an open generic
 		// or an abstract base emits either a type parameter that does not exist at the generated
 		// call site (CS0246) or an instantiation that cannot be constructed. A generic handler
 		// base is resolved by the runtime path, not the precompiled one.
-		if (classSymbol is null || classSymbol.IsAbstract || classSymbol.IsStatic || ContainsTypeParameter(classSymbol))
+		if (classSymbol is null || classSymbol.TypeKind != TypeKind.Class || classSymbol.IsAbstract || classSymbol.IsStatic
+			|| ContainsTypeParameter(classSymbol) || !CanNameType(classSymbol, compilation))
 		{
-			return ImmutableArray<HandlerInfo>.Empty;
+			return [];
 		}
 
 		var builder = ImmutableArray.CreateBuilder<HandlerInfo>();
@@ -121,7 +167,8 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 			var messageType = iface.TypeArguments[0];
 			var responseType = iface.TypeArguments.Length > 1 ? iface.TypeArguments[1] : null;
 
-			if (ContainsTypeParameter(messageType) || (responseType is not null && ContainsTypeParameter(responseType)))
+			if (ContainsTypeParameter(messageType) || !CanNameType(messageType, compilation)
+				|| (responseType is not null && (ContainsTypeParameter(responseType) || !CanNameType(responseType, compilation))))
 			{
 				continue;
 			}
@@ -141,10 +188,88 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 				HandlerKind: iface.Name,
 				UsesContextInterface: usesInterface.Value,
 				ContextPropertyName: contextProperty,
-				PropertyRoots: PropertyRoots(messageType)));
+				PropertyRoots: PropertyRoots(messageType),
+				InvalidActionResponses: iface.Name == "IActionHandler" && responseType is null
+					? GetDeclaredActionResponses(messageType, compilation)
+					: null,
+				MutableInstanceState: MutableInstanceState(classSymbol, contextProperty)));
 		}
 
 		return builder.ToImmutable();
+	}
+
+	private static string? GetDeclaredActionResponses(ITypeSymbol messageType, Compilation compilation)
+	{
+		if (messageType is not INamedTypeSymbol named)
+		{
+			return null;
+		}
+		var contract = compilation.GetTypeByMetadataName("Excalibur.Dispatch.IDispatchAction`1");
+		var responses = named.AllInterfaces.Prepend(named)
+			.Where(type => SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, contract))
+			.Select(static type => type.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+			.Distinct(StringComparer.Ordinal).OrderBy(static name => name, StringComparer.Ordinal).ToArray();
+		return responses.Length == 0 ? null : string.Join(", ", responses);
+	}
+
+	private static bool CanNameType(ITypeSymbol type, Compilation compilation)
+		=> GeneratorTypeNaming.CanNameType(type, compilation);
+
+	/// <summary>
+	///     Names the handler's mutable instance members, comma separated, or the empty string when it has
+	///     none. A member named here is per-message state by definition: if the handler is resolved as a
+	///     shared object, two concurrent dispatches write the same field, and the second one's value is
+	///     what the first reads after its next await.
+	/// </summary>
+	/// <remarks>
+	///     This is the lifetime-INDEPENDENT half of the framework's own statelessness predicate,
+	///     <c>HandlerLifetimeAnalyzer.HasInstanceState</c>, and it is here because the runtime copy cannot
+	///     be trusted where it matters most. That one reads fields by reflection, and under Native AOT a
+	///     field carries reflection metadata only when something roots it -- nothing roots a handler's
+	///     fields, so a handler WITH state reads as having none, and the analyzer declines to decide at
+	///     all. A generator reads the compilation, so its answer is complete and identical in every
+	///     publish mode.
+	///     <para>
+	///     The other half of that predicate is deliberately NOT ported: it asks whether a readonly field's
+	///     TYPE is registered as a singleton, which is a property of the consumer's service collection and
+	///     not of any compilation. A readonly field is therefore not reported here, so this is a lower
+	///     bound on instance state rather than the whole of it.
+	///     </para>
+	/// </remarks>
+	/// <param name="handlerType"> The handler being described. </param>
+	/// <param name="contextPropertyName">
+	///     The per-dispatch context property, when the handler uses the property convention. Its backing
+	///     field is mutable by construction and is excluded: it is the supported way to receive a context,
+	///     the framework assigns it per dispatch through a generated setter, and the runtime guard already
+	///     refuses to share a handler that has one.
+	/// </param>
+	private static string MutableInstanceState(INamedTypeSymbol handlerType, string? contextPropertyName)
+	{
+		var named = new List<string>();
+
+		for (var type = handlerType; type is not null && type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+		{
+			foreach (var member in type.GetMembers())
+			{
+				if (member is not IFieldSymbol { IsStatic: false, IsConst: false, IsReadOnly: false } field)
+				{
+					continue;
+				}
+
+				// An auto-property with a setter is reported as the PROPERTY a consumer can see, not as
+				// the backing field they cannot. Naming "<Tenant>k__BackingField" sends them looking for
+				// a declaration that is not in their source.
+				var name = field.AssociatedSymbol?.Name ?? field.Name;
+				if (name == contextPropertyName)
+				{
+					continue;
+				}
+
+				named.Add(name);
+			}
+		}
+
+		return named.Count == 0 ? string.Empty : string.Join(", ", named);
 	}
 
 	/// <summary>
@@ -230,10 +355,6 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("/// Generated module initializer that registers AOT-safe handler context setters");
 		_ = sb.AppendLine("/// into the framework's <see cref=\"HandlerActivatorRegistry\"/>.");
 		_ = sb.AppendLine("/// </summary>");
-		_ = sb.AppendLine("[UnconditionalSuppressMessage(\"AOT\", \"IL2026:RequiresUnreferencedCode\",");
-		_ = sb.AppendLine("    Justification = \"Generated code registers typed context setters, no reflection.\")]");
-		_ = sb.AppendLine("[UnconditionalSuppressMessage(\"AOT\", \"IL3050:RequiresDynamicCode\",");
-		_ = sb.AppendLine("    Justification = \"Generated code registers typed context setters, no runtime code generation.\")]");
 		_ = sb.AppendLine("internal static class GeneratedHandlerActivatorRegistrations");
 		_ = sb.AppendLine("{");
 		_ = sb.AppendLine("    [ModuleInitializer]");
@@ -274,6 +395,22 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 
 	private static void GenerateDirectActionDispatch(SourceProductionContext context, List<HandlerInfo> handlers)
 	{
+		var ambiguousPairs = new HashSet<(string Handler, string Message)>();
+		foreach (var group in handlers.Where(static handler => handler.HandlerKind is "IActionHandler" or "IEventHandler" or "IDocumentHandler")
+			.GroupBy(static handler => (Handler: handler.HandlerType, Message: handler.MessageTypeKey)))
+		{
+			var contracts = group.Select(static handler => handler.InterfaceType).Distinct(StringComparer.Ordinal).OrderBy(static name => name, StringComparer.Ordinal).ToArray();
+			if (contracts.Length < 2)
+			{
+				continue;
+			}
+			_ = ambiguousPairs.Add(group.Key);
+			context.ReportDiagnostic(Diagnostic.Create(new DiagnosticDescriptor(
+				"HND002", "Ambiguous generated invocation contract",
+				"Handler '{0}' declares multiple invocation contracts for message '{1}': {2}. Automatic invocation registration is omitted for this pair. Register one explicit HandlerInvokerRegistry.RegisterInvoker and explicitly compose the chosen closed handler contract in DI before resolving the framework bus.",
+				"Excalibur.Dispatch.Messaging.Generators", DiagnosticSeverity.Info, isEnabledByDefault: true),
+				Location.None, group.Key.Handler, group.Key.Message, string.Join(", ", contracts)));
+		}
 		var sb = new StringBuilder();
 
 		_ = sb.AppendLine("// <auto-generated/>");
@@ -291,13 +428,13 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("namespace Excalibur.Dispatch.Generated;");
 		_ = sb.AppendLine();
 		_ = sb.AppendLine("/// <summary>");
-		_ = sb.AppendLine("/// Compile-time generated registrations of the typed invoker for every discovered handler.");
+		_ = sb.AppendLine("/// Complete compiled invocation registrations for supported, unambiguous handler/message pairs.");
 		_ = sb.AppendLine("/// </summary>");
 		_ = sb.AppendLine("internal static class PrecompiledDirectActionDispatch");
 		_ = sb.AppendLine("{");
 		_ = sb.AppendLine(" /// <summary>");
-		_ = sb.AppendLine(" /// Registers each discovered handler's typed invoker with the framework's PrecompiledDirectDispatchRegistry");
-		_ = sb.AppendLine(" /// at module load, so LocalMessageBus can discover it without reflecting over loaded assemblies.");
+		_ = sb.AppendLine(" /// Publishes supported handler/message registrations through PrecompiledDirectDispatchRegistry at module load.");
+		_ = sb.AppendLine(" /// Invalid or ambiguous pairs are omitted with diagnostics and require explicit consumer composition.");
 		_ = sb.AppendLine(" /// </summary>");
 		_ = sb.AppendLine(" [ModuleInitializer]");
 		_ = sb.AppendLine(" [SuppressMessage(\"Usage\", \"CA2255:The 'ModuleInitializer' attribute should not be used in libraries\",");
@@ -305,26 +442,41 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine(" public static void Initialize()");
 		_ = sb.AppendLine(" {");
 
-		// One typed invoker per discovered (message, handler) pair. The local bus builds its dispatch plan
-		// from these on every runtime, so a discovered handler never needs runtime code generation.
+		// Ambiguous pairs remain available to explicit manual registration after module initialization.
+		// DI composition remains; framework-bus preflight requires compiled or supported capability metadata.
 		var seenPairs = new HashSet<string>(StringComparer.Ordinal);
 		foreach (var handler in handlers)
 		{
-			// Only actions and events reach the local bus; document and streaming handlers are resolved from
-			// the container by the dispatcher's own entry points.
-			if (handler.HandlerKind is not ("IActionHandler" or "IEventHandler"))
+			if (handler.HandlerKind is not ("IActionHandler" or "IEventHandler" or "IDocumentHandler"))
+			{
+				continue;
+			}
+			if (handler.InvalidActionResponses is { } declaredResponses)
+			{
+				context.ReportDiagnostic(Diagnostic.Create(new DiagnosticDescriptor(
+					"HND003", "Response-less action handler for a response action",
+					"Handler '{0}' uses a response-less action contract for message '{1}', which declares response type(s) '{2}'. Its invalid action bridge is omitted. Use a response-bearing handler contract or explicitly register a compiled adapter with a declared response type and compose that handler in DI before resolving the framework bus.",
+					"Excalibur.Dispatch.Messaging.Generators", DiagnosticSeverity.Info, isEnabledByDefault: true),
+					Location.None, handler.HandlerType, handler.MessageTypeKey, declaredResponses));
+				continue;
+			}
+			if (ambiguousPairs.Contains((handler.HandlerType, handler.MessageTypeKey)))
 			{
 				continue;
 			}
 
 			var messageType = handler.MessageType;
 			var handlerType = handler.HandlerType;
-			if (!seenPairs.Add(messageType + "|" + handlerType))
+			if (!seenPairs.Add(handler.InterfaceType + "|" + handlerType))
 			{
 				continue;
 			}
 
-			if (handler.HandlerKind == "IEventHandler")
+			if (handler.HandlerKind == "IDocumentHandler")
+			{
+				_ = sb.AppendLine($" PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<{messageType}, {handlerType}>();");
+			}
+			else if (handler.HandlerKind == "IEventHandler")
 			{
 				_ = sb.AppendLine($" PrecompiledDirectDispatchRegistry.RegisterEventHandler<{messageType}, {handlerType}>();");
 			}
@@ -350,9 +502,19 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 	/// </summary>
 	private static void GenerateDiscoveredHandlersExtension(SourceProductionContext context, List<HandlerInfo> handlers, bool emitUseSourceGeneration)
 	{
+		// Not emitted when nothing was discovered, and this is NOT the ideal shape. A consumer following
+		// the getting-started page in order calls AddDiscoveredHandlers before writing their first
+		// handler and gets a compile error on the call the page just told them to make. Emitting an
+		// empty one would fix that -- except that the framework's own assemblies run this generator too
+		// and declare no handlers, so an unconditional empty method lands in Excalibur.Dispatch itself;
+		// every assembly holding an InternalsVisibleTo grant from it then sees that copy alongside the
+		// one generated for itself, and the call becomes CS0121 ambiguous between two identical internal
+		// signatures. Measured: 1 error in Excalibur.Dispatch.Tests. Closing this properly means not
+		// running the generator over the framework assemblies, which is a build decision rather than a
+		// generator one.
 		if (handlers.Count == 0)
 		{
-			return; // No handlers discovered — don't emit an empty extension
+			return;
 		}
 
 		var sb = new StringBuilder();
@@ -365,14 +527,26 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		_ = sb.AppendLine("using Microsoft.Extensions.DependencyInjection.Extensions;");
 		_ = sb.AppendLine("using Excalibur.Dispatch.Configuration;");
 		_ = sb.AppendLine();
-		_ = sb.AppendLine("namespace Excalibur.Dispatch.Configuration;");
-		_ = sb.AppendLine();
+
+		// Deliberately the GLOBAL namespace, and this is the whole point of the file's placement. The
+		// method extends IDispatchBuilder, so the obvious home is that type's own namespace -- but a
+		// consumer composing through a lambda, services.AddDispatch(d => d.AddDiscoveredHandlers()),
+		// never names IDispatchBuilder and so has no using for it. Extension lookup needs the
+		// CONTAINING namespace imported, so the method was invisible with no diagnostic saying why: a
+		// discoverability cliff in front of the one registration path that is AOT-safe. In the global
+		// namespace it is in scope wherever IDispatchBuilder is, which is the only place it applies.
 		_ = sb.AppendLine("/// <summary>");
 		_ = sb.AppendLine("/// Source-generated extension for AOT-safe handler registration.");
 		_ = sb.AppendLine("/// Call <c>dispatch.AddDiscoveredHandlers()</c> instead of");
 		_ = sb.AppendLine("/// <c>dispatch.AddHandlersFromAssembly(typeof(Program).Assembly)</c>");
 		_ = sb.AppendLine("/// for zero-reflection, fully AOT-compatible handler registration.");
 		_ = sb.AppendLine("/// </summary>");
+		_ = sb.AppendLine("/// <remarks>");
+		_ = sb.AppendLine("/// Generated per project and internal to it, so it registers the handlers THIS project");
+		_ = sb.AppendLine("/// declares. Handlers in a referenced class library generate their own copy in that");
+		_ = sb.AppendLine("/// library; have the library expose a registration method of its own that calls it, and");
+		_ = sb.AppendLine("/// call that from the host.");
+		_ = sb.AppendLine("/// </remarks>");
 		_ = sb.AppendLine("internal static class GeneratedHandlerRegistrationExtensions");
 		_ = sb.AppendLine("{");
 		_ = sb.AppendLine("    /// <summary>");
@@ -519,5 +693,7 @@ public sealed class HandlerRegistrySourceGenerator : IIncrementalGenerator
 		string HandlerKind,
 		bool UsesContextInterface,
 		string? ContextPropertyName,
-		string PropertyRoots);
+		string PropertyRoots,
+		string? InvalidActionResponses,
+		string MutableInstanceState);
 }

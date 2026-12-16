@@ -335,6 +335,25 @@ services.AddElasticSearchProjectionStore<OrderProjection>(
     options => options.Index.IndexPrefix = "orders");
 ```
 
+On first use, the store checks the concrete index against the declared projection mapping.
+If application fields are missing, it adds them with `PUT _mapping` and verifies the result.
+The account needs permission to update mappings when fields are added. A compatible index
+requires no mapping write. Existing field conflicts and missing reserved projection position
+metadata stop initialization before any mapping update.
+Automatic additions support field types, object properties, multi-fields and the
+scaling factor for scaled floats. Provision fields with other options such as
+`ignore_above` explicitly before deploying. This prevents a concurrent initializer
+from overwriting a field setting that another host just added.
+
+Adding a mapping leaves existing documents unchanged. Replay or rebuild projections if older
+documents need values for new fields. For an incompatible field type, migrate to a new index.
+
+For a query host set `options.ReadOnly = true` in the projection store registration.
+This overrides index creation and automatic field additions. The store validates the existing
+mapping, rejects writes and rebuilds, and does not expose a search refresh barrier. The default
+is writable. Register projection handlers and processing only on the writer. Use separate
+Elasticsearch credentials to enforce the same permissions for direct clients.
+
 ### Projection Rebuild
 
 ```csharp

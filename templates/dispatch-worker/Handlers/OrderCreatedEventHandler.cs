@@ -31,4 +31,7 @@ public sealed class OrderCreatedEventHandler : IEventHandler<OrderCreatedEvent>
 /// <summary>
 /// Represents an order created event.
 /// </summary>
+#if (UseKafka)
+[MessageName("orders.created.v1")]
+#endif
 public sealed record OrderCreatedEvent(Guid OrderId, string ProductId, int Quantity) : IDispatchEvent;

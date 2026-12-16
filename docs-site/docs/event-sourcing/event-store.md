@@ -55,6 +55,13 @@ var encoder = services.GetRequiredService<EventDataEncoder>();
 var eventData = encoder.Encode(domainEvents, aggregateId: "order-123", aggregateType: "Order");
 ```
 
+Each event in one append batch must have a distinct `EventId`. The stores compare IDs
+ordinally, so `event-1` and `EVENT-1` are different identities. Repeating an ID in the
+same batch is a caller error: `AppendAsync` throws `ArgumentException` before accessing
+storage and writes none of the batch. Give separate events separate identities; preserve
+the original ordered events and identities when reconciling or retrying the same append.
+This batch check does not create a store-wide deduplication service.
+
 ## Configuration
 
 ### SQL Server
@@ -214,7 +221,7 @@ interleaved insert/counter experiment on one machine. The source revision,
 complete environment, repetitions and uncertainty are not recorded here. They do
 not establish current capacity, a speedup or zero counter-allocation cost.
 
-| | ms per operation |
+| | ms per operation, measured November 2026 |
 |---|---:|
 | a plain insert in its own transaction | 2.00 |
 | **the same insert plus the counter allocation, one transaction** | **1.91** |

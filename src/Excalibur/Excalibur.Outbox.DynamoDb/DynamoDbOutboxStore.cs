@@ -306,7 +306,14 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				WriteStoreTelemetry.Providers.DynamoDb,
 				"get_pending");
 			LogOperationFailed("GetPending", ex.Message, ex);
-			return new CloudQueryResult<CloudOutboxMessage>([], 0);
+
+			// RETHROWN, deliberately. This read is the recovery path: it is how a message the change feed
+			// never surfaced is found again. Returning an empty result on a service fault made "your index
+			// is missing" and "nothing is pending" the same observation, so a misprovisioned table reported
+			// a healthy, permanently empty outbox and the messages in it were never delivered. An empty
+			// result from this member now means the partition has nothing pending, and nothing else.
+			// ClaimPendingAsync already propagates; the two reads now agree.
+			throw;
 		}
 		finally
 		{
@@ -346,8 +353,7 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		var leaseCutoff = DateTimeOffset.UtcNow.AddSeconds(-_options.LeaseTimeoutSeconds)
-			.ToString("o", CultureInfo.InvariantCulture);
+		var leaseCutoff = FormatInstant(DateTimeOffset.UtcNow.AddSeconds(-_options.LeaseTimeoutSeconds));
 
 		try
 		{
@@ -502,7 +508,9 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 		// slow drain and a second dispatcher publishing the same message. The eligibility cutoff is
 		// deliberately NOT re-anchored: it stays at the batch-start value, because an older cutoff is the
 		// conservative direction (it judges fewer leases expired) and so cannot admit a live lease.
-		var nowText = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+		// Written in the same normalised form as the cutoff it will later be compared against: the
+		// comparison is lexicographic, so the two formats must not be allowed to drift apart.
+		var nowText = FormatInstant(DateTimeOffset.UtcNow);
 
 		var request = new UpdateItemRequest
 		{
@@ -594,7 +602,7 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				ExpressionAttributeValues = new Dictionary<string, AttributeValue>
 				{
 					[":true"] = new() { BOOL = true },
-					[":publishedAt"] = new() { S = publishedAt.ToString("o") }
+					[":publishedAt"] = new() { S = FormatInstant(publishedAt) }
 				},
 				ExpressionAttributeNames = new Dictionary<string, string> { ["#pk"] = _options.PartitionKeyAttribute },
 				ReturnConsumedCapacity = ReturnConsumedCapacity.TOTAL
@@ -698,10 +706,32 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 							requestCharge: perItemCharge));
 					}
 				}
+				catch (TransactionCanceledException ex)
+				{
+					// TransactWriteItems is atomic, so NOTHING in this chunk was written and every message
+					// in it is still unpublished. What this catch adds over the general one below is
+					// attribution: CancellationReasons is positionally aligned with TransactItems, so the
+					// reason for each message is reported against that message's own id. A failed existence
+					// condition means the id names no stored message, which the caller cannot otherwise
+					// distinguish from a throughput rejection.
+					for (var i = 0; i < count; i++)
+					{
+						var reason = ex.CancellationReasons is { } reasons && i < reasons.Count ? reasons[i] : null;
+						var isUnknownMessage = string.Equals(reason?.Code, "ConditionalCheckFailed", StringComparison.Ordinal);
+
+						operationResults.Add(new CloudOperationResult(
+							success: false,
+							statusCode: (int)ex.StatusCode,
+							requestCharge: 0,
+							errorMessage: isUnknownMessage
+								? $"Message '{messageIdList[offset + i]}' was not found in partition '{partitionKey.Value}', so it was not marked published. The batch was rejected atomically and no message in it was marked."
+								: $"Message '{messageIdList[offset + i]}' was not marked published: {reason?.Message ?? ex.Message}"));
+					}
+				}
 				catch (AmazonDynamoDBException ex)
 				{
-					// The whole chunk was rejected atomically (e.g. TransactionCanceledException) — record
-					// every message in it as not-published so the caller sees the failure.
+					// The whole chunk was rejected atomically — record every message in it as
+					// not-published so the caller sees the failure.
 					for (var i = 0; i < count; i++)
 					{
 						operationResults.Add(new CloudOperationResult(
@@ -752,13 +782,18 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 		var values = new Dictionary<string, AttributeValue>
 		{
 			[":true"] = new() { BOOL = true },
-			[":publishedAt"] = new() { S = publishedAt.ToString("o") }
+			[":publishedAt"] = new() { S = FormatInstant(publishedAt) }
 		};
 
 		if (ttl > 0)
 		{
-			values[":ttl"] = new() { N = ttl.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+			values[":ttl"] = new() { N = ttl.ToString(CultureInfo.InvariantCulture) };
 		}
+
+		// The partition key placeholder is always needed now that the existence condition names it; the
+		// ttl placeholder is added below only when the expression actually references it, because DynamoDB
+		// rejects a request carrying an unused ExpressionAttributeName.
+		var names = new Dictionary<string, string> { ["#pk"] = _options.PartitionKeyAttribute };
 
 		var item = new Update
 		{
@@ -768,8 +803,14 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				[_options.PartitionKeyAttribute] = new() { S = partitionKey.Value },
 				[_options.SortKeyAttribute] = new() { S = messageId }
 			},
-			// See MarkAsPublishedAsync: "ttl" is a DynamoDB reserved keyword and must go through an
-			// ExpressionAttributeNames placeholder rather than being named literally in the expression.
+			// Carries the SAME existence condition as the single-message MarkAsPublishedAsync, and for the
+			// same reason: an Update with no condition is an upsert, so an id that names no stored message
+			// would CREATE a payload-less row already marked published and report that as success. The
+			// caller would be told its message was delivered while the real one was never marked, and
+			// nothing downstream would ever contradict it.
+			ConditionExpression = "attribute_exists(#pk)",
+			// "ttl" is a DynamoDB reserved keyword and must go through an ExpressionAttributeNames
+			// placeholder rather than being named literally in the expression.
 			// Leaves the pending index in the same write, as MarkAsPublishedAsync does.
 			UpdateExpression = "SET isPublished = :true, publishedAt = :publishedAt"
 							   + (ttl > 0 ? ", #ttl = :ttl" : "")
@@ -779,8 +820,10 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 
 		if (ttl > 0)
 		{
-			item.ExpressionAttributeNames = new Dictionary<string, string> { ["#ttl"] = _options.TtlAttribute };
+			names["#ttl"] = _options.TtlAttribute;
 		}
+
+		item.ExpressionAttributeNames = names;
 
 		return new TransactWriteItem { Update = item };
 	}
@@ -795,7 +838,7 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 
 		var stopwatch = ValueStopwatch.StartNew();
 		var result = WriteStoreTelemetry.Results.Success;
-		var cutoffDate = DateTimeOffset.UtcNow.Subtract(retentionPeriod).ToString("o");
+		var cutoffDate = FormatInstant(DateTimeOffset.UtcNow.Subtract(retentionPeriod));
 		var deletedCount = 0;
 		double totalCapacity = 0;
 
@@ -1112,19 +1155,7 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 				// between our DescribeTable and CreateTable. Benign — fall through to wait-for-active.
 			}
 
-			// Wait for table to become active
-			var timeout = DateTimeOffset.UtcNow.AddMinutes(2);
-			while (DateTimeOffset.UtcNow < timeout)
-			{
-				var describe = await _client!.DescribeTableAsync(_options.TableName, cancellationToken)
-					.ConfigureAwait(false);
-				if (describe.Table.TableStatus == TableStatus.ACTIVE)
-				{
-					break;
-				}
-
-				await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
-			}
+			await WaitForTableAndPendingIndexAsync(cancellationToken).ConfigureAwait(false);
 
 			// Enable TTL if configured
 			if (_options.DefaultTimeToLiveSeconds > 0)
@@ -1136,6 +1167,58 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 						TimeToLiveSpecification = new TimeToLiveSpecification { Enabled = true, AttributeName = _options.TtlAttribute }
 					}, cancellationToken).ConfigureAwait(false);
 			}
+
+			return;
+		}
+
+		// The table already existed, so the creation block above never ran -- and that block is the ONLY
+		// place the pending index is declared. A table provisioned by the consumer (Terraform, CDK, a
+		// console click) can therefore be missing the index entirely, and nothing here noticed: the
+		// failure surfaced later, at query time, on the read whose job is recovery. Checking it at
+		// initialisation turns a permanently-empty outbox into a refusal that names what to create.
+		await WaitForTableAndPendingIndexAsync(cancellationToken).ConfigureAwait(false);
+	}
+
+	// Polls until the table AND the pending index are both ACTIVE, and THROWS rather than returning when
+	// they are not. The previous wait loop exited on its own deadline and fell through to report success,
+	// so a table that never came up was indistinguishable from one that did.
+	private async Task WaitForTableAndPendingIndexAsync(CancellationToken cancellationToken)
+	{
+		var deadline = DateTimeOffset.UtcNow.AddMinutes(2);
+
+		while (true)
+		{
+			var table = (await _client!.DescribeTableAsync(_options.TableName, cancellationToken)
+				.ConfigureAwait(false)).Table;
+
+			var index = table.GlobalSecondaryIndexes?
+				.Find(i => string.Equals(i.IndexName, _options.CreatedAtIndexName, StringComparison.Ordinal));
+
+			if (table.TableStatus == TableStatus.ACTIVE && index?.IndexStatus == IndexStatus.ACTIVE)
+			{
+				return;
+			}
+
+			// A missing index is terminal: waiting cannot create one, so fail immediately and name it.
+			if (table.TableStatus == TableStatus.ACTIVE && index is null)
+			{
+				throw new InvalidOperationException(
+					$"DynamoDB table '{_options.TableName}' has no global secondary index named "
+					+ $"'{_options.CreatedAtIndexName}'. The outbox reads pending messages through that index "
+					+ $"to return them in creation order, so without it no message is ever found to publish. "
+					+ $"Create it with partition key '{_options.PartitionKeyAttribute}' (S), sort key "
+					+ $"'{PendingIndexKey}' (S) and ProjectionType ALL, or let the store provision the table.");
+			}
+
+			if (DateTimeOffset.UtcNow >= deadline)
+			{
+				throw new TimeoutException(
+					$"DynamoDB table '{_options.TableName}' did not become usable within 2 minutes "
+					+ $"(table status '{table.TableStatus}', index '{_options.CreatedAtIndexName}' status "
+					+ $"'{index?.IndexStatus.ToString() ?? "missing"}').");
+			}
+
+			await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
@@ -1151,6 +1234,15 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 		}
 	}
 
+	// The pending index's range key is this string, and DynamoDB orders a range key LEXICOGRAPHICALLY.
+	// A DateTimeOffset renders its own offset under "o", so two hosts in different zones staging the same
+	// instant produce different strings, and an earlier instant written at +05:00 sorts AFTER a later one
+	// written at +00:00 -- the index then reports an order that is not creation order, which is the FIFO
+	// guarantee the store contract makes. Converting to UTC first makes every value fixed-width and
+	// Z-suffixed, so lexicographic order IS chronological order regardless of the staging host's zone.
+	private static string FormatInstant(DateTimeOffset instant) =>
+		instant.UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
+
 	private Dictionary<string, AttributeValue> ToAttributeMap(CloudOutboxMessage message, IPartitionKey partitionKey)
 	{
 		var item = new Dictionary<string, AttributeValue>
@@ -1159,15 +1251,15 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 			[_options.SortKeyAttribute] = new() { S = message.MessageId },
 			["messageType"] = new() { S = message.MessageType },
 			["payload"] = new() { S = Convert.ToBase64String(message.Payload) },
-			[CreatedOn] = new() { S = message.CreatedAt.ToString("o") },
+			[CreatedOn] = new() { S = FormatInstant(message.CreatedAt) },
 			["isPublished"] = new() { BOOL = message.IsPublished },
-			["retryCount"] = new() { N = message.RetryCount.ToString() }
+			["retryCount"] = new() { N = message.RetryCount.ToString(CultureInfo.InvariantCulture) }
 		};
 
 		// Only an unpublished message is in the pending index.
 		if (!message.IsPublished)
 		{
-			item[PendingIndexKey] = new() { S = message.CreatedAt.ToString("o") };
+			item[PendingIndexKey] = new() { S = FormatInstant(message.CreatedAt) };
 		}
 
 		if (message.Headers != null)
@@ -1212,7 +1304,7 @@ public sealed partial class DynamoDbOutboxStore : ICloudNativeOutboxStore, IClou
 
 		if (message.PublishedAt.HasValue)
 		{
-			item["publishedAt"] = new() { S = message.PublishedAt.Value.ToString("o") };
+			item["publishedAt"] = new() { S = FormatInstant(message.PublishedAt.Value) };
 		}
 
 		if (!string.IsNullOrEmpty(message.LastError))

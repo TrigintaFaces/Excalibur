@@ -290,17 +290,18 @@ public class Percentage : ValueObjectBase
 Use value objects to express domain concepts clearly:
 
 ```csharp
-[MessageName("Order")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
-    public CustomerId CustomerId { get; private set; }
-    public Money Total { get; private set; }
-    public Address ShippingAddress { get; private set; }
-    public DateRange DeliveryWindow { get; private set; }
+    public bool IsShipped { get; private set; }
+    public Address? ShippingAddress { get; private set; }
 
     public void UpdateShippingAddress(Address newAddress)
     {
-        if (Status != OrderStatus.Draft)
+        if (IsShipped)
             throw new InvalidOperationException("Cannot update shipped order");
 
         RaiseEvent(new ShippingAddressUpdated(Id, newAddress));
@@ -312,7 +313,15 @@ public class Order : AggregateRoot<Guid>
         ShippingAddress = e.NewAddress;
         return true;
     }
+
+    protected override bool ApplyEventInternal(IDomainEvent change) =>
+        change is ShippingAddressUpdated updated && Apply(updated);
 }
+
+[MessageName("Contoso.Orders.ShippingAddressUpdated")]
+public sealed record ShippingAddressUpdated(Guid OrderId, Address NewAddress) : DomainEvent;
+
+public sealed record Address(string Street, string City, string PostalCode);
 ```
 
 ## Using Records as Value Objects

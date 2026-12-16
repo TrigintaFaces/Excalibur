@@ -216,8 +216,11 @@ def main():
             # the direction that matters: a project vanishing from the shipping census means a shipped
             # package stopped being enumerated, and raising the number would hide it. Check the direction,
             # never just the count, before updating this again.
-            if len(shipping)!=202:
-                raise Refusal('Release shipping-path control expected 202 valid projects')
+            # 202 -> 203: commit 0249c43ca1 added Excalibur.Dispatch.CloudEvents. Comparing the complete
+            # path sets before that extraction and now finds exactly that addition and zero removals;
+            # independent packable-project enumeration matches all 203 shipping project identities.
+            if len(shipping)!=203:
+                raise Refusal('Release shipping-path control expected 203 valid projects')
             synthetic=output/'synthetic-filter'
             synthetic.mkdir()
             (synthetic/'project.csproj').write_text('<Project />',encoding='utf-8')

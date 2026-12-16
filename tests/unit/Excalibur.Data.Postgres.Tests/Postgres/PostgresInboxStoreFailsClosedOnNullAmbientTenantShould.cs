@@ -77,6 +77,8 @@ public sealed class PostgresInboxStoreFailsClosedOnNullAmbientTenantShould
 		{ "TryMarkAsProcessedAsync", static s => new ValueTask(s.TryMarkAsProcessedAsync("m", "h", CancellationToken.None).AsTask()) },
 		{ "TryClaimAsync", static s => new ValueTask(s.TryClaimAsync("m", "h", CancellationToken.None).AsTask()) },
 		{ "TryAcquireLeaseAsync", static s => new ValueTask(s.TryAcquireLeaseAsync("m", "h", TimeSpan.FromMinutes(1), CancellationToken.None).AsTask()) },
+		{ "TryAcquireRecoveryLeaseAsync", static s => new ValueTask(s.TryAcquireRecoveryLeaseAsync("m", "h", TimeSpan.FromMinutes(1), DateTimeOffset.UtcNow, CancellationToken.None).AsTask()) },
+		{ "RecordRecoveryDispositionAsync", static s => new ValueTask(s.RecordRecoveryDispositionAsync("m", "h", new InboxRetryLease(new LeaseToken("term"), 3), InboxRecoveryDisposition.DeadLetterAcknowledged, false, "acknowledged", CancellationToken.None).AsTask()) },
 		{ "CompleteAsync", static s => new ValueTask(s.CompleteAsync("m", "h", new LeaseToken("term"), CancellationToken.None).AsTask()) },
 		{ "FailAsync", static s => new ValueTask(s.FailAsync("m", "h", new LeaseToken("term"), "boom", CancellationToken.None).AsTask()) },
 		{ "ReleaseAsync", static s => s.ReleaseAsync("m", "h", CancellationToken.None) },
@@ -172,6 +174,28 @@ public sealed class PostgresInboxStoreFailsClosedOnNullAmbientTenantShould
 			"The admin drain (GetAllEntries) must reach SQL even with a null ambient tenant — it is deliberately " +
 			"cross-tenant and unguarded (SA criterion 2). If it throws ArgumentException, the fail-closed guard has " +
 			"leaked from the tenant-facing dedup ops onto the drain, breaking background re-admission.");
+	}
+
+	[Fact]
+	public async Task ReachSql_OnTheRecoveryInventory_EvenWhenAmbientTenantIsNull()
+	{
+		var store = CreateStore(tenantContext: new AmbientTenantContext(tenantId: null));
+
+		await Should.ThrowAsync<SentinelConnectionReached>(
+			async () => await store.GetAllTenantsRecoveryEntriesAsync(DateTimeOffset.UtcNow, 1, CancellationToken.None),
+			"Recovery inventory is estate-wide and must reach SQL without an ambient tenant.");
+	}
+
+	[Fact]
+	public async Task ReachSql_OnTheAdminRecoveryDisposition_EvenWhenAmbientTenantIsNull()
+	{
+		var store = CreateStore(tenantContext: new AmbientTenantContext(tenantId: null));
+
+		await Should.ThrowAsync<SentinelConnectionReached>(
+			async () => await store.RecordRecoveryDispositionAsync(
+				KeyedTenantPartition.Scoped("tenant-a"), "m", "h", 3,
+				InboxRecoveryDisposition.DeadLetterAcknowledged, false, "acknowledged", CancellationToken.None),
+			"Administrative recovery finalization must use its explicit partition and reach SQL despite a null ambient tenant.");
 	}
 
 	[Theory]

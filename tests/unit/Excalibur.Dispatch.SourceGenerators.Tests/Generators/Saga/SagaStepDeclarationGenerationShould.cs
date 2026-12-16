@@ -33,6 +33,7 @@ public sealed class SagaStepDeclarationGenerationShould
 		        public string? StepName { get; set; }
 		        public int Order { get; set; }
 		        public int TimeoutSeconds { get; set; }
+		        public Excalibur.Saga.Orchestration.SagaStepFailureEffect FailureEffect { get; set; }
 		    }
 
 		    [System.AttributeUsage(System.AttributeTargets.Method)]
@@ -49,9 +50,15 @@ public sealed class SagaStepDeclarationGenerationShould
 		    using System.Threading;
 		    using System.Threading.Tasks;
 
+		    public enum SagaStepFailureEffect
+		    {
+		        Unknown = 0,
+		        None = 1,
+		    }
+
 		    public sealed class SagaStepDeclarations
 		    {
-		        public void Add(string stepName, Func<CancellationToken, Task> execute, Func<CancellationToken, Task>? compensate, TimeSpan timeout) { }
+		        public void Add(string stepName, Func<CancellationToken, Task> execute, Func<CancellationToken, Task>? compensate, TimeSpan timeout, SagaStepFailureEffect failureEffect) { }
 		    }
 
 		    public abstract class SagaBase<TSagaState>
@@ -96,6 +103,43 @@ public sealed class SagaStepDeclarationGenerationShould
 		}
 		""";
 
+	private const string EffectFreeStepSaga = Usings + """
+		namespace Shop
+		{
+		    public sealed class OrderState { }
+
+		    public sealed partial class OrderSaga : SagaBase<OrderState>
+		    {
+		        [SagaStep(Order = 1, FailureEffect = SagaStepFailureEffect.None)]
+		        private Task ValidateAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+		        [SagaStep(Order = 2)]
+		        private Task ChargeAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+		    }
+		}
+		""";
+
+	/// <summary>
+	/// The declaration a consumer writes on the attribute must reach the generated step, or the only way
+	/// to say "a throw from this step leaves nothing behind" is silently inert and every such step is
+	/// compensated instead of retried.
+	/// </summary>
+	[Fact]
+	public void CarryTheDeclaredFailureEffectIntoTheGeneratedStep()
+	{
+		var run = Run<SagaMetadataGenerator>(EffectFreeStepSaga);
+
+		run.Diagnostics.ShouldBeEmpty();
+		var source = run.Source("Shop.OrderSaga.SagaSteps.g.cs");
+
+		source.ShouldContain(
+			"steps.Add(\"Validate\", this.ValidateAsync, null, global::System.TimeSpan.Zero, global::Excalibur.Saga.Orchestration.SagaStepFailureEffect.None);");
+
+		// A step that declares nothing must get the default, which is the value that cannot lose an undo.
+		source.ShouldContain(
+			"steps.Add(\"Charge\", this.ChargeAsync, null, global::System.TimeSpan.Zero, global::Excalibur.Saga.Orchestration.SagaStepFailureEffect.Unknown);");
+	}
+
 	[Fact]
 	public void EmitADeclareStepsOverrideThatBindsEachMethodAsADelegate()
 	{
@@ -114,9 +158,9 @@ public sealed class SagaStepDeclarationGenerationShould
 			        /// <inheritdoc/>
 			        protected override void DeclareSteps(global::Excalibur.Saga.Orchestration.SagaStepDeclarations steps)
 			        {
-			            steps.Add("Reserve", this.ReserveAsync, this.ReleaseAsync, global::System.TimeSpan.Zero);
-			            steps.Add("Charge", this.ChargeCardAsync, this.RefundAsync, global::System.TimeSpan.FromSeconds(30));
-			            steps.Add("Ship", this.ShipAsync, null, global::System.TimeSpan.Zero);
+			            steps.Add("Reserve", this.ReserveAsync, this.ReleaseAsync, global::System.TimeSpan.Zero, global::Excalibur.Saga.Orchestration.SagaStepFailureEffect.Unknown);
+			            steps.Add("Charge", this.ChargeCardAsync, this.RefundAsync, global::System.TimeSpan.FromSeconds(30), global::Excalibur.Saga.Orchestration.SagaStepFailureEffect.Unknown);
+			            steps.Add("Ship", this.ShipAsync, null, global::System.TimeSpan.Zero, global::Excalibur.Saga.Orchestration.SagaStepFailureEffect.Unknown);
 			        }
 			    }
 			}

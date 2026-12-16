@@ -19,10 +19,9 @@ namespace Excalibur.Dispatch.Delivery.Handlers;
 /// <param name="handlerType"> The type of the handler implementation that processes the message. </param>
 /// <param name="expectsResponse"> Indicates whether this handler returns a response after processing. </param>
 /// <param name="responseType">
-/// The response type the handler produces when <paramref name="expectsResponse" /> is <see langword="true" />.
-/// Optional so every existing 3-argument call site, including the source generator's emitted registration, stays
-/// source-compatible; a caller that omits it gets a <see langword="null" /> <see cref="ResponseType" /> and the
-/// consumer falls back to the reflective path.
+/// The declared response type, when supplied by handler composition. A complete compiled invocation registration
+/// can supply omitted response metadata; omission does not enable reflective invocation. A capability-only
+/// response entry requires this metadata and a prebound compiled result contract before handler activation.
 /// </param>
 internal sealed class HandlerRegistryEntry(
 	Type messageType,
@@ -59,20 +58,18 @@ internal sealed class HandlerRegistryEntry(
 	/// </summary>
 	/// <value> <c> true </c> if the handler returns a response; <c> false </c> if it processes messages without returning data. </value>
 	/// <remarks>
-	/// This property enables the message processing pipeline to handle command and query patterns differently, ensuring that responses are
-	/// properly awaited and returned for query operations while allowing fire-and-forget behavior for command operations. This supports the
-	/// CQRS architectural pattern implementation within the messaging framework.
+	/// Both command and query operations are awaited. A command completes without a declared typed response;
+	/// a query additionally returns its response through the selected compiled result contract.
 	/// </remarks>
 	public bool ExpectsResponse { get; } = expectsResponse;
 
 	/// <summary>
-	/// Gets the response type produced by the handler when <see cref="ExpectsResponse" /> is <see langword="true" />,
-	/// or <see langword="null" /> when the handler does not return a response, or was registered through a caller
-	/// that did not supply it.
+	/// Gets the declared response type supplied by handler composition, or <see langword="null" /> when none
+	/// was supplied. A selected compiled invocation registration can carry its own response contract.
 	/// </summary>
 	/// <remarks>
-	/// Carrying the response type here lets direct-action dispatch plan construction read it directly instead of
-	/// recovering it by reflecting over <see cref="MessageType" />'s implemented interfaces on every dispatch.
+	/// Custom invokers without a canonical invocation registration require a prebound compiled result factory
+	/// for a non-null response type. A null type selects an untyped contract, which can still preserve a raw value.
 	/// </remarks>
 	public Type? ResponseType { get; } = responseType;
 }

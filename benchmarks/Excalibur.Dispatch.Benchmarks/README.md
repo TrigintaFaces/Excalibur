@@ -234,6 +234,12 @@ append classifications, whole-store/index integrity, outbox and transport effect
 state and successful-path cleanup, with 15 negative validator controls. It does not prove
 cleanup under injected disposal failures or independently observe discarded read results.
 
+The diagnostic awaits `Task`, `ValueTask`, and `ValueTask<T>` returns before validating
+their results. Seven additional adapter controls check task identity, supported return
+shapes, pending completion with exactly one consumption, fault and cancellation propagation,
+and rejection of null or unsupported returns. These are managed functional controls;
+they do not measure throughput or establish NativeAOT compatibility.
+
 ### Encryption fixture integrity
 
 Each pre-encrypted payload owns its matching authentication-tag buffer. The earlier fixture

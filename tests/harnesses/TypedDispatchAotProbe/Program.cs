@@ -44,17 +44,30 @@ internal static class Program
 		_ = services.AddAotEventSerializer(ProbeJsonContext.Default);
 		_ = services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
 		_ = services.AddDispatchBehavior<WrappedQuery, int, AddTenBehavior>();
+		var registeredAt = sinceStart.Elapsed;
 		await using var provider = services.BuildServiceProvider();
 		var builtAt = sinceStart.Elapsed;
 		var dispatcher = provider.GetRequiredService<IDispatcher>();
+		var resolvedAt = sinceStart.Elapsed;
 		var query = new GetAnswer();
 		var ping = new Ping();
 		var happened = new Happened();
+		var firstContext = new MessageContext();
 
-		var explicitTyped = await dispatcher.DispatchAsync<GetAnswer, int>(query, new MessageContext(), CancellationToken.None);
+		var dispatchStartedAt = sinceStart.Elapsed;
+		var explicitTyped = await dispatcher.DispatchAsync<GetAnswer, int>(query, firstContext, CancellationToken.None);
 		var firstDispatchAt = sinceStart.Elapsed;
 		var coldStart = $"cold start: container built {builtAt.TotalMilliseconds:F2} ms after Main; first dispatch completed {firstDispatchAt.TotalMilliseconds:F2} ms after Main ({(firstDispatchAt - builtAt).TotalMilliseconds:F2} ms after the build)";
 		Check(explicitTyped.Succeeded && explicitTyped.ReturnValue == 42, $"explicit typed query: {explicitTyped.ErrorMessage}");
+		var runtime = RuntimeFeature.IsDynamicCodeSupported ? "JIT" : "native";
+		Console.WriteLine(FormattableString.Invariant(
+			$"FIRST_DISPATCH|runtime={runtime}|registration_ms={registeredAt.TotalMilliseconds:F6}|build_ms={(builtAt - registeredAt).TotalMilliseconds:F6}|resolve_ms={(resolvedAt - builtAt).TotalMilliseconds:F6}|dispatch_ms={(firstDispatchAt - dispatchStartedAt).TotalMilliseconds:F6}|main_to_result_ms={firstDispatchAt.TotalMilliseconds:F6}|value=42"));
+		await Console.Out.FlushAsync().ConfigureAwait(false);
+		if (args.Contains("--cold-only"))
+		{
+			Console.WriteLine("PASS: first typed result validated; cold-only run, full correctness suite not executed");
+			return 0;
+		}
 
 		// Statically typed as the interface, the call binds to the framework's DispatchAsync<TResponse>(IDispatchAction<TResponse>);
 		// GetAnswer is declared in another assembly, so no generated overload can shadow it.
@@ -100,7 +113,6 @@ internal static class Program
 		timed.Stop();
 		var perDispatch = (GC.GetAllocatedBytesForCurrentThread() - before) / (double)Iterations;
 		var nanosecondsPerDispatch = timed.Elapsed.TotalNanoseconds / Iterations;
-		var runtime = RuntimeFeature.IsDynamicCodeSupported ? "JIT" : "native";
 		Console.WriteLine(coldStart);
 		Console.WriteLine($"{runtime} typed query: {perDispatch:F1} bytes allocated per dispatch over {Iterations} dispatches");
 		Console.WriteLine($"{runtime} typed query: {nanosecondsPerDispatch:F1} ns per dispatch (mean of one timed loop of {Iterations}, after 1000 warm-up dispatches)");

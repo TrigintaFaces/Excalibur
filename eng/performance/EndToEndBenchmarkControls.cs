@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
+using System.Threading.Tasks.Sources;
 
 // Separate diagnostic process; reflection here does not establish NativeAOT compatibility.
 var bundle = Path.GetFullPath(args[0]);
@@ -34,6 +35,7 @@ using var listener = new ActivityListener {
 ActivitySource.AddActivityListener(listener);
 var methods = new[] { "CommandDispatchToOutbox", "CommandDispatchToOutbox_10Sequential", "EventSourcingFullCycle", "EventSourcingSnapshotPartialLoad", "EventSourcingNewAggregate", "FullPipelineWithTransport", "FullPipelineWithTransport_10Sequential", "FullPipelineWithTransport_10Concurrent" };
 var reports = new List<object>();
+var awaitableControls = await VerifyAwaitableAdapterAsync();
 long baseline = GC.GetTotalMemory(true), maxLive = baseline;
 var negatives = 0;
 Reject(() => ValidateActivity(new[]{"success"},0,0));
@@ -71,7 +73,7 @@ foreach(var method in methods)
    var activities = new ConcurrentQueue<string>(); Require(traces.TryAdd(parent.TraceId,activities),"Trace reused.");
    object? output;
    try {
-    var task = (Task)type.GetMethod(method)!.Invoke(fixture,null)!; await task;
+    var task = AsTask(type.GetMethod(method)!.Invoke(fixture,null)); await task;
     output = task.GetType().GetProperty("Result")?.GetValue(task);
    } finally { traces.TryRemove(parent.TraceId,out _); }
    var full = method.StartsWith("FullPipeline");
@@ -117,8 +119,76 @@ foreach(var method in methods)
  }
  reports.Add(new { method, repeats=8 });
 }
-Console.WriteLine(JsonSerializer.Serialize(new { passed=true,uniqueCases=8,repeats=8,cycles=64,negativeControls=negatives,baselineLiveBytes=baseline,maxLiveBytes=maxLive,scenarios=reports,aotVerification=false }));
+Console.WriteLine(JsonSerializer.Serialize(new { passed=true,uniqueCases=8,repeats=8,cycles=64,negativeControls=negatives,awaitableControls,baselineLiveBytes=baseline,maxLiveBytes=maxLive,scenarios=reports,aotVerification=false }));
 void Reject(Action a) { try { a(); } catch(Exception e) when(e is InvalidOperationException or JsonException) { negatives++; return; } throw new Exception("Negative validator accepted."); }
+static Task AsTask(object? operation)
+{
+    if (operation is Task task) return task;
+    if (operation is ValueTask valueTask) return valueTask.AsTask();
+    var operationType = operation?.GetType();
+    if (operationType is { IsGenericType: true } && operationType.GetGenericTypeDefinition() == typeof(ValueTask<>))
+        return (Task)operationType.GetMethod(nameof(ValueTask.AsTask), Type.EmptyTypes)!.Invoke(operation, null)!;
+    throw new InvalidOperationException($"Benchmark method returned {operationType?.ToString() ?? "null"}; expected Task or ValueTask.");
+}
+static async Task<int> VerifyAwaitableAdapterAsync()
+{
+    var deadline = TimeSpan.FromSeconds(5);
+    var checks = 0;
+    var original = Task.FromResult(17);
+    var normalized = AsTask(original);
+    Require(ReferenceEquals(original, normalized), "Task identity changed.");
+    await normalized.WaitAsync(deadline);
+    Require((int)Get(normalized, "Result") == 17, "Task result changed.");
+    checks++;
+
+    await AsTask(ValueTask.CompletedTask).WaitAsync(deadline);
+    checks++;
+
+    var source = new SingleConsumptionSource();
+    normalized = AsTask(source.CreateTask());
+    Require(!normalized.IsCompleted && source.GetResultCalls == 0, "Pending ValueTask was completed or consumed early.");
+    source.SetResult(42);
+    await normalized.WaitAsync(deadline);
+    Require((int)Get(normalized, "Result") == 42 && source.GetResultCalls == 1, "ValueTask result or consumption count changed.");
+    checks++;
+
+    var expectedFailure = new InvalidOperationException("Expected adapter fault.");
+    await RequireExactFaultAsync(AsTask(new ValueTask<int>(Task.FromException<int>(expectedFailure))), expectedFailure, deadline);
+    var wrongFailure = new InvalidOperationException("Wrong adapter fault.");
+    try
+    {
+        await RequireExactFaultAsync(AsTask(new ValueTask<int>(Task.FromException<int>(wrongFailure))), expectedFailure, deadline);
+        throw new InvalidOperationException("Fault control accepted the wrong exception.");
+    }
+    catch (Exception exception) when (ReferenceEquals(exception, wrongFailure)) { }
+    checks++;
+
+    var canceledToken = new CancellationToken(canceled: true);
+    normalized = AsTask(new ValueTask<int>(Task.FromCanceled<int>(canceledToken)));
+    var observedCancellation = false;
+    try { await normalized.WaitAsync(deadline); }
+    catch (OperationCanceledException exception) when (exception.CancellationToken == canceledToken) { observedCancellation = true; }
+    Require(normalized.IsCanceled && observedCancellation, "Cancellation status or token changed.");
+    checks++;
+
+    RejectAwaitable(null);
+    checks++;
+    RejectAwaitable(new object());
+    checks++;
+    return checks;
+}
+static async Task RequireExactFaultAsync(Task task, Exception expected, TimeSpan deadline)
+{
+    try { await task.WaitAsync(deadline); }
+    catch (Exception exception) when (ReferenceEquals(exception, expected)) { return; }
+    throw new InvalidOperationException("Expected adapter fault was not propagated.");
+}
+static void RejectAwaitable(object? operation)
+{
+    try { _ = AsTask(operation); }
+    catch (InvalidOperationException) { return; }
+    throw new InvalidOperationException("Unsupported async return was accepted.");
+}
 static object Get(object o,string name)=>o.GetType().GetProperty(name)!.GetValue(o)!;
 static object? Field(object o,string name)=>o.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(o);
 static void Require(bool c,string message) { if(!c) throw new InvalidOperationException(message); }
@@ -172,3 +242,20 @@ record Row(string Id,string Aggregate,string AggregateType,long Version,long Pos
 record Stream(string Tenant,string AggregateId,string Type,Row[] Rows);
 record Index(string Tenant,string Id,Row Row);
 record Store(Stream[] Streams,Index[] Index);
+sealed class SingleConsumptionSource : IValueTaskSource<int>
+{
+    private ManualResetValueTaskSourceCore<int> _source = new() { RunContinuationsAsynchronously = true };
+    private int _getResultCalls;
+    public int GetResultCalls => Volatile.Read(ref _getResultCalls);
+    public ValueTask<int> CreateTask() => new(this, _source.Version);
+    public void SetResult(int result) => _source.SetResult(result);
+    public int GetResult(short token)
+    {
+        if (Interlocked.Increment(ref _getResultCalls) != 1)
+            throw new InvalidOperationException("ValueTask source was consumed more than once.");
+        return _source.GetResult(token);
+    }
+    public ValueTaskSourceStatus GetStatus(short token) => _source.GetStatus(token);
+    public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags flags) =>
+        _source.OnCompleted(continuation, state, token, flags);
+}

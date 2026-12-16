@@ -31,8 +31,22 @@ public interface ICosmosDbCdcStateStore : ICdcStateStore, IAsyncDisposable, IDis
 	/// <param name="processorName">The unique processor name.</param>
 	/// <param name="position">The position to save.</param>
 	/// <param name="cancellationToken">A token to observe for cancellation requests.</param>
-	/// <returns>A task representing the asynchronous operation.</returns>
-	Task SavePositionAsync(
+	/// <returns>
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/> when the stored position now is <paramref name="position"/>,
+	/// or <see cref="CdcPositionSaveOutcome.Contended"/> when a concurrent writer kept the write from applying,
+	/// so nothing was decided and the stored position did not move.
+	/// </returns>
+	/// <remarks>
+	/// <b>A caller MUST treat anything other than <see cref="CdcPositionSaveOutcome.Advanced"/> as not saved</b>,
+	/// testing for that member by name rather than by excluding the refusals. Deciding success by exclusion makes
+	/// every member added later a success, and <see cref="CdcPositionSaveOutcome.Unknown"/> — the value an
+	/// unassigned field or a <c>default</c> produces — would then assert a checkpoint that was never written.
+	/// </remarks>
+	/// <exception cref="CdcLeadershipSupersededException">
+	/// Another instance holds this processor's lease, so the fenced write did not apply. A superseded instance
+	/// must stop rather than carry on, which is why this case throws instead of being returned.
+	/// </exception>
+	Task<CdcPositionSaveOutcome> SavePositionAsync(
 		string processorName,
 		CosmosDbCdcPosition position,
 		CancellationToken cancellationToken);

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
 using Excalibur.EventSourcing.DependencyInjection;
 using Excalibur.EventSourcing.Snapshots;
@@ -134,9 +135,11 @@ public static class AutoSnapshotServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configure);
 
-		// Register as named options using the aggregate type name
-		// Keyed by the declared stream name, which is what the repository looks the options up by.
-		var aggregateTypeName = Excalibur.Dispatch.MessageNameHelper.GetDeclaredName(typeof(TAggregate)) ?? typeof(TAggregate).Name;
+		// Keyed by the declared stream name, which is what the repository looks the options up by. No
+		// fallback to typeof(TAggregate).Name: that would silently key snapshot options under a CLR name
+		// while the repository reads them under the declared name, so a renamed class would quietly stop
+		// receiving its own configuration. An undeclared aggregate is refused here, loudly.
+		var aggregateTypeName = RequireDeclaredStreamName<TAggregate>();
 		builder.Services.PostConfigure(aggregateTypeName, configure);
         AddValidation(builder.Services, aggregateTypeName);
 
@@ -167,8 +170,8 @@ public static class AutoSnapshotServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(builder);
 		ArgumentNullException.ThrowIfNull(configuration);
 
-		// Keyed by the declared stream name, which is what the repository looks the options up by.
-		var aggregateTypeName = Excalibur.Dispatch.MessageNameHelper.GetDeclaredName(typeof(TAggregate)) ?? typeof(TAggregate).Name;
+		// Keyed by the declared stream name, for the reason given on the sibling overload above.
+		var aggregateTypeName = RequireDeclaredStreamName<TAggregate>();
 		builder.Services.PostConfigure<AutoSnapshotOptions>(aggregateTypeName, options => configuration.Bind(options));
         builder.Services.AddSingleton<IOptionsChangeTokenSource<AutoSnapshotOptions>>(
             new ConfigurationChangeTokenSource<AutoSnapshotOptions>(aggregateTypeName, configuration));
@@ -176,6 +179,29 @@ public static class AutoSnapshotServiceCollectionExtensions
 
 		return builder;
 	}
+
+    /// <summary>
+    /// Returns the stream name <typeparamref name="TAggregate"/> declares, and refuses when it declares none.
+    /// </summary>
+    /// <typeparam name="TAggregate">The aggregate type.</typeparam>
+    /// <returns>The declared stream name.</returns>
+    /// <exception cref="InvalidOperationException">The aggregate declares no stream name.</exception>
+    /// <remarks>
+    /// Snapshot options are keyed by the stream name because that is what the repository looks them up by.
+    /// The previous code fell back to <c>typeof(TAggregate).Name</c>, which is a silent miss rather than a
+    /// default: the options would be registered under the CLR name while the repository read them under the
+    /// declared name, so an aggregate would quietly run with default snapshot settings and nothing would
+    /// report it. Registration already refuses an undeclared aggregate, so this path is unreachable through
+    /// the supported route — it is kept loud so it stays unreachable.
+    /// </remarks>
+    private static string RequireDeclaredStreamName<TAggregate>() =>
+        StreamNameAttribute.GetDeclaredName(typeof(TAggregate))
+        ?? throw new InvalidOperationException(
+            $"Aggregate type '{typeof(TAggregate)}' declares no stream name, so its auto-snapshot options "
+            + "cannot be keyed. Add [StreamName(\"...\")] to "
+            + $"'{typeof(TAggregate).Name}'. The name is what the repository looks these options up by, so "
+            + "there is no safe default: keying them under the CLR type name would leave the aggregate "
+            + "running on snapshot defaults with nothing reporting it.");
 
     private static void AddValidation(IServiceCollection services, string name)
     {

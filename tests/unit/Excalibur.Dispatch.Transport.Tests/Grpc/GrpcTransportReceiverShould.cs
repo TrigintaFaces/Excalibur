@@ -239,7 +239,7 @@ public sealed class GrpcTransportReceiverShould : IAsyncDisposable
 
 	private static Task Settle(GrpcTransportReceiver receiver, string action, CancellationToken token)
 	{
-		var message = new TransportReceivedMessage { Id = "settlement-msg" };
+		var message = new TransportReceivedMessage { DeliveryId = "settlement-msg" };
 		return action == "acknowledge" ? receiver.AcknowledgeAsync(message, token)
 			: receiver.RejectAsync(message, "test reason", action == "requeue", token);
 	}

@@ -92,6 +92,7 @@ public sealed class KafkaDeadLetterCommitOwnershipShould
 	private static IConsumer<string, byte[]> Consumer(params KafkaConsumeResult[] records)
 	{
 		var consumer = A.Fake<IConsumer<string, byte[]>>();
+		A.CallTo(() => consumer.Assignment).Returns(records.Select(static record => record.TopicPartition).Distinct().ToList());
 		var queue = new Queue<KafkaConsumeResult?>(records);
 		A.CallTo<KafkaConsumeResult?>(() => consumer.Consume(A<TimeSpan>._))
 			.ReturnsLazily(() => queue.Count > 0 ? queue.Dequeue() : null);

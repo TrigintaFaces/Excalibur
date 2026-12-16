@@ -24,19 +24,24 @@ public sealed class ProjectionGenerationReader<TProjection> where TProjection : 
 	private readonly HashSet<string> _compatibleKeys;
 
 	/// <summary>Creates a reader over the outer configured store, preserving its capability boundary.</summary>
-	/// <param name="checkpoints">The checkpoint store providing atomic generation routing.</param>
+	/// <param name="generations">
+	/// The store providing atomic generation routing. This parameter is typed to what the reader actually
+	/// requires rather than to the wider checkpoint contract: it previously took an
+	/// <c>ISubscriptionCheckpointStore</c> and cast it, which declared one requirement in the signature and
+	/// enforced a stronger one at run time. A caller holding a checkpoint store that does not route
+	/// generations could compile and then fail, and nothing in the signature warned them.
+	/// </param>
 	/// <param name="store">The configured store, including tenant and encryption decorators.</param>
 	/// <param name="subscriptionName">The stable subscription name.</param>
 	/// <param name="readerName">The stable reader name.</param>
 	/// <param name="compatibleProjectionKeys">Explicitly compatible member keys. Defaults to the declared projection version only.</param>
-	public ProjectionGenerationReader(ISubscriptionCheckpointStore checkpoints, IProjectionStore<TProjection> store,
+	public ProjectionGenerationReader(IProjectionGenerationStore generations, IProjectionStore<TProjection> store,
 		string subscriptionName, string readerName, IReadOnlyCollection<string>? compatibleProjectionKeys = null)
 	{
-		ArgumentNullException.ThrowIfNull(checkpoints);
+		ArgumentNullException.ThrowIfNull(generations);
 		ArgumentNullException.ThrowIfNull(store);
 		RelationalProjectionGenerationStore.Validate(subscriptionName, readerName);
-		_generations = checkpoints as IProjectionGenerationStore
-			?? throw new ArgumentException("The checkpoint store must provide atomic generation routing.", nameof(checkpoints));
+		_generations = generations;
 		_store = store;
 		_subscriptionName = subscriptionName;
 		_readerName = readerName;

@@ -47,7 +47,7 @@ public sealed class ConsumerJourneyE2EShould : IAsyncDisposable
 		_ = services.AddTransient<IActionHandler<FailingCommand>, FailingHandler>();
 
 		// Wire up Dispatch with outbox middleware
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		_ = services.AddMessageContextAccessor();
 
 		// Add InMemory outbox store

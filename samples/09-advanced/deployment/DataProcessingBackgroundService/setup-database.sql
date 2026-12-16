@@ -35,6 +35,9 @@ BEGIN
         [CompletedCount]  BIGINT              NOT NULL DEFAULT 0,
         [FetchCursor]     NVARCHAR(512)       NULL,
         [ProcessedCursor] NVARCHAR(512)       NULL,
+        [BackfillOperationId] UNIQUEIDENTIFIER NULL,
+        [BackfillCutoffUtc] DATETIMEOFFSET NULL,
+        [BackfillFromUtc] DATETIMEOFFSET NULL,
 
         CONSTRAINT [PK_DataTaskRequests] PRIMARY KEY CLUSTERED ([DataTaskId])
     );

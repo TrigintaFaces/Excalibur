@@ -265,10 +265,15 @@ public sealed partial class MongoDbEventStore : IEventStore, IEventStoreErasure,
         var streamId = BuildStreamId(aggregateId);
         var eventList = events.ToList();
         var eventIds = new string[eventList.Count];
+        var uniqueIds = eventList.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
         for (var i = 0; i < eventList.Count; i++)
         {
             ArgumentNullException.ThrowIfNull(eventList[i]);
             eventIds[i] = eventList[i].EventId;
+            if (uniqueIds is not null && !uniqueIds.Add(eventIds[i]))
+            {
+                throw new ArgumentException("An append batch must contain distinct event identifiers.", nameof(events));
+            }
         }
         ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
         _ = checked(expectedVersion + eventList.Count);

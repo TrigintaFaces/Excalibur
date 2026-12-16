@@ -18,6 +18,13 @@ namespace Excalibur.Dispatch.Tests.Messaging;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class EventFanOutScopedServiceShould
 {
+	public EventFanOutScopedServiceShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<Happened, FirstHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<Happened, SecondHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<Happened, ThrowingHandler>();
+	}
+
 	[Fact]
 	public async Task NeverOverlapTwoHandlersOnTheSharedScopedServiceByDefault()
 	{

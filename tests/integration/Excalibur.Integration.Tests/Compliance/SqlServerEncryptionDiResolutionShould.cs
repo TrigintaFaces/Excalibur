@@ -190,6 +190,10 @@ public sealed class SqlServerEncryptionDiResolutionShould : IAsyncLifetime
 			var atRest = System.Text.Encoding.UTF8.GetString(raw);
 			atRest.Contains(Pii, StringComparison.Ordinal).ShouldBeFalse(
 				"the [PersonalData] field must be encrypted before it reaches SQL Server");
+			var storedEvent = (SubjectRegistered)provider.GetRequiredService<IEventSerializer>().DeserializeEvent(raw, typeof(SubjectRegistered));
+			storedEvent.FullName.ShouldNotBeNull().ShouldStartWith(EncryptedFieldBinding.StringEnvelopePrefix);
+			var fieldFrame = Convert.FromBase64String(storedEvent.FullName[EncryptedFieldBinding.StringEnvelopePrefix.Length..]);
+			AssertVersionedFrame(fieldFrame).KeyGeneration.ShouldNotBeNullOrEmpty();
 		}
 
 		// Through the decorator: the real engine's storage/round-trip must not have corrupted the ciphertext.
@@ -220,6 +224,7 @@ public sealed class SqlServerEncryptionDiResolutionShould : IAsyncLifetime
 			new Dictionary<string, object>(StringComparer.Ordinal),
 			CancellationToken.None).ConfigureAwait(false);
 
+		byte[] currentFrame;
 		// At rest, on the REAL engine: raw row via a bare connection, outside the decorator.
 		await using (var connection = new SqlConnection(_inboxConnectionString))
 		{
@@ -230,6 +235,8 @@ public sealed class SqlServerEncryptionDiResolutionShould : IAsyncLifetime
 			await using var reader = await command.ExecuteReaderAsync().ConfigureAwait(false);
 			_ = await reader.ReadAsync().ConfigureAwait(false);
 			var raw = (byte[])reader["Payload"];
+			currentFrame = raw;
+			_ = AssertVersionedFrame(raw);
 			var atRest = System.Text.Encoding.UTF8.GetString(raw);
 			atRest.Contains(Pii, StringComparison.Ordinal).ShouldBeFalse(
 				"the inbox payload must be encrypted before it reaches SQL Server");
@@ -240,6 +247,74 @@ public sealed class SqlServerEncryptionDiResolutionShould : IAsyncLifetime
 		_ = entry.ShouldNotBeNull();
 		System.Text.Encoding.UTF8.GetString(entry.Payload).ShouldBe(
 			Pii, "the payload must decrypt back to plaintext after a real SQL Server round trip");
+		await VerifyStoredInboxFramesAsync(store, messageId, currentFrame, payload).ConfigureAwait(false);
+	}
+
+	private static EncryptedData AssertVersionedFrame(byte[] framed)
+	{
+		framed.Length.ShouldBeGreaterThan(6);
+		framed[..6].ShouldBe(new byte[] { 0x45, 0x58, 0x43, 0x52, 0x00, 0x01 },
+			"actual new writes must carry the framing discriminator before their JSON body");
+		EncryptedData.TryParse(framed, out var envelope).ShouldBeTrue();
+		envelope.KeyId.ShouldNotBeNullOrEmpty();
+		return envelope;
+	}
+
+	private async Task VerifyStoredInboxFramesAsync(IInboxStore store, string messageId, byte[] current, byte[] plaintext)
+	{
+		// This exact AES body has already decrypted successfully. No serializer or current frame writer
+		// constructs the historical frame, and its leading JSON whitespace remains permanently supported.
+		byte[] legacy = [0x45, 0x58, 0x43, 0x52, 0x20, 0x09, 0x0D, 0x0A, .. current[6..]];
+		await ReplacePayloadAsync(legacy).ConfigureAwait(false);
+		var legacyRead = await store.GetEntryAsync(messageId, "Handler.DiResolution", CancellationToken.None).ConfigureAwait(false);
+		legacyRead.ShouldNotBeNull().Payload.ShouldBe(plaintext, "permanent legacy frames must decrypt after a real SQL round trip");
+
+		byte[][] invalidFrames =
+		[
+			[0x45, 0x58, 0x43, 0x52, 0x00, 0xFF, .. current[6..]],
+			[0x45, 0x58, 0x43, 0x52, 0x00],
+			[0x45, 0x58, 0x43, 0x52, 0x00, 0x01],
+		];
+		foreach (var invalid in invalidFrames)
+		{
+			await ReplacePayloadAsync(invalid).ConfigureAwait(false);
+			EncryptedData.IsFieldEncrypted(invalid).ShouldBeTrue();
+			await Should.ThrowAsync<EncryptionException>(async () =>
+				_ = await store.GetEntryAsync(messageId, "Handler.DiResolution", CancellationToken.None).ConfigureAwait(false));
+			(await ReadPayloadAsync().ConfigureAwait(false)).ShouldBe(invalid,
+				"a refused read must not rewrite or silently replace the stored frame");
+		}
+
+		await ReplacePayloadAsync(plaintext).ConfigureAwait(false);
+		var plainRead = await store.GetEntryAsync(messageId, "Handler.DiResolution", CancellationToken.None).ConfigureAwait(false);
+		plainRead.ShouldNotBeNull().Payload.ShouldBe(plaintext, "unmarked pre-encryption rows remain readable");
+		await ReplacePayloadAsync(current).ConfigureAwait(false);
+		var restored = await store.GetEntryAsync(messageId, "Handler.DiResolution", CancellationToken.None).ConfigureAwait(false);
+		restored.ShouldNotBeNull().Payload.ShouldBe(plaintext, "the real provider still decrypts the original valid frame after refusals");
+
+		async Task ReplacePayloadAsync(byte[] payload)
+		{
+			await using var connection = new SqlConnection(_inboxConnectionString);
+			await connection.OpenAsync().ConfigureAwait(false);
+			await using var command = new SqlCommand(
+				"UPDATE [dbo].[inbox_messages] SET Payload = @Payload WHERE MessageId = @MessageId", connection);
+			_ = command.Parameters.AddWithValue("@MessageId", messageId);
+			command.Parameters.Add("@Payload", System.Data.SqlDbType.VarBinary, -1).Value = payload;
+			_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+			(await ReadPayloadAsync().ConfigureAwait(false)).ShouldBe(payload, "the test must persist the exact frame it is about to read");
+		}
+
+		async Task<byte[]> ReadPayloadAsync()
+		{
+			await using var connection = new SqlConnection(_inboxConnectionString);
+			await connection.OpenAsync().ConfigureAwait(false);
+			await using var command = new SqlCommand(
+				"SELECT Payload FROM [dbo].[inbox_messages] WHERE MessageId = @MessageId", connection);
+			_ = command.Parameters.AddWithValue("@MessageId", messageId);
+			return await command.ExecuteScalarAsync().ConfigureAwait(false) is byte[] payload
+				? payload
+				: throw new InvalidOperationException("The framing control row was not persisted.");
+		}
 	}
 
 	private async Task<ServiceProvider> BuildWiredStackAsync()

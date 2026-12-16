@@ -41,7 +41,7 @@ public sealed class TransactionMiddlewareShould
 		_fakeTransaction = A.Fake<ITransaction>();
 
 		_ = A.CallTo(() => _fakeTransaction.Id).Returns("txn-001");
-		_ = A.CallTo(() => _transactionService.BeginTransactionAsync(A<object>._, A<CancellationToken>._))
+		_ = A.CallTo(() => _transactionService.BeginTransactionAsync(A<TransactionConfiguration>._, A<CancellationToken>._))
 			.Returns(Task.FromResult(_fakeTransaction));
 	}
 
@@ -213,7 +213,7 @@ public sealed class TransactionMiddlewareShould
 		// Assert
 		nextCalled.ShouldBeTrue();
 		result.Succeeded.ShouldBeTrue();
-		A.CallTo(() => _transactionService.BeginTransactionAsync(A<object>._, A<CancellationToken>._))
+		A.CallTo(() => _transactionService.BeginTransactionAsync(A<TransactionConfiguration>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -237,7 +237,7 @@ public sealed class TransactionMiddlewareShould
 		_ = await middleware.InvokeAsync(message, context, CreateSuccessDelegate(), CancellationToken.None);
 
 		// Assert
-		A.CallTo(() => _transactionService.BeginTransactionAsync(A<object>._, A<CancellationToken>._))
+		A.CallTo(() => _transactionService.BeginTransactionAsync(A<TransactionConfiguration>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
 
@@ -406,7 +406,7 @@ public sealed class TransactionMiddlewareShould
 
 		// Assert
 		nextCalled.ShouldBeTrue();
-		A.CallTo(() => _transactionService.BeginTransactionAsync(A<object>._, A<CancellationToken>._))
+		A.CallTo(() => _transactionService.BeginTransactionAsync(A<TransactionConfiguration>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -426,7 +426,7 @@ public sealed class TransactionMiddlewareShould
 		_ = await middleware.InvokeAsync(message, context, CreateSuccessDelegate(), CancellationToken.None);
 
 		// Assert - No transaction should be created when default is false and no attribute
-		A.CallTo(() => _transactionService.BeginTransactionAsync(A<object>._, A<CancellationToken>._))
+		A.CallTo(() => _transactionService.BeginTransactionAsync(A<TransactionConfiguration>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -446,7 +446,7 @@ public sealed class TransactionMiddlewareShould
 		_ = await middleware.InvokeAsync(message, context, CreateSuccessDelegate(), CancellationToken.None);
 
 		// Assert
-		A.CallTo(() => _transactionService.BeginTransactionAsync(A<object>._, A<CancellationToken>._))
+		A.CallTo(() => _transactionService.BeginTransactionAsync(A<TransactionConfiguration>._, A<CancellationToken>._))
 			.MustNotHaveHappened();
 	}
 
@@ -471,6 +471,77 @@ public sealed class TransactionMiddlewareShould
 
 	#endregion
 
+	#region Transaction scope option
+
+	/// <summary>
+	/// The middleware must carry the message's declared scope option into the configuration it hands the
+	/// transaction service, because that option is the ONLY control over how one message's transaction
+	/// relates to a transaction already in progress.
+	/// </summary>
+	/// <remarks>
+	/// RED input: drop the <c>scopeOption</c> term from DetermineTransactionConfiguration and let the
+	/// record's default stand. Every message then reports Required and the Suppress and RequiresNew rows
+	/// below fail, which is exactly the state this shipped in before the option was honoured.
+	/// </remarks>
+	[Theory]
+	[InlineData(typeof(FakeActionMessage), TransactionScopeOption.Required)]
+	[InlineData(typeof(SuppressedTransactionMessage), TransactionScopeOption.Suppress)]
+	[InlineData(typeof(IndependentTransactionMessage), TransactionScopeOption.RequiresNew)]
+	public async Task CarryTheMessagesDeclaredScopeOptionIntoTheTransactionConfiguration(
+		Type messageType, TransactionScopeOption expected)
+	{
+		// Arrange
+		var captured = default(TransactionConfiguration?);
+		_ = A.CallTo(() => _transactionService.BeginTransactionAsync(
+				A<TransactionConfiguration>._, A<CancellationToken>._))
+			.Invokes((TransactionConfiguration configuration, CancellationToken _) => captured = configuration)
+			.Returns(Task.FromResult(A.Fake<ITransaction>()));
+
+		var middleware = CreateMiddleware(new DispatchTransactionOptions { RequireTransactionByDefault = true });
+		var message = (IDispatchMessage)Activator.CreateInstance(messageType, nonPublic: true)!;
+		var context = new FakeMessageContext { MessageId = "scope-option" };
+
+		// Act
+		_ = await middleware.InvokeAsync(message, context, CreateSuccessDelegate(), CancellationToken.None);
+
+		// Assert
+		captured.ShouldNotBeNull("the middleware must begin a transaction for an Action it requires one for");
+		captured.Value.ScopeOption.ShouldBe(expected);
+	}
+
+	/// <summary>
+	/// The emitted behaviour, not the configuration: asking for Suppress must leave NO ambient
+	/// transaction, so nothing a handler opens inside it enlists.
+	/// </summary>
+	/// <remarks>
+	/// This is the arm that matters, because the scope option was HARDCODED to Required in the service
+	/// and no configuration assertion could have seen it. RED input: restore
+	/// <c>new TransactionScope(TransactionScopeOption.Required, ...)</c> — Transaction.Current then has a
+	/// value and the null assertion fails. Paired with the liveness row: Required must still produce an
+	/// ambient transaction, so a service that suppressed everything cannot pass either.
+	/// </remarks>
+	[Theory]
+	[InlineData(TransactionScopeOption.Suppress, false)]
+	[InlineData(TransactionScopeOption.Required, true)]
+	public async Task HonourTheScopeOptionWhenTheRealServiceOpensTheScope(
+		TransactionScopeOption scopeOption, bool expectAmbientTransaction)
+	{
+		// Arrange
+		var service = new TransactionScopeTransactionService();
+		var configuration = new TransactionConfiguration(
+			IsolationLevel.ReadCommitted, TimeSpan.FromSeconds(30), false, scopeOption);
+
+		// Act
+		using var transaction = await service.BeginTransactionAsync(configuration, CancellationToken.None);
+
+		// Assert
+		(System.Transactions.Transaction.Current is not null).ShouldBe(
+			expectAmbientTransaction,
+			$"{scopeOption} must {(expectAmbientTransaction ? "establish" : "leave no")} ambient transaction");
+	}
+
+	#endregion
+
 	#region Test Message Types
 
 	/// <summary>
@@ -489,6 +560,14 @@ public sealed class TransactionMiddlewareShould
 	/// </summary>
 	[RequireTransaction]
 	private sealed class RequireTransactionMessage : IDispatchAction;
+
+	/// <summary>A message asking to run with NO ambient transaction.</summary>
+	[Transaction(ScopeOption = TransactionScopeOption.Suppress)]
+	private sealed class SuppressedTransactionMessage : IDispatchAction;
+
+	/// <summary>A message asking for its own independent transaction.</summary>
+	[Transaction(ScopeOption = TransactionScopeOption.RequiresNew)]
+	private sealed class IndependentTransactionMessage : IDispatchAction;
 
 	#endregion
 }

@@ -78,7 +78,7 @@ public sealed class EventSourcedRepositoryShould
 
 	#region Test Aggregate
 
-	[MessageName("TestAggregate")]
+	[StreamName("TestAggregate")]
 	internal sealed class TestAggregate : AggregateRoot
 	{
 		public TestAggregate()

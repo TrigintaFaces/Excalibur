@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 
-using System.Diagnostics.CodeAnalysis;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Configuration;
@@ -44,8 +43,6 @@ public static class SqlServerOutboxExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[RequiresUnreferencedCode("Legacy outbox registration may select reflection serialization. Use the overload with explicit OutboxMetadataSerialization for generated metadata.")]
-	[RequiresDynamicCode("Legacy outbox registration may select runtime code generation. Use the overload with explicit OutboxMetadataSerialization.")]
 	public static IServiceCollection AddSqlServerOutboxStore(
 		this IServiceCollection services,
 		Action<SqlServerOutboxOptions> configure)
@@ -74,8 +71,6 @@ public static class SqlServerOutboxExtensions
 	/// </code>
 	/// </para>
 	/// </remarks>
-	[RequiresUnreferencedCode("Legacy outbox registration may select reflection serialization. Use the overload with explicit OutboxMetadataSerialization for generated metadata.")]
-	[RequiresDynamicCode("Legacy outbox registration may select runtime code generation. Use the overload with explicit OutboxMetadataSerialization.")]
 	public static IServiceCollection AddSqlServerOutboxStore(
 		this IServiceCollection services,
 		Func<IServiceProvider, Func<SqlConnection>> connectionFactoryProvider,
@@ -122,8 +117,6 @@ public static class SqlServerOutboxExtensions
 	/// <c>sp =&gt; () =&gt; (SqlConnection)sp.GetRequiredService&lt;TDb&gt;().Connection</c>
 	/// </para>
 	/// </remarks>
-	[RequiresUnreferencedCode("Legacy outbox registration may select reflection serialization. Use the overload with explicit OutboxMetadataSerialization for generated metadata.")]
-	[RequiresDynamicCode("Legacy outbox registration may select runtime code generation. Use the overload with explicit OutboxMetadataSerialization.")]
 	public static IServiceCollection AddSqlServerOutboxStore<TDb>(
 		this IServiceCollection services,
 		Action<SqlServerOutboxOptions> configure)
@@ -157,8 +150,6 @@ public static class SqlServerOutboxExtensions
 	/// });
 	/// </code>
 	/// </example>
-	[RequiresUnreferencedCode("Legacy outbox registration may select reflection serialization. Use the overload with explicit OutboxMetadataSerialization for generated metadata.")]
-	[RequiresDynamicCode("Legacy outbox registration may select runtime code generation. Use the overload with explicit OutboxMetadataSerialization.")]
 	public static IDispatchBuilder UseSqlServerOutboxStore(
 		this IDispatchBuilder builder,
 		Action<SqlServerOutboxOptions> configure)
@@ -180,8 +171,6 @@ public static class SqlServerOutboxExtensions
 	/// </param>
 	/// <param name="configure">Action to configure the options (used for table names, timeouts, etc.).</param>
 	/// <returns>The dispatch builder for fluent configuration.</returns>
-	[RequiresUnreferencedCode("Legacy outbox registration may select reflection serialization. Use the overload with explicit OutboxMetadataSerialization for generated metadata.")]
-	[RequiresDynamicCode("Legacy outbox registration may select runtime code generation. Use the overload with explicit OutboxMetadataSerialization.")]
 	public static IDispatchBuilder UseSqlServerOutboxStore(
 		this IDispatchBuilder builder,
 		Func<IServiceProvider, Func<SqlConnection>> connectionFactoryProvider,
@@ -368,26 +357,20 @@ public static class SqlServerOutboxExtensions
 			: new SqlServerOutboxStore(connectionFactory, options.Value, payloadSerializer, inboxOptions?.Value, logger, metadataSerialization, requireInboxTenant);
 	}
 
-	[RequiresUnreferencedCode("Legacy outbox registration may select reflection serialization. Use the overload with explicit OutboxMetadataSerialization for generated metadata.")]
-	[RequiresDynamicCode("Legacy outbox registration may select runtime code generation. Use the overload with explicit OutboxMetadataSerialization.")]
+	// A registration that names no metadata takes the generated route with the framework's default
+	// header metadata, not the reflection constructor. The reflection route declines the preparation
+	// capability, so a host on default configuration could not stage an integration event raised by an
+	// event-sourced aggregate; it is also the one route on this provider that cannot be published with
+	// Native AOT. A host whose headers carry its own object types registers OutboxMetadataSerialization
+	// and replaces the default, which the branch below still honours.
 	internal static SqlServerOutboxStore CreateManagedSqlServerStore(
 		IServiceProvider serviceProvider,
-		Func<SqlConnection>? connectionFactory)
-	{
-		if (serviceProvider.GetService<OutboxMetadataSerialization>() is { } metadata)
-		{
-			return CreateGeneratedSqlServerStore(serviceProvider, connectionFactory, metadata);
-		}
-
-		var options = serviceProvider.GetRequiredService<IOptions<SqlServerOutboxOptions>>();
-		var payloadSerializer = serviceProvider.GetService<IPayloadSerializer>();
-		var inboxOptions = serviceProvider.GetService<IOptions<Excalibur.Inbox.SqlServer.SqlServerInboxOptions>>();
-		var logger = serviceProvider.GetRequiredService<ILogger<SqlServerOutboxStore>>();
-		var requireInboxTenant = serviceProvider.GetService<IOptions<TenantContextOptions>>()?.Value.RequireTenant ?? false;
-		return connectionFactory is null
-			? new SqlServerOutboxStore(options, payloadSerializer, inboxOptions, logger, requireInboxTenant)
-			: new SqlServerOutboxStore(connectionFactory, options.Value, payloadSerializer, inboxOptions?.Value, logger, requireInboxTenant);
-	}
+		Func<SqlConnection>? connectionFactory) =>
+		CreateGeneratedSqlServerStore(
+			serviceProvider,
+			connectionFactory,
+			serviceProvider.GetService<OutboxMetadataSerialization>()
+				?? DefaultOutboxHeaderMetadata.Serialization);
 
 	private static IServiceCollection RegisterSqlServerOutboxStore(
 		IServiceCollection services,

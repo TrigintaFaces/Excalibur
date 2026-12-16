@@ -87,7 +87,7 @@ public sealed record RenameOrder(Guid OrderId, string Name) : IDispatchAction<Sa
 [MessageName("AggregateSample.OrderRenamed")]
 public sealed record OrderRenamed(string Name) : DomainEvent, IIntegrationEvent;
 
-[MessageName("Order")]
+[StreamName("Order")]
 public sealed class Order(Guid id) : AggregateRoot<Guid>(id)
 {
     public string Name { get; private set; } = string.Empty;

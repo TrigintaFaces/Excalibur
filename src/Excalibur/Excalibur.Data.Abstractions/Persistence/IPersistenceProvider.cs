@@ -64,12 +64,28 @@ public interface IPersistenceProvider : IAsyncDisposable, IDisposable
 	string ProviderType { get; }
 
 	/// <summary>
-	/// Initializes the provider with the specified options.
+	/// Brings the provider's connection to its configured store up, and performs any one-time setup that
+	/// store needs.
 	/// </summary>
-	/// <param name="options"> The persistence options. </param>
 	/// <param name="cancellationToken"> The cancellation token. </param>
 	/// <returns> A task representing the asynchronous operation. </returns>
-	Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken);
+	/// <remarks>
+	/// Configuration is NOT a parameter here, and that is deliberate: it is a construction-time concern,
+	/// as <see cref="Name"/> three members above already states — the value "is established at
+	/// construction" and "is readable before <see cref="InitializeAsync"/>". Options reach a provider
+	/// through its constructor, which is also the first-party shape:
+	/// <c>IHostedService.StartAsync</c> takes a token and nothing else.
+	/// <para>
+	/// This method used to take an <c>IPersistenceOptions</c>, and removing it closed three defects
+	/// rather than merely tidying a signature. Two implementations type-tested the argument and copied
+	/// fields out of it with no else branch, so passing any other <c>IPersistenceOptions</c> — the base
+	/// type this parameter was declared as — reconfigured nothing and returned normally, which is
+	/// indistinguishable from success. Two others rejected <see langword="null"/> while nine accepted it,
+	/// so the same call was valid against one provider and threw against another. And a consumer had no
+	/// way to tell which, because the contract did not say.
+	/// </para>
+	/// </remarks>
+	Task InitializeAsync(CancellationToken cancellationToken);
 
 	/// <summary>
 	/// Gets an implementation-specific service. Use to access optional capabilities

@@ -52,6 +52,18 @@ public sealed partial class MartenOutboxStore : IOutboxStore, IOutboxPayloadTran
 	/// <inheritdoc />
 	TimeSpan IOutboxClaimLease.ClaimLease => _options.ClaimTimeout;
 
+	// How many candidates a drain nominates per requested message. The claim filter runs on the database
+	// and this query cannot see it, so the drain has to offer more rows than it wants in order to reach a
+	// claimable one behind ineligible ones. Not configurable on purpose: it is a property of how far past
+	// the head a drain will look, not a deployment choice, and the sibling cloud stores use a fixed bound
+	// for the same role.
+	private const int CandidateOverOfferFactor = 4;
+
+	// The absolute ceiling on one drain's candidate read, so a large batch size cannot turn a poll into a
+	// scan. The claim statement locks every row it presents until commit, so this also bounds how much of
+	// the claims table one drain holds.
+	private const int CandidateHardCap = 1000;
+
 	private readonly IDocumentStore _store;
 	private readonly MartenOutboxStoreOptions _options;
 	private readonly ILogger<MartenOutboxStore> _logger;
@@ -193,12 +205,32 @@ public sealed partial class MartenOutboxStore : IOutboxStore, IOutboxPayloadTran
 		// delivery. Restricting this to Staged would withhold a failed message permanently, which looks
 		// like a well-behaved backoff from the outside and is actually a silent drop. What keeps a failed
 		// message from being retried immediately is the floor in the claim table, not its absence here.
+		// OVER-OFFERED, and the cap below is applied AFTER the claim filter rather than here. Capping the
+		// candidate read at batchSize put the cap on the WRONG SIDE of the eligibility predicate: this query
+		// cannot see the claims table, so the rows it picks may every one of them be ineligible -- held under
+		// a live lease, or sitting under a retry floor -- and the claim then wins nothing. The drain returned
+		// empty while healthy messages waited behind them, on every poll, with nothing reporting it.
+		//
+		// Over-offering keeps the claim a SINGLE statement, which is what makes it safe. ON CONFLICT DO
+		// UPDATE locks every row it is presented, won or lost, until commit; one statement over an
+		// ordinally-sorted array of ids is therefore an ascending chain in one global order for ANY subset of
+		// ids, so two claimants can block but can never form a cycle. Claiming page-by-page inside one
+		// transaction would restart that chain per page, partitioned by priority and creation time -- a
+		// different order -- and two claimants with different strides would deadlock.
+		//
+		// The residual is stated rather than hidden: starvation is bounded by this cap, not eliminated. More
+		// simultaneously-ineligible messages at the head than the cap and the drain is blocked again.
+		var candidateLimit = Math.Min((long)batchSize * CandidateOverOfferFactor, CandidateHardCap);
+
 		var candidates = await session.Query<MartenOutboxDocument>()
 			.Where(d => (d.Status == OutboxStatus.Staged || d.Status == OutboxStatus.Failed)
 				&& (d.ScheduledAt == null || d.ScheduledAt <= now))
 			.OrderBy(d => d.Priority)
 			.ThenBy(d => d.CreatedAt)
-			.Take(batchSize)
+			// Id is the tiebreaker that makes the drain order TOTAL. Priority and creation time alone leave
+			// ties unordered, so which of two equally-ranked messages a drain sees was unspecified.
+			.ThenBy(d => d.Id)
+			.Take((int)Math.Max(candidateLimit, batchSize))
 			.ToListAsync(cancellationToken)
 			.ConfigureAwait(false);
 
@@ -220,10 +252,22 @@ public sealed partial class MartenOutboxStore : IOutboxStore, IOutboxPayloadTran
         var fresh = await freshSession.LoadManyAsync<MartenOutboxDocument>(cancellationToken, claimed).ConfigureAwait(false);
         var byId = fresh.ToDictionary(static d => d.Id, StringComparer.Ordinal);
         var databaseNow = await MartenOutboxClaims.GetDatabaseTimeAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
-        var result = new List<OutboundMessage>(claimed.Count);
+        var result = new List<OutboundMessage>(Math.Min(claimed.Count, batchSize));
         foreach (var candidate in candidates)
         {
             if (!claimed.Contains(candidate.Id)) { continue; }
+
+            // THE CAP, applied here because here is the first point at which eligibility is known. The
+            // candidates are walked in drain order, so these are the oldest/highest-priority winners; the
+            // surplus is released immediately rather than re-validated, so it costs no extra round trip and
+            // is claimable again at once by this or any other dispatcher.
+            if (result.Count >= batchSize)
+            {
+                await MartenOutboxClaims.ReleaseAcquisitionAsync(connection, transaction,
+                    _options.ClaimsSchemaName, _options.ClaimsTableName, candidate.Id, acquisition, cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
             if (!byId.TryGetValue(candidate.Id, out var document)
                 || document.Status is not (OutboxStatus.Staged or OutboxStatus.Failed)
                 || document.ScheduledAt > databaseNow)

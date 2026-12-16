@@ -166,7 +166,9 @@ builder.Services.AddCloudEventsForKafka();
 // two -- each receives, runs its messages through the normal pipeline, and settles them. The pump
 // refuses to start over a transport that reports no dead-letter destination, which is why each
 // registration above or below declares one.
-builder.Services.AddKafkaDeadLetterQueue("kafka");
+// Match the manager's administrative source to the mapped Kafka topic.
+builder.Services.Configure<KafkaOptions>("kafka", options => options.Topic = "multibus-ping");
+builder.Services.AddKafkaDeadLetterQueue("kafka", options => options.ConsumerGroupId = "dispatch-multibus-dlq");
 builder.Services.AddTransportInboundPump("kafka", consumer => consumer.MaxConcurrentMessages = 4);
 builder.Services.AddTransportInboundPump("rabbitmq", consumer => consumer.MaxConcurrentMessages = 4);
 

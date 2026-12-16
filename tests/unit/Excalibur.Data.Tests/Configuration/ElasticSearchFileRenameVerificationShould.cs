@@ -42,26 +42,11 @@ public sealed class ElasticSearchFileRenameVerificationShould
 		type.ShouldNotBeNull("TimeoutOptions should exist after rename from TimeoutSettings");
 	}
 
-	[Fact]
-	public void HaveRenamedEnvironmentSettingsToOptions()
-	{
-		var type = ElasticSearchAssembly.GetType("Excalibur.Data.ElasticSearch.IndexManagement.EnvironmentOptions");
-		type.ShouldNotBeNull("EnvironmentOptions should exist after rename from EnvironmentSettings");
-	}
-
-	[Fact]
-	public void HaveRenamedLifecycleManagementSettingsToOptions()
-	{
-		var type = ElasticSearchAssembly.GetType("Excalibur.Data.ElasticSearch.IndexManagement.LifecycleManagementOptions");
-		type.ShouldNotBeNull("LifecycleManagementOptions should exist after rename from LifecycleManagementSettings");
-	}
-
-	[Fact]
-	public void HaveRenamedOptimizationSettingsToOptions()
-	{
-		var type = ElasticSearchAssembly.GetType("Excalibur.Data.ElasticSearch.IndexManagement.OptimizationOptions");
-		type.ShouldNotBeNull("OptimizationOptions should exist after rename from OptimizationSettings");
-	}
+	// The EnvironmentOptions, LifecycleManagementOptions and OptimizationOptions rename arms are gone
+	// with the types. The whole index-management configuration tree was removed: every one of its
+	// members was validated at startup and then read by nothing, while the four managers it claimed to
+	// configure take their configuration per call. A rename arm for a deleted type asserts the wrong
+	// thing — that it still exists.
 
 	[Fact]
 	public void HaveRenamedTracingSettingsToOptions()
@@ -112,13 +97,6 @@ public sealed class ElasticSearchFileRenameVerificationShould
 	public void BeInstantiable_ElasticsearchCircuitBreakerOptions()
 	{
 		var options = new ElasticsearchCircuitBreakerOptions();
-		options.ShouldNotBeNull();
-	}
-
-	[Fact]
-	public void BeInstantiable_EnvironmentOptions()
-	{
-		var options = new EnvironmentOptions();
 		options.ShouldNotBeNull();
 	}
 

@@ -71,6 +71,28 @@ BEGIN
         AuthTag              VARBINARY(64)  NULL,
         MasterKeyId          NVARCHAR(256)  NOT NULL,
         MasterKeyVersion     INT            NOT NULL,
+        -- The data encryption key for EncryptedKey, wrapped by the master key service. READ THIS
+        -- BEFORE REMOVING ANY OF THE THREE.
+        --
+        -- A key service that only WRAPS -- which is what a cloud KMS or an HSM offers, because it
+        -- never exports key bytes -- holds no material a reader can ask for a second time. After the
+        -- write the data encryption key therefore exists in exactly one place, and that place is
+        -- these columns. Without them an escrow on such a service is written successfully and can
+        -- never be recovered, which is discovered at the moment recovery is needed: silent at the
+        -- write, loud at the read, and by then the key is gone.
+        --
+        -- Nullable, and the null is load-bearing: a key service that EXPORTS material records no
+        -- wrapped key, so NULL here selects the exported-material read path. Which of the two
+        -- schemes produced the row is therefore decided by the row rather than by how the reader
+        -- happens to be configured, and a row stays readable after that configuration changes.
+        --
+        -- All THREE are required. The identity resolves the key version that performed the wrap
+        -- rather than whichever is current at read time, so storing the blob alone unwraps against
+        -- the wrong version once the master key has rotated. MAX because the blob is opaque
+        -- provider output whose size is the provider's business.
+        WrappedKeyBlob       VARBINARY(MAX) NULL,
+        WrappingKeyId        NVARCHAR(256)  NULL,
+        WrappingAlgorithm    NVARCHAR(128)  NULL,
         State                INT            NOT NULL,
         EscrowedAt           DATETIMEOFFSET NOT NULL,
         ExpiresAt            DATETIMEOFFSET NULL,
@@ -212,6 +234,15 @@ BEGIN
         OuterAlgorithm         INT            NOT NULL,
         OuterMasterKeyId       NVARCHAR(256)  NOT NULL,
         OuterMasterKeyVersion  INT            NOT NULL,
+        -- The data encryption key for the OUTER layer, wrapped by the master key service. Same
+        -- three columns and the same reasoning as KeyEscrow.WrappedKeyBlob: on a key service that
+        -- only wraps, these hold the only surviving copy of the outer data key, and without them
+        -- recovery cannot strip the outer layer however complete the quorum is. NULL selects the
+        -- exported-material path, and all three are required because the identity is what resolves
+        -- the key version that performed the wrap.
+        OuterWrappedKeyBlob    VARBINARY(MAX) NULL,
+        OuterWrappingKeyId     NVARCHAR(256)  NULL,
+        OuterWrappingAlgorithm NVARCHAR(128)  NULL,
         -- Envelope format version. Written on every wrap so that a future format change can be
         -- told apart from this one when reading rows written today.
         WrapVersion            INT            NOT NULL,

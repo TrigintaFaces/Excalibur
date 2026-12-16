@@ -275,37 +275,27 @@ migrates them; an attestation you have already given an assessor stays given unt
 are yours to close — which, together with the attribute's unchanged behaviour, is why this entry stays
 here rather than moving to [Resolved issues](resolved-issues.md).
 
-#### Publishing a CloudEvent is not compatible with Native AOT or trimming in any released version
+#### Publishing a CloudEvent with Native AOT or trimming — RESOLVED, see Resolved issues
 
-**If you are evaluating this framework for a trimmed or AOT-published deployment and you need
-CloudEvents, read this before you adopt.** Both capabilities are priorities for us. In every version
-you can install today they conflict: a build that publishes CloudEvents cannot be published with
-`PublishAot=true`.
+**Fixed in `10.0.0-alpha.23`, which is published and installable.** If you are on
+`10.0.0-alpha.21` or earlier, upgrade and register CloudEvents with a source-generated resolver:
+`builder.AddCloudEvents(MyPayloadContext.Default)`. The full entry, the affected range and the three
+limits that still apply have moved to [Resolved issues](resolved-issues.md).
 
-**What happens.** Every CloudEvents adapter serializes through a reflection-based JSON path. At
-`dotnet publish -p:PublishAot=true` you get `IL2026` and `IL3050` warnings against the serialization
-call, and under a trimmed or AOT runtime the payload serialization can fail at run time for types the
-trimmer removed metadata for. This is on the default configuration of every transport that supports
-outbound CloudEvents, and in a released version there is no setting that avoids it.
+<!-- The text below was removed on 2026-12-09. It said this defect was present "in every version you
+can install today" and advised deferring CloudEvents "when the fix below ships". Both were false once
+10.0.0-alpha.23 published: verified against the package's own bundled XML documentation, where
+AddCloudEvents(IDispatchBuilder, IJsonTypeInfoResolver, Action<CloudEventOptions>) is present in
+alpha.23 and absent in alpha.21, with documented-member counts of 5,950 and 5,939 as the control. The
+error ran in the direction that costs a reader an upgrade they could already take. -->
 
-**Why it was not simply a missing switch.** There are two halves and only one was ours to close. The
-CloudEvents **envelope** — the event itself and its context attributes — is handled without reflection
-on both the read and the write side. The **payload** is your type, and no serializer metadata we
-generate can describe a type we have never seen. Closing it properly meant giving you a seam to supply
-a source-generated resolver for your own payload types.
+**If you cannot upgrade yet**, encode the CloudEvent yourself with your own source-generated serializer
+and publish the result as an ordinary message, setting the content type and application properties on the
+transport message directly — our senders carry both to the wire. If you do not AOT-publish or trim,
+nothing here affects you: the reflection path is correct and fully supported.
 
-**What to do on a released version**, in order of preference:
-
-1. **If you do not AOT-publish or trim**, nothing here affects you. The reflection path is correct and
-   fully supported, and this entry is not a defect on your deployment.
-2. **If you AOT-publish and can defer CloudEvents**, use the transport's native serialization and adopt
-   CloudEvents when the fix below ships.
-3. **If you need both now**, encode the CloudEvent yourself with your own source-generated serializer
-   and publish the result as an ordinary message, setting the content type and application properties
-   on the transport message directly. Our senders carry both to the wire.
-
-**Is it fixed?** **Not in any released version** — the repair is written and is not yet published. When
-it ships, you register CloudEvents with a resolver and the payload path is reflection-free:
+**On `10.0.0-alpha.23` and later** you register CloudEvents with a resolver and the payload path is
+reflection-free:
 
 ```csharp
 // Reflection-free: your source-generated context covers the types you publish as CloudEvent data.
@@ -341,11 +331,11 @@ provider limitations. The generated resolver must cover every payload type.
 **Earlier repair evidence:** the prior verification recorded 753 passing CloudEvents unit cases, a published native
 sample exercising the core structured round trip, and the MQTT binary and structured send path observed
 at a real local broker. The [public NativeAOT sample overview](https://github.com/TrigintaFaces/Excalibur/blob/main/samples/10-aot/Excalibur.Dispatch.Aot.Sample/README.md)
-is a general sample reference; the checked public mirror does not describe those CloudEvents/MQTT controls.
-Their descriptions are in the current source `samples/10-aot/Excalibur.Dispatch.Aot.Sample/README.md`
-(`--mqtt-cloud-events-smoke` and the Native CloudEvents section); verify the selected source and executable separately. These results do not certify other transport adapters or every MQTT
-operation. They also do not mean the repair is available in a released NuGet package: the release
-prerequisite above remains unmet. Other framework paths retain their own AOT annotations and limitations.
+is a general sample reference. The CloudEvents and MQTT controls are described in
+`samples/10-aot/Excalibur.Dispatch.Aot.Sample/README.md` (`--mqtt-cloud-events-smoke` and the Native
+CloudEvents section); verify the selected source and executable separately. These results do not certify
+other transport adapters or every MQTT operation, and other framework paths retain their own AOT
+annotations and limitations.
 
 ### Compliance: GDPR and SOC 2
 
@@ -430,7 +420,9 @@ complete while a location holding it is unaccounted for — but they do not make
 The entry above on registration-based coverage describes that mechanism in full.
 
 An option named `EnableAutoDiscovery` reinforced the impression. It controls whether an erasure runs the
-inventory step at all; it does not change what the inventory can see.
+inventory step at all; it does not change what the inventory can see. It is now named
+`EnableDataInventoryLookup`, which says what it does — if you are on an earlier prerelease you will still
+find the old name, and the behaviour is identical.
 
 **What to do.**
 
@@ -1158,6 +1150,62 @@ The arm that covers it is `MongoDbPositionedProjectionConformanceTests`, which i
 container-gated**: it does not run without a MongoDB container, so a green unit build is not evidence
 about this path. The original failure was loud, so you will know either way. Not yet confirmed against
 the published package.
+
+#### A subclass of a registered aggregate writes its events where your reads never look
+
+:::danger This one is silent and a retry does not recover it
+It affects you only if you subclassed an aggregate and declared a stream name on the subclass. If you did,
+that aggregate's events are stored under a name nothing reads, and the aggregate reports itself as new.
+:::
+
+**Who this affects.** Anyone with a concrete aggregate deriving from another concrete aggregate, where the
+subclass carries its own `[MessageName]` — the attribute that named an aggregate's stream in every
+published version. If your aggregates derive directly from the framework's base and none derives from
+another, you are not affected and nothing below applies to you.
+
+**What you see.** Nothing at the time of the write. Later, loading that aggregate by its key returns an
+instance at version 0 with no history, as though it had never been saved. Your code then treats a
+customer, an order or an account that exists as a new one: it re-runs the business logic that built it,
+re-fires whatever that logic does, and saves the result — into a third location, because the save and the
+load address different names. There is no exception, no warning, and no log line on any of these paths.
+
+**Why it happens.** A repository is registered for a type, and registration checks the name declared on
+*that* type. Every read at run time asks the *instance* for its name instead. Those are the same answer
+only while the instance is exactly the registered type. The name attribute is deliberately not inherited —
+two aggregates sharing a base must not share one stream — so a subclass declaring its own name reports
+that name, the write goes there, and the read goes to the base's.
+
+**There is a second way in that needs no subclass of your own.** Registering a repository for one type
+with a factory that returns a subtype diverges the read side in the same way.
+
+**What it costs you, stated precisely.** A retry cannot recover it. The key reads as empty for as long as
+the two names differ, while the events exist intact under the other name — so this is not a lost write,
+it is an unaddressed one. Each process that loads the aggregate re-runs its construction, so the
+duplicate work is not bounded by one occurrence.
+
+**The unattributed subclass is the safe case, and it is worth knowing why.** A subclass that declares *no*
+name throws on its first save rather than writing anywhere. That is the attribute's non-inheritance
+working correctly and loudly. Only the subclass that declares its own name is silent — which is the one a
+careful author is more likely to write.
+
+**How to tell whether you are affected.** Search your own code for a class whose base is one of your
+concrete aggregates rather than the framework's base, and check whether it carries its own name
+attribute. That pair is the whole condition. If you find one, the events written through it are under the
+subclass's name; reading them requires addressing that name directly rather than through the repository.
+
+**What has changed.** A repository now resolves its stream name once, from the type it was registered for,
+and refuses any instance reporting a different one — at the save that presents it, with a message naming
+both names and distinguishing a subclass mistake from a name that varies between instances of one type.
+The refusal is loud and it arrives before anything is written.
+
+**What that does not do.** It does not move events already written under a name your reads do not address.
+Recovering those is a migration: the events must be re-addressed to the name the repository uses. The
+framework's event-batch migration can do this, and it now holds a supplied target name to the same rules
+the attribute enforces, while deliberately not validating the source — a name already in your store is
+what such a migration exists to move, so refusing it would make the repair impossible.
+
+**Not yet in a published package.** The refusal is present in the source and has not been released. Until
+it is, the condition above is detectable only by the search described here.
 
 ---
 

@@ -116,7 +116,39 @@ public sealed partial class FirestoreCdcStateStore : IFirestoreCdcStateStore
 	}
 
 	/// <inheritdoc/>
-	public async Task SavePositionAsync(
+	public async Task<CdcPositionSaveOutcome> SavePositionAsync(
+		string processorName,
+		FirestoreCdcPosition position,
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			await SaveGuardedAsync(processorName, position, cancellationToken).ConfigureAwait(false);
+			return CdcPositionSaveOutcome.Advanced;
+		}
+		catch (RpcException rpc) when (rpc.StatusCode == StatusCode.Aborted)
+		{
+			// Firestore reports transaction contention as ABORTED once RunTransactionAsync has exhausted its
+			// own retry budget, and the emulator adds "Transaction lock timeout." under the same status. That
+			// means the write did not apply and nothing was decided, which is exactly Contended. Cancellation
+			// is deliberately NOT caught here: a cancelled save is the caller's own doing and must surface.
+			// FAILED_PRECONDITION is deliberately NOT mapped: this path passes no Precondition (unlike the
+			// delete below), so an unmet precondition cannot arise, and the conditions that DO raise it --
+			// a missing index, a database not in a usable state -- are broken data access. Calling those
+			// Contended would tell the processor to carry on and try again next cycle, forever.
+			LogSavePositionContended(processorName, rpc.Status.Detail);
+			return CdcPositionSaveOutcome.Contended;
+		}
+	}
+
+	/// <summary>
+	/// The guarded write itself: read the stored watermark and set the new position in one native transaction.
+	/// </summary>
+	/// <remarks>
+	/// A refusal throws <see cref="FirestoreStalePositionException"/> rather than returning an outcome, because
+	/// the exception carries this store's reading of BOTH positions and a returned enum cannot.
+	/// </remarks>
+	private async Task SaveGuardedAsync(
 		string processorName,
 		FirestoreCdcPosition position,
 		CancellationToken cancellationToken)
@@ -228,25 +260,14 @@ public sealed partial class FirestoreCdcStateStore : IFirestoreCdcStateStore
 
 		try
 		{
-			await SavePositionAsync(consumerId, firestorePosition, cancellationToken).ConfigureAwait(false);
-			return CdcPositionSaveOutcome.Advanced;
+			return await SavePositionAsync(consumerId, firestorePosition, cancellationToken).ConfigureAwait(false);
 		}
 		catch (FirestoreStalePositionException)
 		{
+			// The ONE translation left here. The typed overload throws it on purpose -- the message names both
+			// positions, which an enum cannot -- but a caller holding only ICdcStateStore has no portable way
+			// to catch a Firestore-specific type, so for them the refusal becomes its outcome.
 			return CdcPositionSaveOutcome.RefusedAsStale;
-		}
-		catch (RpcException rpc) when (rpc.StatusCode == StatusCode.Aborted)
-		{
-			// Firestore reports transaction contention as ABORTED once RunTransactionAsync has exhausted its
-			// own retry budget, and the emulator adds "Transaction lock timeout." under the same status. That
-			// means the write did not apply and nothing was decided, which is exactly Contended. Cancellation
-			// is deliberately NOT caught here: a cancelled save is the caller's own doing and must surface.
-			// FAILED_PRECONDITION is deliberately NOT mapped: this path passes no Precondition (unlike the
-			// delete above), so an unmet precondition cannot arise, and the conditions that DO raise it --
-			// a missing index, a database not in a usable state -- are broken data access. Calling those
-			// Contended would tell the processor to carry on and try again next cycle, forever.
-			LogSavePositionContended(consumerId, rpc.Status.Detail);
-			return CdcPositionSaveOutcome.Contended;
 		}
 	}
 

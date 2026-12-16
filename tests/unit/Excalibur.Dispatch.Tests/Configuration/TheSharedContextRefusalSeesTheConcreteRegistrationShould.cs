@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.Tests.Helpers;
+
 using Excalibur.Dispatch.Messaging;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -45,6 +47,7 @@ public sealed class TheSharedContextRefusalSeesTheConcreteRegistrationShould
 		_ = services.AddSingleton<ContextAwareHandler>();
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<Probe, int, ContextAwareHandler>();
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Probe, int>));
 
 		var failure = Should.Throw<InvalidOperationException>(() =>
 		{
@@ -66,6 +69,7 @@ public sealed class TheSharedContextRefusalSeesTheConcreteRegistrationShould
 		_ = services.AddLogging();
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<Probe, int, ContextAwareHandler>(ServiceLifetime.Singleton);
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Probe, int>));
 
 		_ = Should.Throw<InvalidOperationException>(() =>
 		{
@@ -86,6 +90,7 @@ public sealed class TheSharedContextRefusalSeesTheConcreteRegistrationShould
 		_ = services.AddSingleton(_ => new ContextAwareHandler());
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<Probe, int, ContextAwareHandler>();
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Probe, int>));
 
 		var failure = Should.Throw<InvalidOperationException>(() =>
 		{
@@ -106,6 +111,7 @@ public sealed class TheSharedContextRefusalSeesTheConcreteRegistrationShould
 		_ = services.AddSingleton<ContextAwareHandler, DerivedContextAwareHandler>();
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<Probe, int, ContextAwareHandler>();
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Probe, int>));
 
 		var failure = Should.Throw<InvalidOperationException>(() =>
 		{
@@ -125,6 +131,7 @@ public sealed class TheSharedContextRefusalSeesTheConcreteRegistrationShould
 		_ = services.AddLogging();
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<Probe, int, ContextAwareHandler>(ServiceLifetime.Transient);
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Probe, int>));
 
 		using var provider = services.BuildServiceProvider();
 		provider.GetRequiredService<IDispatcher>().ShouldNotBeNull(
@@ -142,6 +149,7 @@ public sealed class TheSharedContextRefusalSeesTheConcreteRegistrationShould
 		_ = services.AddSingleton<PlainHandler>();
 		_ = services.AddDispatch();
 		_ = services.AddActionHandler<Plain, int, PlainHandler>();
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Plain, int>));
 
 		using var provider = services.BuildServiceProvider();
 		provider.GetRequiredService<IDispatcher>().ShouldNotBeNull(

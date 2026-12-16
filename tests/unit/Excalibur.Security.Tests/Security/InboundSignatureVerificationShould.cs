@@ -72,6 +72,7 @@ public sealed class InboundSignatureVerificationShould
 		handler = new ProbeHandler();
 		_ = services.AddSingleton<IActionHandler<SignedProbe>>(handler);
 		_ = services.AddSingleton(handler);
+		_ = services.AddActionHandler<SignedProbe, ProbeHandler>(ServiceLifetime.Singleton);
 		_ = services.AddDispatch();
 
 		return services.BuildServiceProvider();

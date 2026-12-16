@@ -24,7 +24,8 @@ internal readonly record struct InboxDocumentRead(ElasticsearchInboxDocument? So
 /// <param name="StatusCode">The HTTP status, or <see langword="null"/> when no response arrived.</param>
 /// <param name="Result">The result Elasticsearch reported (<c>created</c>, <c>updated</c> or <c>noop</c>).</param>
 /// <param name="DebugInformation">The transport's account of the call, for a failure message.</param>
-internal readonly record struct InboxUpsertResult(int? StatusCode, string? Result, string DebugInformation)
+/// <param name="RetryCount">The count from this update's post-image, when source retrieval was requested.</param>
+internal readonly record struct InboxUpsertResult(int? StatusCode, string? Result, string DebugInformation, int? RetryCount = null)
 {
 	/// <summary>Gets a value indicating whether Elasticsearch accepted the request.</summary>
 	internal bool Success => StatusCode is >= 200 and < 300;
@@ -120,12 +121,20 @@ internal static class InboxDocumentTransport
 			.ConfigureAwait(false);
 
 		string? result = null;
+		int? retryCount = null;
 		if (response.ApiCallDetails.HasSuccessfulStatusCode && response.Body is { Length: > 0 })
 		{
 			using var body = JsonDocument.Parse(response.Body);
 			result = body.RootElement.TryGetProperty("result", out var value) ? value.GetString() : null;
+			if (body.RootElement.TryGetProperty("get", out var get) && get.ValueKind == JsonValueKind.Object
+				&& get.TryGetProperty("_source", out var source) && source.ValueKind == JsonValueKind.Object
+				&& source.TryGetProperty("retryCount", out var count) && count.ValueKind == JsonValueKind.Number
+				&& count.TryGetInt32(out var currentCount))
+			{
+				retryCount = currentCount;
+			}
 		}
 
-		return new InboxUpsertResult(response.ApiCallDetails.HttpStatusCode, result, response.ApiCallDetails.DebugInformation);
+		return new InboxUpsertResult(response.ApiCallDetails.HttpStatusCode, result, response.ApiCallDetails.DebugInformation, retryCount);
 	}
 }

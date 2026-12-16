@@ -32,7 +32,7 @@ internal static class SignedTransportRoundTrip
 		MessageTypeRegistry.RegisterType<SignedPay>();
 		_ = services.AddLogging();
 		_ = services.AddSingleton(probe);
-		_ = services.AddScoped<IActionHandler<SignedPay>, SignedPayHandler>();
+		_ = services.AddActionHandler<SignedPay, SignedPayHandler>(ServiceLifetime.Scoped);
 		_ = services.AddDispatch(d => d.UseInbox());
 		_ = services.AddInMemoryInboxStore();
 		_ = services.AddSingleton<IPayloadSerializer>(new JsonPayloadSerializer());

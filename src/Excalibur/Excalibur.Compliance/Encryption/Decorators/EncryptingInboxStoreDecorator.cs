@@ -70,9 +70,11 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 	/// or transitively via a nested <see cref="IInboxStoreCapabilities"/>). This is what lets the startup
 	/// presence-guard reject a decorator-over-non-claimable-inner instead of passing on the statically-declared
 	/// <see cref="IClaimableInboxStore"/> and throwing at first claim.
+	/// An explicit capability report takes precedence over the declared interface, including a false
+	/// report from an inner decorator whose wrapped store cannot provide the operation.
 	/// </remarks>
 	public bool SupportsClaim =>
-		_inner is IClaimableInboxStore || (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsClaim);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsClaim : _inner is IClaimableInboxStore;
 
 	/// <inheritdoc/>
 	/// <remarks>
@@ -81,7 +83,7 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 	/// store may offer the caller-governed claim and no lease, and forwarding a lease into it would fail.
 	/// </remarks>
 	public bool SupportsLeasedClaim =>
-		_inner is ILeasedInboxStore || (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsLeasedClaim);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsLeasedClaim : _inner is ILeasedInboxStore;
 
 	/// <inheritdoc />
 	/// <remarks>
@@ -89,7 +91,7 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 	/// <see cref="SupportsClaim"/>).
 	/// </remarks>
 	public bool SupportsProcessingTracking =>
-		_inner is IProcessingTrackingInboxStore || (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsProcessingTracking);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsProcessingTracking : _inner is IProcessingTrackingInboxStore;
 
 	/// <inheritdoc />
 	/// <remarks>
@@ -143,8 +145,7 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 	/// keeps the caller's own fallback decision observable rather than absorbed.
 	/// </remarks>
 	public bool SupportsBackoffScheduling =>
-		_inner is IBackoffSchedulableInboxStore
-		|| (_inner is IInboxStoreCapabilities capabilities && capabilities.SupportsBackoffScheduling);
+		_inner is IInboxStoreCapabilities capabilities ? capabilities.SupportsBackoffScheduling : _inner is IBackoffSchedulableInboxStore;
 
 	/// <summary>
 	/// Resolves the inner store's administrative surface, refusing with a stated reason when it has none.
@@ -309,7 +310,7 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 		// Forward the lease acquisition to the inner store. It carries no encrypted payload (only the
 		// message/handler identifiers), so no transformation is needed. Fail LOUD if the inner store has no
 		// lease path — a silent fallback would re-create the race.
-		if (_inner is not ILeasedInboxStore leased)
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
 		{
 			throw new NotSupportedException(
 				$"The decorated inbox store '{_inner.GetType().FullName}' does not implement ILeasedInboxStore; " +
@@ -320,11 +321,63 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 	}
 
 	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId, string handlerType, TimeSpan leaseDuration, int maxAttempts,
+		DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		return leased.TryAcquireRetryLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken);
+	}
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRecoveryLeaseAsync(
+		string messageId, string handlerType, TimeSpan leaseDuration,
+		DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		return leased.TryAcquireRecoveryLeaseAsync(messageId, handlerType, leaseDuration, lastAttemptBefore, cancellationToken);
+	}
+
+	/// <inheritdoc/>
+	public ValueTask<bool> RecordRecoveryDispositionAsync(
+		string messageId, string handlerType, InboxRetryLease lease, InboxRecoveryDisposition disposition,
+		bool recordFailure, string errorMessage, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		return leased.RecordRecoveryDispositionAsync(messageId, handlerType, lease, disposition, recordFailure, errorMessage, cancellationToken);
+	}
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId, string handlerType, InboxRetryLease lease, string errorMessage,
+		DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken)
+	{
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
+		{
+			throw new NotSupportedException($"The decorated inbox store '{_inner.GetType().FullName}' does not support the lease protocol.");
+		}
+
+		return leased.FailRetryAsync(messageId, handlerType, lease, errorMessage, nextAttemptAt, cancellationToken);
+	}
+
+	/// <inheritdoc/>
 	public ValueTask<bool> CompleteAsync(string messageId, string handlerType, LeaseToken lease, CancellationToken cancellationToken)
 	{
 		// The lease term is opaque and carries no payload, so it crosses the encryption boundary unchanged.
 		// Fail LOUD, as the acquire path does.
-		if (_inner is not ILeasedInboxStore leased)
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
 		{
 			throw new NotSupportedException(
 				$"The decorated inbox store '{_inner.GetType().FullName}' does not implement ILeasedInboxStore; " +
@@ -337,7 +390,7 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 	/// <inheritdoc/>
 	public ValueTask<bool> FailAsync(string messageId, string handlerType, LeaseToken lease, string errorMessage, CancellationToken cancellationToken)
 	{
-		if (_inner is not ILeasedInboxStore leased)
+		if (!SupportsLeasedClaim || _inner is not ILeasedInboxStore leased)
 		{
 			throw new NotSupportedException(
 				$"The decorated inbox store '{_inner.GetType().FullName}' does not implement ILeasedInboxStore; " +
@@ -463,6 +516,21 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 	}
 
 	/// <inheritdoc />
+	public async ValueTask<IEnumerable<InboxEntry>> GetAllTenantsRecoveryEntriesAsync(
+		DateTimeOffset? olderThan, int batchSize, CancellationToken cancellationToken)
+	{
+		var entries = await Admin.GetAllTenantsRecoveryEntriesAsync(olderThan, batchSize, cancellationToken).ConfigureAwait(false);
+		return await DecryptEntriesAsync(entries, cancellationToken).ConfigureAwait(false);
+	}
+
+	/// <inheritdoc/>
+	public ValueTask<bool> RecordRecoveryDispositionAsync(
+		KeyedTenantPartition tenant, string messageId, string handlerType, int expectedRetryCount,
+		InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken) =>
+		Admin.RecordRecoveryDispositionAsync(tenant, messageId, handlerType, expectedRetryCount,
+			disposition, recordFailure, errorMessage, cancellationToken);
+
+	/// <inheritdoc/>
 	public async ValueTask<IEnumerable<InboxEntry>> GetAllTenantsEntriesAsync(CancellationToken cancellationToken)
 	{
 		var admin = Admin;
@@ -487,10 +555,7 @@ internal sealed class EncryptingInboxStoreDecorator : IInboxStore, IProcessingTr
 		var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
 			encryptedData,
 			EncryptionJsonContext.Default.EncryptedData);
-		var result = new byte[EncryptedData.MagicBytes.Length + jsonBytes.Length];
-		EncryptedData.MagicBytes.CopyTo(result.AsSpan());
-		jsonBytes.CopyTo(result, EncryptedData.MagicBytes.Length);
-		return result;
+		return EncryptedData.WrapEnvelope(jsonBytes);
 	}
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)

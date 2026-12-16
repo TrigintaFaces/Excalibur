@@ -36,6 +36,19 @@ public static class TransportOrderingMetadata
 	public const string KafkaOffsetKey = "kafka.offset";
 
 	/// <summary>
+	/// <see cref="TransportReceivedMessage.ProviderData"/> key for the Kafka partition the record was read
+	/// from (an <see cref="int"/>).
+	/// </summary>
+	/// <remarks>
+	/// It is not a sequence and <see cref="TryStampOrdering"/> does not read it — the ordering key is taken
+	/// from <see cref="TransportReceivedMessage.MessageGroupId"/> or
+	/// <see cref="TransportReceivedMessage.PartitionKey"/>. It is published as a constant because it is the
+	/// other half of the coordinate a consumer needs to make sense of
+	/// <see cref="KafkaOffsetKey"/>: an offset identifies a record only together with its partition.
+	/// </remarks>
+	public const string KafkaPartitionKey = "kafka.partition";
+
+	/// <summary>
 	/// Stamps the ordering-validation sequence onto <paramref name="context"/> from a received message's
 	/// native transport sequence, if present. Call this from the bridge that turns a received message
 	/// into a dispatch — the only place holding both — so the extraction cannot drift between transports.

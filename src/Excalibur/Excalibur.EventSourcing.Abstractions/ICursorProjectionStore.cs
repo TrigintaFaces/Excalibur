@@ -34,9 +34,12 @@ namespace Excalibur.EventSourcing;
 /// opaque string produced by <see cref="CursorEncoder"/> — consumers must not parse it.
 /// </para>
 /// <para>
-/// Provider-specific implementations encode cursor values appropriate to their backend
-/// (e.g., Elasticsearch <c>search_after</c>, SQL Server keyset queries, DynamoDB
-/// <c>ExclusiveStartKey</c>).
+/// This capability is OPTIONAL and is detected at run time, so do not assume a particular store
+/// provides it — <see cref="ProjectionStoreExtensions.QueryCursorAsync"/> returns
+/// <see langword="null"/> when it is absent, and a consumer that needs to page regardless should
+/// fall back to offset paging. A store that implements this interface encodes the cursor using
+/// whichever keyset facility its backend offers; the encoding is private to that store, which is
+/// why the cursor is opaque.
 /// </para>
 /// </remarks>
 /// <typeparam name="TProjection">The projection type. Must be a reference type.</typeparam>

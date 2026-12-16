@@ -42,7 +42,7 @@ public sealed class DelegatingTransportReceiverShould
     public async Task ReceiveAsync_Should_Delegate_To_Inner()
     {
         var inner = A.Fake<ITransportReceiver>();
-        var expected = new List<TransportReceivedMessage> { new() { Id = "msg-1" } };
+        var expected = new List<TransportReceivedMessage> { new() { DeliveryId = "msg-1" } };
         A.CallTo(() => inner.ReceiveAsync(10, A<CancellationToken>._)).Returns(expected);
 
         var delegating = new TestDelegatingReceiver(inner);
@@ -55,7 +55,7 @@ public sealed class DelegatingTransportReceiverShould
     public async Task AcknowledgeAsync_Should_Delegate_To_Inner()
     {
         var inner = A.Fake<ITransportReceiver>();
-        var message = new TransportReceivedMessage { Id = "msg-1" };
+        var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
         var delegating = new TestDelegatingReceiver(inner);
 
         await delegating.AcknowledgeAsync(message, CancellationToken.None);
@@ -67,7 +67,7 @@ public sealed class DelegatingTransportReceiverShould
     public async Task RejectAsync_Should_Delegate_To_Inner()
     {
         var inner = A.Fake<ITransportReceiver>();
-        var message = new TransportReceivedMessage { Id = "msg-1" };
+        var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
         var delegating = new TestDelegatingReceiver(inner);
 
         await delegating.RejectAsync(message, "bad message", true, CancellationToken.None);

@@ -68,6 +68,7 @@ public sealed class ScopedDispatchContextPropagationShould
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddScoped<ScopedDependency>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ScopedContextQuery, ScopedContextCapturingHandler, string>();
 		_ = services.AddScoped<IActionHandler<ScopedContextQuery, string>, ScopedContextCapturingHandler>();
 		_ = services.AddDispatchPipeline();
 		_ = services.AddDispatchHandlers();

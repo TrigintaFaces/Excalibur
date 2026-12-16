@@ -183,6 +183,98 @@ public sealed class ARetentionDeclaredMidErasureShould
 	}
 
 	/// <summary>
+	/// A declaration recorded under a DIFFERENT partition must not withhold this erasure — which is only
+	/// true if the service reads the record under the request's PARTITION rather than its tenant IDENTITY.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>This is the arm that binds the CALLER, and it is the one the suite was missing.</b> Its sibling
+	/// above proves the containment logic: a live declaration this instance lacks produces a refusal. It
+	/// cannot distinguish WHICH KEY that declaration was found under, because its fake previously answered
+	/// every key identically and its registry's declaration happened to be keyed on the same string the
+	/// caller passed. So the service could read the record under entirely the wrong value and the arm
+	/// stayed green.
+	/// </para>
+	/// <para>
+	/// <b>The construction.</b> A single-tenant request is filed as
+	/// <see cref="TenantDefaults.DefaultTenantId"/> and its partition is
+	/// <see cref="KeyedTenantPartition.Untenanted"/> — two different strings, which is the whole defect.
+	/// The record here holds a live declaration keyed on the IDENTITY. If the service reads by identity it
+	/// finds that row, sees a type it does not hold, and refuses. If it reads by partition — correctly —
+	/// the row is outside the slice and the erasure proceeds. So a refusal here is the defect and a
+	/// proceed is the fix, which is the inverse polarity of its sibling and why both are needed.
+	/// </para>
+	/// <para>
+	/// <b>Why this is not redundant with the compile-time guarantee.</b> The gate's parameter is a
+	/// <see cref="KeyedTenantPartition"/>, so passing the identity no longer compiles — the specific
+	/// mutation that caused this defect is inexpressible. This arm binds the next one out: that the
+	/// partition the caller passes is the one the REQUEST carries, not some other partition reachable in
+	/// scope. A caller passing a constant <c>Untenanted</c>, or a partition derived from the wrong object,
+	/// would still type-check and would still be wrong.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task ProceedWhenTheRecordsOnlyDeclarationIsKeyedOnTheTenantIdentityRatherThanThePartition()
+	{
+		var registry = new FlippingRetentionRegistry(flipAfterFirstLookup: false);
+		await using var provider = BuildStack(registry);
+		await StartAsync(provider).ConfigureAwait(false);
+
+		// Live, unknown to this instance, and recorded under the request's tenant IDENTITY — the value a
+		// partition-keyed read must NOT find.
+		var misKeyedRecord = new RecordHoldingOneUnknownTypeAt(
+			TenantDefaults.DefaultTenantId, "TaxFiling");
+
+		var result = await EraseAsync(provider, misKeyedRecord).ConfigureAwait(false);
+
+		result.Outcome.ShouldNotBe(
+			ErasureExecutionOutcome.Refused,
+			"the only recorded declaration is keyed on the tenant IDENTITY, which is not this request's "
+			+ "partition, so it is outside the slice this erasure must be judged against. A refusal here "
+			+ "means the service read the deployment record under the identity — the defect this arm "
+			+ "exists to detect, and the one its sibling cannot see.");
+
+		// THE CONTROL, same shape as the sibling's: the record must have been consulted. A proceed reached
+		// without reading it would pass this arm while never gating anything.
+		misKeyedRecord.ReadCount.ShouldBeGreaterThan(
+			0,
+			"the deployment record must have been read. Zero reads means this arm is asserting a proceed "
+			+ "produced by a gate that never ran, and it would pass against a service with no gate at all.");
+	}
+
+	/// <summary>
+	/// A deployment record holding one live declaration under a CALLER-NAMED key, so an arm can bind which
+	/// key the service actually read under rather than only what the record contained.
+	/// </summary>
+	private sealed class RecordHoldingOneUnknownTypeAt(string tenantKey, string liveType)
+		: IErasureRetentionDeclarationLedger
+	{
+		private int _readCount;
+
+		internal int ReadCount => Volatile.Read(ref _readCount);
+
+		public Task RecordDeclaredRetentionsAsync(
+			IReadOnlyCollection<DeclaredRetentionKey> declarations,
+			CancellationToken cancellationToken) => Task.CompletedTask;
+
+		public Task<IReadOnlyCollection<RecordedRetentionDeclaration>> ListDeclaredRetentionsAsync(
+			string tenantId,
+			CancellationToken cancellationToken)
+		{
+			_ = Interlocked.Increment(ref _readCount);
+
+			return Task.FromResult<IReadOnlyCollection<RecordedRetentionDeclaration>>(
+				string.Equals(tenantId, tenantKey, StringComparison.Ordinal)
+					?
+					[
+						new RecordedRetentionDeclaration(
+							new DeclaredRetentionKey(tenantKey, liveType), IsWithdrawn: false),
+					]
+					: []);
+		}
+	}
+
+	/// <summary>
 	/// A deployment record holding one live declaration, counting the reads so the arm above can prove it
 	/// was consulted rather than merely present.
 	/// </summary>
@@ -202,12 +294,22 @@ public sealed class ARetentionDeclaredMidErasureShould
 		{
 			_ = Interlocked.Increment(ref _readCount);
 
+			// HONOURS THE KEY IT IS HANDED, and that is load-bearing rather than tidy. The ledger contract
+			// requires a provider return the slice FILTERED TO THE REQUESTING TENANT, and the gate does not
+			// re-verify that filter -- its `missing` computation is a pure type-name set difference with no
+			// tenant term at all. A fake that returned this row for every key would discharge the
+			// provider's obligation on production's behalf, so a read keyed on the wrong value would be
+			// invisible to this arm. That is precisely how the owner-versus-partition defect stayed green
+			// here: the fake answered every key identically, so the key could not be wrong.
 			return Task.FromResult<IReadOnlyCollection<RecordedRetentionDeclaration>>(
-			[
-				new RecordedRetentionDeclaration(
-					new DeclaredRetentionKey(TenantScope.UntenantedSentinel, liveType),
-					IsWithdrawn: false),
-			]);
+				string.Equals(tenantId, TenantScope.UntenantedSentinel, StringComparison.Ordinal)
+					?
+					[
+						new RecordedRetentionDeclaration(
+							new DeclaredRetentionKey(TenantScope.UntenantedSentinel, liveType),
+							IsWithdrawn: false),
+					]
+					: []);
 		}
 	}
 
@@ -234,7 +336,13 @@ public sealed class ARetentionDeclaredMidErasureShould
 			new ErasureRetention
 			{
 				AggregateType = SalesRecord,
-				Tenant = KeyedTenantPartition.Scoped(TenantDefaults.DefaultTenantId),
+				// Untenanted, NOT Scoped(DefaultTenantId), because that is what a single-tenant deployment
+				// actually writes -- ErasureRetention.Tenant's contract says so and admits no second way.
+				// Scoped(DefaultTenantId) made this fixture unrepresentative in the one way that mattered:
+				// it set the declaration's key equal to the tenant IDENTITY the gate used to be read with,
+				// which is the single arrangement in which an owner-keyed read is indistinguishable from a
+				// partition-keyed one. The arm was green because the two keys agreed by accident.
+				Tenant = KeyedTenantPartition.Untenanted,
 				Basis = LegalHoldBasis.LegalObligation,
 				Justification = Justification,
 				RetentionPeriod = TimeSpan.FromDays(365 * 6),

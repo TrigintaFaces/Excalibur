@@ -124,23 +124,31 @@ public async Task<CloudBatchResult> ProcessOrderBatchAsync(
 ### Change Feed
 
 ```csharp
-public async Task SubscribeToChangesAsync(CancellationToken cancellationToken)
-{
-    var subscription = await _provider.CreateChangeFeedSubscriptionAsync<Order>(
-        "orders",
-        new ChangeFeedOptions
-        {
-            StartPosition = ChangeFeedStartPosition.Now,
-            MaxBatchSize = 100
-        },
-        cancellationToken);
+using Excalibur.Data.CloudNative;
+using Excalibur.Dispatch;
 
-    await foreach (var change in subscription.ReadChangesAsync(cancellationToken))
+public static class OrderChanges
+{
+    public static async Task SubscribeAsync(ICloudNativePersistenceChangeFeed provider, CancellationToken ct)
     {
-        Console.WriteLine($"Change detected: {change.DocumentId}, Type: {change.EventType}");
-        // Process the change
+        var subscription = await provider.CreateChangeFeedSubscriptionAsync<Order>(
+            "orders",
+            new ChangeFeedOptions
+            {
+                Position = ChangeFeedPosition.Now,
+                MaxBatchSize = 100
+            },
+            ct);
+
+        await foreach (var change in subscription.ReadChangesAsync(ct))
+        {
+            Console.WriteLine($"Change detected: {change.DocumentId}, Type: {change.EventType}");
+            // Process the change
+        }
     }
 }
+
+public sealed record Order(string Id);
 ```
 
 ### Session Consistency

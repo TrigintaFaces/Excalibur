@@ -51,8 +51,10 @@ namespace Excalibur.EventSourcing;
 /// <b>Consumer obligation.</b> Apply the provider's schema scripts before the first append, or enable
 /// its automatic migration. A provider that can verify its own schema exposes that capability through
 /// <see cref="IServiceProvider.GetService"/> on this interface; one that cannot answers
-/// <see langword="null"/>, which is the truthful answer rather than a silent success. Probe for it at
-/// startup if you need the deployment to fail loudly instead of serving against a schema it cannot use.
+/// <see langword="null"/>, which is the truthful answer rather than a silent success. A host that would
+/// rather refuse to start than serve against a schema it cannot use calls
+/// <c>AddEventStoreSchemaValidation()</c>, which takes that probe once at start-up and stops the host when
+/// the table exists and is missing a column the store's statements bind.
 /// </para>
 /// <para>
 /// <b>Performance Note:</b> Methods return <see cref="ValueTask{TResult}"/> to avoid heap allocations
@@ -211,6 +213,26 @@ public interface IEventStore : IServiceProvider
 	/// against <paramref name="expectedVersion"/> is evaluated within that same partition — another
 	/// tenant holding a stream under the same <paramref name="aggregateId"/> can neither cause nor observe
 	/// a conflict here.
+	/// </para>
+	/// <para>
+	/// <b>A SURROUNDING-WHITESPACE IDENTIFIER IS ACCEPTED HERE AND REFUSED ONE LAYER UP.</b> "Must not be
+	/// null, empty, or white space" means what it means in .NET: <em>entirely</em> whitespace. So
+	/// <c>"order-1 "</c> satisfies it, and this method admits it — the throwing cases listed below are a
+	/// closed set and a padded identifier is in none of them. It becomes a stream of its own, distinct from
+	/// <c>"order-1"</c>, which neither can read, block or overwrite.
+	/// </para>
+	/// <para>
+	/// The repository and event layers do refuse it, before any I/O. So the same value is legal through the
+	/// store and rejected through <c>EventSourcedRepository</c>, <c>EventData</c> and the batch migrator,
+	/// and a caller writing directly against this interface gets the looser contract. That asymmetry is
+	/// deliberate rather than an oversight: the guard belongs where an identifier is <em>authored</em>, and
+	/// pushing it down here would mean every implementation requiring more than this interface promises.
+	/// Adding it to some implementations and not others is the substitution violation — an implementation
+	/// may require the same or less than its interface, never more — and there are twenty of them.
+	/// </para>
+	/// <para>
+	/// If you want padding refused at your own boundary, validate before calling. Do not infer from a
+	/// successful append that the identifier was canonical.
 	/// </para>
 	/// </remarks>
 	/// <exception cref="ArgumentException">

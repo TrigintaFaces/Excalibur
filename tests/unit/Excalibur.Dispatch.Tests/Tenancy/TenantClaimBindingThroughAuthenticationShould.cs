@@ -21,6 +21,11 @@ namespace Excalibur.Dispatch.Tests.Tenancy;
 [Trait(TraitNames.Component, TestComponents.Middleware)]
 public sealed class TenantClaimBindingThroughAuthenticationShould
 {
+	public TenantClaimBindingThroughAuthenticationShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TenantedCommand, RecordingHandler>();
+	}
+
 	[Fact]
 	public async Task RefuseAHeaderTenantThatContradictsTheAuthenticatedTenantClaim()
 	{

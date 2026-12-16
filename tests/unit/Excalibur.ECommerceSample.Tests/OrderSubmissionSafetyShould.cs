@@ -6,6 +6,7 @@ using Excalibur.Dispatch.Examples.ECommerceSample.Infrastructure;
 using FakeItEasy;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 using Xunit;
 
@@ -64,9 +65,11 @@ public sealed class OrderSubmissionSafetyShould
 	}
 
 	[Fact]
-	public async Task KeepAnInFlightPermitAcrossInboxReclaimAndLetAFreshTermCompleteWithoutResending()
+	public async Task KeepAnInFlightPermitAcrossInboxReclaimAndLetTheOriginalPublisherCompleteWithoutResending()
 	{
-		await using var stores = Stores();
+		var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+		await using var stores = Stores(clock);
+		stores.GetRequiredService<TimeProvider>().ShouldBeSameAs(clock);
 		var real = stores.GetRequiredService<IOutboxStore>();
 		var proxy = A.Fake<IOutboxStore>();
 		var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -81,33 +84,9 @@ public sealed class OrderSubmissionSafetyShould
 			await release.Task;
 			await real.StageMessageAsync(message, token);
 		}
-		var inbox = A.Fake<IInboxStore>(options => options.Implements<ILeasedInboxStore>());
-		InboxEntry? retainedEntry = null;
-		A.CallTo(() => inbox.GetEntryAsync(A<string>._, A<string>._, A<CancellationToken>._))
-			.ReturnsLazily(() => ValueTask.FromResult<InboxEntry?>(retainedEntry));
-		A.CallTo(() => inbox.CreateEntryAsync(A<string>._, A<string>._, A<string>._, A<byte[]>._,
-			A<IDictionary<string, object>>._, A<CancellationToken>._))
-			.ReturnsLazily((string id, string handler, string type, byte[] payload, IDictionary<string, object> metadata, CancellationToken _) =>
-			{
-				if (retainedEntry != null)
-				{
-					throw new InvalidOperationException("The fixture inbox identity already exists.");
-				}
-
-				retainedEntry = new InboxEntry(id, handler, type, (byte[])payload.Clone(), new Dictionary<string, object>(metadata));
-				return ValueTask.FromResult<InboxEntry>(retainedEntry);
-			});
-		var leased = (ILeasedInboxStore)inbox;
-		var acquisitions = 0;
-		var current = string.Empty;
-		A.CallTo(() => leased.TryAcquireLeaseAsync(A<string>._, A<string>._, A<TimeSpan>._, A<CancellationToken>._))
-			.ReturnsLazily(() => { current = (++acquisitions).ToString(System.Globalization.CultureInfo.InvariantCulture);
-				return ValueTask.FromResult<LeaseToken?>(new LeaseToken(current)); });
-		A.CallTo(() => leased.CompleteAsync(A<string>._, A<string>._, A<LeaseToken>._, A<CancellationToken>._))
-			.ReturnsLazily((string _, string _, LeaseToken term, CancellationToken _) => ValueTask.FromResult(term.Value == current));
-		A.CallTo(() => leased.FailAsync(A<string>._, A<string>._, A<LeaseToken>._, A<string>._, A<CancellationToken>._))
-			.ReturnsLazily((string _, string _, LeaseToken term, string _, CancellationToken _) => ValueTask.FromResult(term.Value == current));
-		var processor = Processor(inbox, proxy, Repository());
+		var inbox = stores.GetRequiredService<IInboxStore>();
+		var repository = Repository();
+		var processor = Processor(inbox, proxy, repository);
 		var first = processor.ProcessOrderAsync(Order(), default);
 		OrderProcessingOutcome firstOutcome;
 		try
@@ -118,7 +97,19 @@ public sealed class OrderSubmissionSafetyShould
 				var earlyOutcome = await first;
 				throw new InvalidOperationException($"The first attempt returned {earlyOutcome} before entering the publication gate.");
 			}
+			var original = (await inbox.GetEntryAsync(Order().OrderId, OrderProcessingService.HandlerType, default)).ShouldNotBeNull();
+			original.Status.ShouldBe(InboxStatus.Processing);
+			original.RetryCount.ShouldBe(0);
+			// The sample grants a 30-second lease. Reclaim it deterministically while publication remains gated.
+			clock.Advance(TimeSpan.FromSeconds(31));
 			(await processor.ProcessOrderAsync(Order(), default)).ShouldBe(OrderProcessingOutcome.Pending);
+			first.IsCompleted.ShouldBeFalse();
+			var reclaimed = (await inbox.GetEntryAsync(Order().OrderId, OrderProcessingService.HandlerType, default)).ShouldNotBeNull();
+			reclaimed.Status.ShouldBe(InboxStatus.Failed);
+			reclaimed.RetryCount.ShouldBe(1);
+			var inFlight = repository.Submission(Order().OrderId).ShouldNotBeNull();
+			inFlight.Publication.ShouldBe(PublicationState.InFlight);
+			inFlight.StageInvocations.ShouldBe(1);
 			calls.ShouldBe(1);
 		}
 		finally
@@ -126,10 +117,18 @@ public sealed class OrderSubmissionSafetyShould
 			release.TrySetResult();
 			firstOutcome = await first.WaitAsync(TimeSpan.FromSeconds(10));
 		}
-		firstOutcome.ShouldBe(OrderProcessingOutcome.Pending);
-		(await processor.ProcessOrderAsync(Order(), default)).ShouldBe(OrderProcessingOutcome.Processed);
+		firstOutcome.ShouldBe(OrderProcessingOutcome.Processed);
+		var completed = (await inbox.GetEntryAsync(Order().OrderId, OrderProcessingService.HandlerType, default)).ShouldNotBeNull();
+		completed.MessageId.ShouldBe(Order().OrderId);
+		completed.HandlerType.ShouldBe(OrderProcessingService.HandlerType);
+		completed.Status.ShouldBe(InboxStatus.Processed);
+		completed.RetryCount.ShouldBe(1);
+		var accepted = repository.Submission(Order().OrderId).ShouldNotBeNull();
+		accepted.Publication.ShouldBe(PublicationState.Accepted);
+		accepted.StageInvocations.ShouldBe(1);
+		(await processor.ProcessOrderAsync(Order(), default)).ShouldBe(OrderProcessingOutcome.Duplicate);
 		calls.ShouldBe(1);
-		(await real.GetUnsentMessagesAsync(10, default)).Count().ShouldBe(1);
+		(await real.GetUnsentMessagesAsync(10, default)).ShouldHaveSingleItem().Id.ShouldBe(accepted.Plan.IntentId);
 	}
 
 	[Fact]
@@ -164,10 +163,14 @@ public sealed class OrderSubmissionSafetyShould
 			monitor, NullLogger<OrderProcessingService>.Instance);
 	}
 	private static InMemoryOrderRepository Repository() => new(NullLogger<InMemoryOrderRepository>.Instance);
-	private static ServiceProvider Stores()
+	private static ServiceProvider Stores(TimeProvider? timeProvider = null)
 	{
 		var services = new ServiceCollection();
 		services.AddLogging();
+		if (timeProvider is not null)
+		{
+			services.AddSingleton(timeProvider);
+		}
 		services.AddExcaliburInbox(inbox => inbox.UseInMemory());
 		services.AddExcalibur(excalibur => excalibur.AddOutbox(outbox => outbox.UseInMemory()));
 		return services.BuildServiceProvider();

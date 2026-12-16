@@ -398,7 +398,9 @@ public sealed class InboxEnvelopeDedupKeyIsTheEntryKeyShould
 				Options.Create(new InboxConfigurationOptions { Enabled = true }),
 				store,
 				deduplicator: null,
-				NullLogger<InboxMiddleware>.Instance);
+				NullLogger<InboxMiddleware>.Instance,
+				Excalibur.Dispatch.UntenantedContext.Instance,
+				Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 			_ = A.CallTo(() => dispatcher.DispatchAsync(
 					A<IDispatchMessage>._,

@@ -317,7 +317,7 @@ internal sealed class FailingRequest : Excalibur.Data.DataRequest<List<int>>
 public sealed record Added(int Amount) : DomainEvent;
 public sealed class ReadModel { public int Count { get; set; } }
 public sealed record SnapshotMetadata([property: JsonPropertyName("label")] string Label);
-[MessageName("Counter")]
+[StreamName("Counter")]
 public sealed class Counter(Guid id) : AggregateRoot<Guid>(id)
 {
     public int Count { get; private set; }

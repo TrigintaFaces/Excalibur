@@ -28,6 +28,30 @@ tenant, plus rows explicitly recorded as estate-wide. It returns no other tenant
 
 This holds for all six shipped stores — SQL Server, PostgreSQL and in-memory, for both contracts.
 
+**A SOC 2 report store confines all five of its operations to the ambient tenant, and the tenant term is
+part of the identity key rather than a filter applied after the lookup.** So a report identifier alone
+resolves nothing outside the caller's tenant, and `DeleteReportAsync` with another tenant's identifier
+removes nothing and reports `false`. `ListReportsAsync` and `GetReportCountAsync` confine before any
+caller-supplied `ReportFilter.TenantId` is applied, so that argument narrows within the ambient tenant and
+cannot widen across tenants; a default `ReportFilter()` returns the caller's own reports and no others.
+Two tenants may hold the same report identifier and are two distinct rows, so neither save overwrites the
+other. The audience for these artifacts is a third-party auditor reviewing one consumer's controls, which
+is why a cross-tenant delete is treated as destruction of evidence its owner is required to retain rather
+than as a lost cache entry. This is the guarantee for the in-memory store, which is the only shipped
+`ISoc2ReportStore`; a consumer supplying their own store owes the same confinement, and nothing in the
+framework enforces it on their behalf.
+
+**Evidence.** `Soc2/ASoc2ReportIsConfinedToItsTenantShould.cs` — six safety arms (identity-addressed read,
+identity-addressed delete, default-filter list, default-filter count, a filter naming another tenant, and
+the same-identifier collision) each paired with a liveness twin asserting the owning tenant still reads,
+lists, counts and deletes its own report. The twins are what make the safety arms non-vacuous: a store
+returning nothing to anybody satisfies every safety arm. The fixture shares one store and one movable
+ambient context between two tenants, because a store-per-tenant fixture constructs only the state in which
+confined and unconfined code agree. Measured: resolving the tenant term to the untenanted sentinel
+regardless of ambient context reddens all six safety arms and leaves all four twins green; dropping only
+the list-path confinement predicate reddens exactly the three list and count arms and leaves the
+identity-addressed arms green, which is why the two groups are separable rather than redundant.
+
 **A caller-supplied `tenantId` can only narrow that result, never widen it.** The argument is ANDed onto
 the ambient term rather than replacing it, so two equality terms can only intersect: a caller naming
 another tenant gets the empty set, and a caller naming none still gets their own ambient scope. Widening
@@ -41,6 +65,18 @@ against `ErasureStatus.TenantId`, never `ErasureStatus.TenantPartition`; the two
 questions and an implementation filtering on the partition appears correct wherever they coincide. The
 full contract is stated on `IErasureQueryStore.ListRequestsAsync`.
 
+**An erasure request with no owner is inexpressible, not merely refused.** `ErasureStatus.TenantId` is a
+required non-nullable member, so a request carrying no owner cannot be constructed — the compiler rejects
+it, at no runtime cost, and the public API baseline records the member's shape so a reversion fails the
+build rather than passing quietly. This is structural because the owner is the term the per-subject key
+handle is composed from: a request naming no owner names no key, so its erasure would destroy nothing and
+still attest completion, and nothing downstream would learn otherwise. A read path that cannot establish
+an owner for a stored row raises `ErasureStoreNotProvisionedException` — the column is `NOT NULL` in every
+shipped schema, so an absent value means the row predates it or the query was narrowed, and both relational
+stores refuse rather than substituting a value. Substituting the reserved untenanted marker would be the
+specific defect this forbids: it is a legitimate recorded identity for a host that has one, so a row given
+it by default is indistinguishable from a row that genuinely carries it.
+
 **Evidence.** `Conformance/ErasureStoreConformanceTestKit.cs` holds three arms, and they are separable
 rather than redundant — each detects a defect the others pass:
 `ListRequestsAsync_WithTenantFilter_ShouldFilterByTenant` reads back the owner the store itself recorded
@@ -51,12 +87,18 @@ case-folding comparison — including one folded by a database collation rather 
 against the in-memory store: dropping the argument reddens all three, folding case reddens only the
 ordinal arm, and prefix-matching reddens only the cross-owner arm.
 
+A fourth arm, `ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet`, certifies
+that the page window is taken over the filtered and ordered set rather than over an unfiltered page that is
+then filtered. It seeds more non-matching rows ahead of the first match than the page holds, which is the
+property that makes it non-vacuous: a store applying its window before the filter returns a well-formed
+short page and no error, losing matching rows silently once the matching set exceeds one page. Measured
+against the in-memory store: moving the window ahead of the filters reddens this arm and leaves the three
+above green, which is why it is separable rather than redundant.
+
 **Known gaps in that evidence.** The two cross-owner arms need the suite to resolve a named tenant, which
 it declares by overriding `BeginOwnerScope`; a suite that does not reports an unverified arm rather than
 passing silently, so cross-owner isolation is **UNVERIFIED** for any store whose suite leaves it
-unoverridden. Nothing yet certifies that the page window is taken over the filtered set rather than over
-an unfiltered page that is then filtered — every list arm runs well inside one page, so a store that
-paged first and filtered second would lose rows silently above its page size and pass. And no arm
+unoverridden. And no arm
 exercises a tenant filter together with an ambient tenant term, because no shipped suite activates
 multi-tenancy; the interaction those stores' own comments are most confident about is the one with no
 test behind it.
@@ -221,6 +263,56 @@ Known gap: a database provisioned before the version column existed has no colum
 statements to bind. The store's schema verification fails closed at startup and names the missing column;
 it does not migrate the table.
 
+### Every write that commits a terminal erasure status is a compare-and-set, and its refusal is reported
+
+**No shipped store commits a terminal erasure status — Completed, Cancelled, Failed, PartiallyCompleted or
+CompletedExceptConcurrentWrites — without carrying its concurrency predicate in the same statement as the
+write, and without reading the result to decide what the caller is told.** A write refused because the
+request moved or its claim moved returns an outcome saying so; it is never reported as applied.
+
+**How it is achieved.** The predicate lives in the statement, so check and write are one indivisible act
+rather than a read followed by a decision. The relational stores put it in the `WHERE` clause of the
+`UPDATE` and branch on the affected-row count; the in-memory store performs the comparison and the write
+inside one lock on the request's own transition gate.
+
+Both completion overloads are listed separately below, because the sealed overload is a different
+statement with its own predicate and the ordinary one does not represent it.
+
+| store | write | statement + result |
+|---|---|---|
+| SQL Server | status write (Failed, PartiallyCompleted, CompletedExceptConcurrentWrites) | `SqlServerErasureStore.cs:357`, read back through `StatusWriteVerdict.ToOutcome` |
+| SQL Server | completion | `SqlServerErasureStore.cs:1901`, affected-row count |
+| SQL Server | completion, sealed | `SqlServerErasureStore.cs:1637`, in a transaction that rolls back when the count is zero |
+| SQL Server | cancellation | `SqlServerErasureStore.cs:1999`, affected-row count |
+| PostgreSQL | status write | `PostgresErasureStore.cs:1473`, read back through `StatusWriteVerdict.ToOutcome` |
+| PostgreSQL | completion | `PostgresErasureStore.cs:1804`, affected-row count |
+| PostgreSQL | completion, sealed | `PostgresErasureStore.cs:1192`, in a transaction that rolls back when the count is zero |
+| PostgreSQL | cancellation | `PostgresErasureStore.cs:1899`, affected-row count |
+| in-memory | status write, completion, cancellation | `InMemoryErasureStore.cs:406`, `:706`, `:1495`, each comparing and writing inside one lock |
+
+The two cancellation writes carry a status predicate and no claim term. That is deliberate rather than an
+omission: cancellation is admitted only from the two statuses that precede execution, and a request an
+executor holds has left them, so there is no custody for a claim term to fence.
+
+**The shape that would violate this guarantee, named so it stays re-checkable.** A status write whose
+`WHERE` clause carried only the request identifier while the method still inspected an affected-row
+count — because the count cannot be zero for a row that exists, so the check could not fail, and the
+method would report every refusal as applied. That shape is absent from all nine writes above. A reader
+re-checking this guarantee should look for it directly rather than for the presence of a result check,
+which both the sound and the unsound form have.
+
+**Consumer obligation, and the boundary of what the table above establishes.** `IErasureStore` is a public
+interface a consumer may implement. The guarantee is therefore a property of the three stores shipped
+here and says nothing about a store written elsewhere: a consumer implementation that read the request,
+decided, and then wrote unconditionally would satisfy its own tests and lose a terminal outcome under
+contention. The published conformance kit is the only instrument that binds an implementation this
+framework did not write, and its arms cannot be declined.
+
+**Known gap.** The conformance kit has no arm asserting that a terminal write is refused once the claim
+has moved, so for a consumer's own store this property is **UNVERIFIED** — it is stated here as measured
+for the shipped stores only. The shipped stores are also three independent implementations with no shared
+write helper, so the invariant holds in three places rather than one.
+
 ### Field encryption is idempotent, so a retried write cannot double-wrap a value
 
 **Encrypting an annotated record twice yields the same stored value as encrypting it once. A caller that
@@ -378,12 +470,77 @@ same handle cannot reproduce. It is bound into the AES-GCM associated data, so a
 cannot rewrite it.
 
 The generation is read from the **encryption context** on both the write and the read path, never from key
-metadata when writing. That is what keeps the two envelope formats separable: a caller whose envelope has
-nowhere to carry a generation supplies none, binds none on either side, and is unaffected — which the
-encrypted audit log and the store decorators rely on. The field path's refusal of an absent generation is
-what makes that conditional binding safe: without it, an envelope with the property stripped would re-read
-as the no-generation form and authenticate correctly, a downgrade anyone could perform by deleting one JSON
-field.
+metadata when writing. That is what keeps the envelope formats separable: a caller whose envelope has
+nowhere to carry a generation supplies none, binds none on either side, and is unaffected — which the store
+decorators rely on. The field path's refusal of an absent generation is what makes that conditional binding
+safe: without it, an envelope with the property stripped would re-read as the no-generation form and
+authenticate correctly, a downgrade anyone could perform by deleting one JSON field.
+
+**The encrypted audit log carries a generation and is no longer an instance of the no-generation case.**
+Its envelope is a compact binary frame rather than JSON, so it had nowhere to carry one until its format
+version was raised to 2, which added a length-prefixed generation field; `Audit/AuditLogEncryptionService.cs`
+resolves the generation from `KeyMetadata.Generation`, supplies it on the context so the provider binds it,
+and stores the value the provider returns, so the frame cannot carry a generation its authentication tag
+was not computed over. Its read takes the generation from the frame. A frame written in an earlier format
+version is refused by name rather than read as the current layout.
+
+**An encrypted audit field sealed by a key service that only wraps is readable, and before format version 3
+it was not.** A cloud KMS or an HSM deliberately never exports key bytes, so the data key protecting the
+field exists in exactly one place after the write: the frame. Format version 3 carries it there, with its
+wrapping-key identity and its algorithm, each length-prefixed and bounds-checked before use as an offset;
+a key service that exports raw key material records a zero blob length instead, so the two key paths are
+distinguished in the data rather than inferred. Before that, the frame recorded only the key handle and
+version — which names a key a wrapping-only service cannot hand back — so the write succeeded and every
+read of it threw. **That ordering is why this is stated as a guarantee rather than a limitation: the write
+was the only moment the consumer could still have acted, and it was silent.** Evidence:
+`Audit/AnAuditFieldSealedByAWrappingOnlyKeyServiceShould`, whose fixture is a key service implementing
+`IKeyWrappingProvider` and deliberately not the internal key-material interface — the material-exporting
+fixture the sibling suite uses constructs only the state in which the correct and the defective frame
+agree, which is why the defect shipped under a green suite. Measured: dropping the wrapped key from the
+frame reddens the three wrapping-only arms and leaves the raw-material twin green; dropping only the
+wrapping-key identity reddens exactly one arm.
+
+**A key escrowed on a key service that only wraps is recoverable, and before the escrow row carried the
+wrapped data key it was not.** `Excalibur.Compliance.SqlServer`'s key-escrow store persists the wrapped
+data key, its wrapping-key identity and its algorithm alongside the ciphertext, in both of the two places
+the path encrypts: the escrow row itself, read back when a custodian batch is wrapped, and the outer layer
+of that batch wrap, read back at recovery. A key service that exports raw key material records a null blob
+instead, so the two key paths are distinguished by the row rather than inferred from how the reader happens
+to be configured. Before this, both reads rebuilt their envelope from columns that held no wrapped key, so
+the escrow write succeeded and the recovery it exists for could not run — discovered at the one moment
+escrow exists to survive. **VERIFIED BY A RUN against real SQL Server, provisioned from the shipped script
+with default options.** Evidence:
+`Compliance/SqlServer/AnEscrowSealedByAWrappingOnlyKeyServiceShould`, whose fixture is a key service
+implementing `IKeyWrappingProvider` and deliberately not the internal key-material interface. Measured:
+dropping the wrapped key from the escrow-row read reddens the recovery arm and the column arm and leaves
+the exported-material twin green; dropping it from the batch-wrap read alone reddens exactly the recovery
+arm, so the second round trip is separately load-bearing rather than riding on the first.
+
+**An encrypted ElasticSearch field sealed by a key service that only wraps is readable, and before its
+result type carried the wrapped data key it was not.** `EncryptedFieldResult` carries the wrapped data key
+whole, as the framework's own wrapped-key type rather than as loose members, so it cannot be half-persisted.
+**A caller that stores this result MUST store that member with it**: on a wrapping-only key service it is
+the only surviving copy of the data key, and a stored field without it cannot be decrypted by anything,
+including the process that wrote it. Null is the exported-material path and is a legitimate value.
+**VERIFIED BY A RUN.** Evidence:
+`ElasticSearch/Security/Encryption/AFieldSealedByAWrappingOnlyKeyServiceShould`, including a fresh-encryptor
+arm over a fresh key service, so the stored result is the only thing crossing the boundary, and an arm for
+the integrity-validation route, which rebuilds the same envelope by a second path. Measured: dropping the
+wrapped key reddens four of five arms and leaves the exported-material twin green; dropping only the
+wrapping-key identity reddens exactly one.
+
+**Known gap — the combination is still not refused at start-up.** A host pairing a wrapping-only key
+service with a persisted format that cannot carry a wrapped key starts cleanly, and all three formats this
+framework writes now carry one — so the gap is a guard against the next format rather than a live defect in
+these. Building it needs a capability declaration the persisting components do not yet expose; without one
+a validator has nothing to read.
+
+The audit path records no generation in exactly one case, which it
+states in its own surface: when it is constructed without an `IKeyManagementProvider`, or when the provider
+names none for the key. **Its refusal of an absent generation is NOT the field path's** — the audit path
+records the absence and binds nothing on either side, so an auditor-facing read still succeeds; the field
+path refuses. The two differ because the field path consults the destruction ledger and the audit path does
+not, so only the field path has a question that an absent generation would make unanswerable.
 
 Achieved at `CryptoShredding/FieldEncryptor.cs:158` (the format-version refusal), `:176` (the
 absent-generation refusal, before any key is resolved and any associated data is computed), `:172` (the
@@ -391,7 +548,7 @@ affirmative destruction predicate at `:209`, asked before a decryption is attemp
 re-provisioned handle
 fails its authentication tag rather than reporting a missing key) and `:272` (the predicate itself, which
 reads the ledger and nothing else). The generation enters the associated data at
-`Encryption/AesGcmEncryptionProvider.cs:592`.
+`Encryption/AesGcmEncryptionProvider.cs:638`, inside the builder at `:617`.
 
 The refusal when nothing can state a destruction is no longer a branch to be found. The ledger is a required
 constructor dependency (`CryptoShredding/FieldEncryptor.cs:93`), so a composition with no way to answer the question fails at service
@@ -509,6 +666,41 @@ it cannot become a way around the encryption — and one that is neither is deni
 The forwardable set is enumerated by name at
 `Encryption/Decorators/EncryptingOutboxStoreDecorator.cs:56` and supplied to the base decorator at `:92`.
 
+**Both outbox preparation capabilities are mediated, not denied — and denying one of them did not degrade a
+feature, it made the host unstartable.** The event-sourced repository stages integration events through
+`IOutboxPreparer` on its default strategy, and its start-up validator reads an unresolved capability as one
+the store does not have. So while ordinary preparation was denied, a consumer who enabled outbox encryption
+over any store that can prepare was refused at start-up — and the refusal named the store underneath, which
+is the component that *had* the capability. Encryption over the outbox is the configuration a consumer with
+a compliance obligation reaches for first, so this was a total, consumer-reachable failure of the composition
+rather than a missing convenience.
+
+Ordinary preparation is mediated by encrypting an owned snapshot of the already-encoded message and
+delegating, which is the same transformation the staging path applies; the admission deadline passes through
+untouched because it participates in canonical submission identity. The transactional preparer instead
+routes through the store's own payload-transform facet, because its enqueue member serializes a caller
+object the decorator cannot encode. No ordinary payload-transform contract is needed and none was added.
+Nothing plaintext escapes through the prepared handle: it exposes the message identifier, the tenant, and
+the canonical wire bytes, which are the provider's encoding of what it was given.
+
+**Evidence, and the distinction the arms are built around.** `AnEncryptedOutboxStillOffersOrdinaryPreparationShould`
+and `AnEncryptedOutboxResolvedFromTheContainerCanPrepareShould`. Making the capability merely *resolve* —
+by forwarding the store's own preparer — would start the host and stage plaintext through the object that
+promised to encrypt it, which is strictly worse than refusing to start. So the arms assert that the prepared
+submission's canonical bytes do not contain the plaintext, paired with liveness twins for a key service in
+`Disabled` mode and for a store that genuinely cannot prepare (where a view over nothing would be a promise
+the operation will be performed when it cannot be). Measured: withholding the capability reddens six of the
+eight arms and leaves the two cannot-prepare boundary arms green; *forwarding* it instead of mediating
+reddens exactly the two arms that assert ciphertext, which is why presence and mediation are separate
+properties here.
+
+**Known gap in the evidence, stated rather than implied.** No arm runs the repository's own start-up
+validator over a decorated store; that validator is internal to its own package, and its behaviour over a
+store that offers or withholds this capability is pinned by its own arms. The link that was previously
+exercised by nothing — that the object a host resolves after enabling encryption offers the capability at
+all — is the one covered here. Every per-store staging arm in the repository composes that validator with a
+**bare** store, which is why eleven green arms did not see this.
+
 ### Key management: rotation never strands ciphertext and nothing reports work it did not do
 
 - **The re-encryption sweep counts only fields it rewrote.** `ReEncryptionService` decrypts each field and
@@ -568,6 +760,36 @@ The forwardable set is enumerated by name at
 - **The in-memory key escrow is refused at startup unless accepted.** `AddKeyEscrow` registers a startup
   validator that fails when `KeyEscrowBackupService` is the resolved `IKeyEscrowService` and
   `KeyEscrowBackupOptions.AllowVolatileEscrow` is false. **Evidence:** `AVolatileKeyEscrowIsRefusedAtStartupShould`.
+- **A master-key backup wraps the key's own material or is refused, and it is never satisfied with
+  material the service invented.** `InMemoryMasterKeyBackupService.ExportMasterKeyAsync` and
+  `GenerateRecoverySplitAsync` resolve the key's material through one seam
+  (`Encryption/InMemoryMasterKeyBackupService.cs`, `AcquireKeyMaterialAsync`): material the host
+  registered or a restore recovered is used, otherwise the key service is asked for the bytes, and a key
+  service that does not export key material — a cloud KMS or an HSM — yields a refusal
+  (`MasterKeyBackupException`, `MasterKeyBackupErrorCode.KeyNotFound`) rather than a substitute. This is
+  what makes the recorded `KeyHash` and the Shamir recovery shares name the consumer's key rather than
+  bytes generated at export time. **Evidence:**
+  `InMemoryMasterKeyBackupServiceShould.Refuse_to_export_a_key_whose_material_it_does_not_hold`
+  (constructing the state where the key exists and only its material is absent, which a fixture that
+  registers material first cannot reach) and
+  `Export_a_key_whose_material_only_the_key_service_holds` for the admitted case.
+- **A backup reports itself valid only if it can still be unwrapped to the material its hash names.**
+  `VerifyBackupAsync` decrypts `EncryptedKeyMaterial` and compares a recomputed SHA-256 against the
+  recorded `KeyHash`; a backup that cannot be unwrapped, or that unwraps to different material, reports
+  `IsValid` and `IntegrityCheckPassed` false with the reason in `Errors`. Observing that the hash and
+  ciphertext fields are populated is not an integrity check, because a backup wrapping the wrong bytes
+  populates them identically. **Evidence:**
+  `InMemoryMasterKeyBackupServiceShould.Report_a_backup_whose_material_does_not_match_its_hash_as_invalid`
+  and `Report_a_backup_that_cannot_be_unwrapped_as_invalid`; the expiry and format arms additionally
+  assert `IntegrityCheckPassed` is true, so each invalid verdict names the one field that caused it.
+- **KNOWN GAP — the in-box master-key backup is not durable, and nothing refuses it at startup.**
+  `InMemoryMasterKeyBackupService` holds its backups, shares and recovered material in process memory, so
+  a host that restarts has nothing left to restore from. Unlike the in-memory key escrow there is no
+  startup refusal, because the framework registers no `IMasterKeyBackupService` at all: a host that wants
+  one constructs it, which is the point at which the type's own documentation states the limitation.
+  Treat it as a development and test implementation; a deployment that must survive a restart supplies its
+  own `IMasterKeyBackupService` over durable storage and can verify it against
+  `MasterKeyBackupServiceConformanceTestKit`.
 - **Recovery tokens generated without a quorum are split with the configured one, and a key is released
   to exactly that threshold of shares and to no fewer.** `IKeyEscrowService.GenerateRecoveryTokensAsync`
   takes a nullable custodian count and threshold; each `null` resolves to the provider's configured default
@@ -703,6 +925,20 @@ executing instance refuses when **the record holds a live declaration it does no
 > covering newly retained data is destroyed irreversibly while the request is attested complete. There
 > is no race in this: it happens on every erasure that host performs.
 >
+> **AND A REGISTERED SCHEDULER THAT IS DISABLED REACHES THE SAME END STATE, which the startup refusal
+> could not see until 2026-12-11.** `ErasureSchedulerBackgroundService.ExecuteAsync` returns at its first
+> statement when `ErasureSchedulerOptions.Enabled` is false, before the advance runs, so the record stays
+> empty exactly as it does with no scheduler at all — while a probe that inspects service *registration*
+> reports the host sound. The flag is public, settable, shipped, and constrained by no options validator,
+> so the configuration is one line of a consumer's composition, and it is the more dangerous of the two
+> because the registration looks correct. The refusal now reads the flag as well as the registration, and
+> names the flag rather than telling an operator who already registered the scheduler to register it.
+> Evidence: `ADeclaredRetentionNothingWillPublishRefusesToStartShould` — a safety arm for registered-and-
+> disabled and a liveness twin for registered-and-enabled, without which a validator refusing every host
+> that configures the scheduler at all would pass. A host that registers no scheduler options keeps
+> starting: the option defaults to true, so an absent binding is an enabled scheduler. Measured: dropping
+> the flag read reddens exactly the registered-and-disabled arm and leaves the other six green.
+>
 > **THIS IS A PROTOCOL GAP, NOT A REGISTRATION GAP, AND THE DISTINCTION DECIDES WHETHER A FIX WORKS.**
 > This passage read *"CONSUMER OBLIGATION, until the two registrations are made indivisible: a host that
 > declares a retention MUST also register the erasure scheduler"* until 2026-11-21. That sentence names a
@@ -817,7 +1053,13 @@ obligation to keep a record attaches to the RECORD: a statute requiring sales re
 not require the buyer and permit deleting the salesperson, because a partly-erased record is a mutated
 record and a mutated record has no evidentiary value — which was the entire reason for keeping it. So a
 retained type is never tombstoned, for anyone, and every subject named inside it keeps their key for it.
-A subject who appears in a retained aggregate is not erased from it, and is told so on the record.
+A subject who appears in a retained aggregate is not erased from it, and the record names the retained
+type, the lawful basis, the written justification and the period it is kept under. It does **not** tell
+the requesting subject that their own personal data is what persists in that type — see the known gap
+below, which is the authoritative statement of what the record does and does not say. *(This sentence
+read "and is told so on the record" until it was corrected here. That was the assertion the known-gap
+section already records an earlier version of this document as having made: the correction reached the
+disclaimer and not this section conclusion, 166 lines above it, which is the half a reader meets first.)*
 
 **How it is achieved.** It is implementable at this unit because an event belongs to exactly one
 aggregate: an aggregate boundary is therefore an event boundary, and a retention can be honoured

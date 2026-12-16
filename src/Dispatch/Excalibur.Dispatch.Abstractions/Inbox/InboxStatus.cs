@@ -43,8 +43,10 @@ public enum InboxStatus
 	/// The message processing failed and may be eligible for retry.
 	/// </summary>
 	/// <remarks>
-	/// Messages in this state have experienced processing failures but may be retried based on retry policies. After maximum retries are
-	/// exceeded, they become permanently failed.
+	/// Messages in this state have experienced processing failures. Background recovery uses the failure
+	/// count to choose handler work or dead-letter delivery, and <see cref="InboxEntry.RecoveryDisposition"/>
+	/// to distinguish unfinished recovery from an acknowledged outcome. Ordinary admission may start a new
+	/// lifecycle without resetting the failure count.
 	/// </remarks>
 	Failed = 3,
 }

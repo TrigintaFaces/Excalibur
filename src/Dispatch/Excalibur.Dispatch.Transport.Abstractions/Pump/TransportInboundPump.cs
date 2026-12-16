@@ -37,7 +37,9 @@ namespace Excalibur.Dispatch.Transport;
 /// <para>
 /// <b>Ordering.</b> Messages sharing an ordering key (<see cref="TransportReceivedMessage.MessageGroupId"/>,
 /// else <see cref="TransportReceivedMessage.PartitionKey"/>) are handed to handlers one at a time in receive
-/// order. A failed message releases its key, so order is not kept under failure.
+/// order. With one concurrent message, dispatch and settlement also follow admission order across keys
+/// and unkeyed messages, while unrelated preparation may overlap. A failed message releases its key,
+/// so redelivery does not preserve the original order.
 /// </para>
 /// <para>
 /// <b>Delivery guarantee.</b> At least once; handlers must be idempotent. The model of this loop is
@@ -53,8 +55,9 @@ internal sealed partial class TransportInboundPump : BackgroundService
 	private readonly TransportConsumerOptions _options;
 	private readonly TimeProvider _timeProvider;
 	private readonly ILogger _logger;
-	private readonly Dictionary<string, Queue<TransportReceivedMessage>> _keys = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, Queue<PendingDelivery>> _keys = new(StringComparer.Ordinal);
 	private readonly Lock _keysGate = new();
+	private readonly TransportAdmissionOrder? _admissionOrder;
 	private readonly ConcurrentDictionary<Task, byte> _inFlight = new();
 	private readonly ConcurrentDictionary<string, int> _attempts = new(StringComparer.Ordinal);
 	private readonly SemaphoreSlim _runPermits;
@@ -75,6 +78,7 @@ internal sealed partial class TransportInboundPump : BackgroundService
 		_transportName = transportName ?? throw new ArgumentNullException(nameof(transportName));
 		_services = services ?? throw new ArgumentNullException(nameof(services));
 		_options = (options ?? throw new ArgumentNullException(nameof(options))).Get(transportName);
+		_admissionOrder = _options.MaxConcurrentMessages == 1 ? new TransportAdmissionOrder() : null;
 		_timeProvider = timeProvider ?? TimeProvider.System;
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		_runPermits = new SemaphoreSlim(_options.MaxConcurrentMessages, _options.MaxConcurrentMessages);
@@ -108,7 +112,8 @@ internal sealed partial class TransportInboundPump : BackgroundService
 			?? throw new InvalidOperationException(
 				$"The inbound pump for transport '{_transportName}' cannot start: no IPayloadSerializer is registered, so no received message could be read. Register serialization (AddPluggableSerialization).");
 		_processor = new TransportMessageProcessor(
-			_transportName, _services, _options, serializer, _timeProvider, _capabilities.ReportsDeliveryCount, _logger);
+			_transportName, _services, _options, serializer, _timeProvider, _capabilities.ReportsDeliveryCount, _logger,
+			_receiver as PayloadRestoringTransportReceiver);
 
 		LogStarted(_transportName, _options.MaxConcurrentMessages);
 		return base.StartAsync(cancellationToken);
@@ -139,7 +144,9 @@ internal sealed partial class TransportInboundPump : BackgroundService
 				IReadOnlyList<TransportReceivedMessage> batch;
 				try
 				{
-					batch = await receiver.ReceiveAsync(taken, stoppingToken).ConfigureAwait(false);
+					batch = await (receiver is PayloadRestoringTransportReceiver restoring
+						? restoring.ReceiveUnrestoredAsync(taken, stoppingToken)
+						: receiver.ReceiveAsync(taken, stoppingToken)).ConfigureAwait(false);
 				}
 				catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
 				{
@@ -169,35 +176,54 @@ internal sealed partial class TransportInboundPump : BackgroundService
 		{
 		}
 
-		await Task.WhenAll(_inFlight.Keys).ConfigureAwait(false);
+		// A completing key head starts its queued successor before its own task completes. Drain each
+		// newly published generation too; one snapshot can otherwise leave that successor using a receiver
+		// that the stopped host is already disposing.
+		while (!_inFlight.IsEmpty)
+		{
+			var pending = _inFlight.Keys.ToArray();
+			await Task.WhenAll(pending).ConfigureAwait(false);
+			// The completion continuation can remove these too. Do not depend on its ordering against
+			// this await, or repeatedly await an already-completed snapshot while removal is still queued.
+			foreach (var completed in pending)
+			{
+				_ = _inFlight.TryRemove(completed, out _);
+			}
+		}
 		LogStopped(_transportName);
 	}
 
 	private static string? OrderingKey(TransportReceivedMessage message) => message.MessageGroupId ?? message.PartitionKey;
 
+	private readonly record struct PendingDelivery(
+		TransportReceivedMessage Message,
+		LinkedListNode<TaskCompletionSource>? Order);
+
 	/// <summary>Starts the message now, or queues it behind the message holding its ordering key.</summary>
 	private void Admit(TransportReceivedMessage message, CancellationToken stoppingToken)
 	{
+		// Capture the turn in receive order, before a keyed delivery can queue or an unkeyed one can yield.
+		var delivery = new PendingDelivery(message, _admissionOrder?.Admit());
 		if (OrderingKey(message) is { } key)
 		{
 			lock (_keysGate)
 			{
 				if (_keys.TryGetValue(key, out var waiting))
 				{
-					waiting.Enqueue(message);
+					waiting.Enqueue(delivery);
 					return;
 				}
 
-				_keys[key] = new Queue<TransportReceivedMessage>();
+				_keys[key] = new Queue<PendingDelivery>();
 			}
 		}
 
-		Start(message, stoppingToken);
+		Start(delivery, stoppingToken);
 	}
 
-	private void Start(TransportReceivedMessage message, CancellationToken stoppingToken)
+	private void Start(PendingDelivery delivery, CancellationToken stoppingToken)
 	{
-		var task = RunAsync(message, stoppingToken);
+		var task = RunAsync(delivery, stoppingToken);
 		_ = _inFlight.TryAdd(task, 0);
 		_ = task.ContinueWith(
 			static (t, state) => _ = ((ConcurrentDictionary<Task, byte>)state!).TryRemove(t, out _),
@@ -207,26 +233,23 @@ internal sealed partial class TransportInboundPump : BackgroundService
 			TaskScheduler.Default);
 	}
 
-	private async Task RunAsync(TransportReceivedMessage message, CancellationToken stoppingToken)
+	private async Task RunAsync(PendingDelivery delivery, CancellationToken stoppingToken)
 	{
 		await Task.Yield();
 		try
 		{
-			// The permit is taken only by the head of its key's queue, so a hot key cannot hold every permit.
-			await _runPermits.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-			try
-			{
-				await ProcessAsync(message, stoppingToken).ConfigureAwait(false);
-			}
-			finally
-			{
-				_ = _runPermits.Release();
-			}
+			// Only the head of each key prepares a message. The buffer bounds preparation; processing
+			// acquires its permit after the standard receiver has restored the admitted body.
+			await ProcessAsync(delivery, stoppingToken).ConfigureAwait(false);
 		}
 		finally
 		{
+			if (delivery.Order is { } order)
+			{
+				_admissionOrder!.Complete(order);
+			}
 			_ = _bufferSlots.Release();
-			ReleaseKey(message, stoppingToken);
+			ReleaseKey(delivery.Message, stoppingToken);
 		}
 	}
 
@@ -237,51 +260,59 @@ internal sealed partial class TransportInboundPump : BackgroundService
 			return;
 		}
 
-		TransportReceivedMessage? next = null;
+		PendingDelivery? next = null;
 		lock (_keysGate)
 		{
 			if (_keys.TryGetValue(key, out var waiting))
 			{
-				if (!waiting.TryDequeue(out next))
+				if (waiting.TryDequeue(out var queued))
+				{
+					next = queued;
+				}
+				else
 				{
 					_ = _keys.Remove(key);
 				}
 			}
 		}
 
-		if (next is not null)
+		if (next is { } delivery)
 		{
-			Start(next, stoppingToken);
+			Start(delivery, stoppingToken);
 		}
 	}
 
-	private async Task ProcessAsync(TransportReceivedMessage message, CancellationToken stoppingToken)
+	private async Task ProcessAsync(PendingDelivery delivery, CancellationToken stoppingToken)
 	{
+		var message = delivery.Message;
 		var lost = TransportDeliveryLease.TryGetLostToken(message, out var lostToken) ? lostToken : CancellationToken.None;
-		using var handlerCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, lost);
-		handlerCts.CancelAfter(_options.ProcessingTimeout);
+		using var session = new TransportProcessingSession(
+			_runPermits, _options.ProcessingTimeout, stoppingToken, lost, delivery.Order?.Value.Task);
 
 		Outcome outcome;
+		var delay = true;
 		try
 		{
-			outcome = await _processor!.DispatchAsync(message, handlerCts.Token).ConfigureAwait(false);
+			outcome = await _processor!.DispatchAsync(message, session, session.Token).ConfigureAwait(false);
 		}
-		catch (OperationCanceledException) when (handlerCts.IsCancellationRequested)
+		catch (OperationCanceledException) when (session.IsCancellationRequested)
 		{
 			if (lost.IsCancellationRequested)
 			{
-				LogDeliveryLost(_transportName, message.Id);
+				LogDeliveryLost(_transportName, message.DeliveryId);
 				return;
 			}
 
 			if (stoppingToken.IsCancellationRequested)
 			{
 				// Shutdown: the work did not finish, so the message goes back now rather than after a backoff.
-				await SettleAsync(message, Outcome.Requeue, "shutdown", delay: false).ConfigureAwait(false);
-				return;
+				outcome = new Outcome(OutcomeKind.Requeue, "shutdown");
+				delay = false;
 			}
-
-			outcome = Outcome.Retry("the handler exceeded the processing timeout");
+			else
+			{
+				outcome = Outcome.Retry("preparation or processing exceeded the processing timeout");
+			}
 		}
 		catch (Exception ex)
 		{
@@ -291,11 +322,29 @@ internal sealed partial class TransportInboundPump : BackgroundService
 		if (lost.IsCancellationRequested)
 		{
 			// The delivery was lost while the handler ran; this consumer no longer owns it.
-			LogDeliveryLost(_transportName, message.Id);
+			LogDeliveryLost(_transportName, message.DeliveryId);
 			return;
 		}
 
-		await SettleAsync(message, outcome, outcome.Reason, delay: true).ConfigureAwait(false);
+		// Early refusal and cancellation can finish without a processing permit. Preserve the same
+		// concurrency bound for their settlement, including a shutdown requeue, without replacing a
+		// known outcome merely because shutdown happened while it waited.
+		try
+		{
+			await session.EnsureSettlementPermitAsync().ConfigureAwait(false);
+		}
+		catch (OperationCanceledException) when (lost.IsCancellationRequested)
+		{
+			LogDeliveryLost(_transportName, message.DeliveryId);
+			return;
+		}
+		if (lost.IsCancellationRequested)
+		{
+			LogDeliveryLost(_transportName, message.DeliveryId);
+			return;
+		}
+
+		await SettleAsync(message, outcome, outcome.Reason, delay).ConfigureAwait(false);
 	}
 
 	private async Task SettleAsync(TransportReceivedMessage message, Outcome outcome, string reason, bool delay)
@@ -312,13 +361,13 @@ internal sealed partial class TransportInboundPump : BackgroundService
 
 				case OutcomeKind.DeadLetter:
 					ForgetAttempts(message);
-					LogDeadLettered(_transportName, message.Id, reason);
+					LogDeadLettered(_transportName, message.DeliveryId, reason);
 					await receiver.RejectAsync(message, reason, requeue: false, CancellationToken.None).ConfigureAwait(false);
 					return;
 
 				case OutcomeKind.Retry when Attempts(message, outcome) >= _options.MaxDeliveryAttempts:
 					ForgetAttempts(message);
-					LogDeadLettered(_transportName, message.Id, reason);
+					LogDeadLettered(_transportName, message.DeliveryId, reason);
 					await receiver.RejectAsync(message, reason, requeue: false, CancellationToken.None).ConfigureAwait(false);
 					return;
 
@@ -328,7 +377,7 @@ internal sealed partial class TransportInboundPump : BackgroundService
 						await DelayAsync(RedeliveryBackoff.For(message.DeliveryCount), CancellationToken.None).ConfigureAwait(false);
 					}
 
-					LogRequeued(_transportName, message.Id, reason);
+					LogRequeued(_transportName, message.DeliveryId, reason);
 					await receiver.RejectAsync(message, reason, requeue: true, CancellationToken.None).ConfigureAwait(false);
 					return;
 			}
@@ -336,7 +385,7 @@ internal sealed partial class TransportInboundPump : BackgroundService
 		catch (Exception ex)
 		{
 			// The message stays with the broker and is redelivered; nothing here may discard it.
-			LogSettlementFailed(_transportName, message.Id, ex);
+			LogSettlementFailed(_transportName, message.DeliveryId, ex);
 		}
 	}
 
@@ -359,7 +408,16 @@ internal sealed partial class TransportInboundPump : BackgroundService
 			return durable;
 		}
 
-		var key = message.MessageId ?? message.Id;
+		// KNOWN GAP on the no-identity path, named here because the fallback reads as sound and is not.
+		// This counter needs a key that is the SAME on every redelivery. MessageId is that; DeliveryId is
+		// not -- it names one delivery, so a redelivery presents a new key, AddOrUpdate inserts 1 again,
+		// and the count never reaches any limit. A message with no stable identity, on a broker that
+		// reports no delivery count, with no durable attempt store, is therefore retried without bound.
+		// Nothing better is available HERE: with no identity that survives redelivery there is no basis in
+		// this process for counting attempts, which is the same conclusion DeliveryCount's own contract
+		// reaches -- such a message needs a durable count the consumer keeps. Changing the behaviour is a
+		// settlement-policy decision (retry-forever versus dead-letter-on-first-failure), not a rename.
+		var key = message.MessageId ?? message.DeliveryId;
 		if (_attempts.Count >= MaxTrackedAttempts && !_attempts.ContainsKey(key))
 		{
 			_attempts.Clear();
@@ -369,7 +427,7 @@ internal sealed partial class TransportInboundPump : BackgroundService
 	}
 
 	private void ForgetAttempts(TransportReceivedMessage message) =>
-		_ = _attempts.TryRemove(message.MessageId ?? message.Id, out _);
+		_ = _attempts.TryRemove(message.MessageId ?? message.DeliveryId, out _);
 
 	private async Task DelayAsync(TimeSpan delay, CancellationToken cancellationToken)
 	{

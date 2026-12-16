@@ -21,7 +21,7 @@ using Shouldly;
 namespace Excalibur.Integration.Tests.Data.Inbox;
 
 /// <summary>
-/// The Firestore inbox store's handling of optimistic-concurrency EXHAUSTION on mark-failed.
+/// The Firestore inbox store's handling of optimistic-concurrency exhaustion on failure and lease paths.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,11 +36,17 @@ namespace Excalibur.Integration.Tests.Data.Inbox;
 /// rewrites a commit's update-time precondition to a time the document was never at. The emulator refuses
 /// it with a real <c>FAILED_PRECONDITION</c>, which the real SDK surfaces as its real exception.
 /// </para>
+/// <para>
+/// Retry admission and settlement must throw when all conditional writes conflict: neither eligibility
+/// nor ownership was refused. Controls stop the forced conflicts and prove the same entry or receipt can
+/// succeed. The ordinary lease methods retain their existing null/false exhaustion results.
+/// </para>
 /// </remarks>
 [Collection(FirestoreInboxStoreTestCollection.CollectionName)]
 [Trait("Category", "Integration")]
 [Trait("Component", "Core")]
 [Trait("Database", "Firestore")]
+[Trait("Pattern", "Integration")]
 public sealed class FirestoreInboxOccExhaustionShould
 {
 	private const int Bound = 3;
@@ -91,6 +97,119 @@ public sealed class FirestoreInboxOccExhaustionShould
 
 		outcome.ShouldBe(InboxMarkFailedOutcome.Applied);
 		interceptor.PreconditionedCommits.ShouldBe(1, "an accepted commit must not be retried");
+	}
+
+	[Fact]
+	public async Task ThrowInsteadOfRefusingRetryAdmission_WhenEveryConditionalWriteConflicts()
+	{
+		var interceptor = new StalePreconditionInterceptor();
+		var store = CreateStore(interceptor);
+		var messageId = $"retry-admission-{Guid.NewGuid():N}";
+		var ct = CancellationToken.None;
+		await SeedAsync(store, messageId).ConfigureAwait(false);
+		(await store.MarkFailedAsync(messageId, "h-1", "initial failure", ct).ConfigureAwait(false))
+			.ShouldBe(InboxMarkFailedOutcome.Applied);
+		var before = (await store.GetEntryAsync(messageId, "h-1", ct).ConfigureAwait(false)).ShouldNotBeNull();
+		var cutoff = before.LastAttemptAt!.Value.AddSeconds(1);
+		interceptor.ResetCount();
+		interceptor.ForceStale = true;
+
+		await Should.ThrowAsync<InvalidOperationException>(() => store.TryAcquireRetryLeaseAsync(
+			messageId, "h-1", TimeSpan.FromMinutes(5), 3, cutoff, ct).AsTask()).ConfigureAwait(false);
+		interceptor.PreconditionedCommits.ShouldBe(Bound, "contention must remain bounded without pretending to decide admission");
+		var unchanged = (await store.GetEntryAsync(messageId, "h-1", ct).ConfigureAwait(false)).ShouldNotBeNull();
+		unchanged.Status.ShouldBe(InboxStatus.Failed);
+		unchanged.RetryCount.ShouldBe(before.RetryCount);
+		unchanged.LastAttemptAt.ShouldBe(before.LastAttemptAt);
+
+		// CONTROL: the same still-eligible entry is admitted once the forced conflicts stop.
+		interceptor.ForceStale = false;
+		interceptor.ResetCount();
+		var admitted = (await store.TryAcquireRetryLeaseAsync(messageId, "h-1", TimeSpan.FromMinutes(5), 3, cutoff, ct)
+			.ConfigureAwait(false)).ShouldNotBeNull();
+		admitted.RetryCount.ShouldBe(before.RetryCount);
+		interceptor.PreconditionedCommits.ShouldBe(1);
+	}
+
+	[Fact]
+	public async Task ThrowInsteadOfRejectingRetryFailure_WhenEveryConditionalWriteConflicts()
+	{
+		var interceptor = new StalePreconditionInterceptor();
+		var store = CreateStore(interceptor);
+		var messageId = $"retry-failure-{Guid.NewGuid():N}";
+		var ct = CancellationToken.None;
+		await SeedAsync(store, messageId).ConfigureAwait(false);
+		(await store.MarkFailedAsync(messageId, "h-1", "initial failure", ct).ConfigureAwait(false))
+			.ShouldBe(InboxMarkFailedOutcome.Applied);
+		var before = (await store.GetEntryAsync(messageId, "h-1", ct).ConfigureAwait(false)).ShouldNotBeNull();
+		var receipt = (await store.TryAcquireRetryLeaseAsync(messageId, "h-1", TimeSpan.FromMinutes(5), 3,
+			before.LastAttemptAt!.Value.AddSeconds(1), ct).ConfigureAwait(false)).ShouldNotBeNull();
+		interceptor.ResetCount();
+		interceptor.ForceStale = true;
+
+		await Should.ThrowAsync<InvalidOperationException>(() => store.FailRetryAsync(
+			messageId, "h-1", receipt, "retry failed", null, ct).AsTask()).ConfigureAwait(false);
+		interceptor.PreconditionedCommits.ShouldBe(Bound, "contention must remain bounded without declaring a current receipt obsolete");
+		var unchanged = (await store.GetEntryAsync(messageId, "h-1", ct).ConfigureAwait(false)).ShouldNotBeNull();
+		unchanged.Status.ShouldBe(InboxStatus.Processing);
+		unchanged.RetryCount.ShouldBe(receipt.RetryCount);
+		unchanged.LastError.ShouldBe("initial failure");
+
+		// CONTROL: the same receipt still owns settlement, and a successful retry increments only once.
+		interceptor.ForceStale = false;
+		interceptor.ResetCount();
+		(await store.FailRetryAsync(messageId, "h-1", receipt, "retry failed", null, ct).ConfigureAwait(false)).ShouldBeTrue();
+		interceptor.PreconditionedCommits.ShouldBe(1);
+		(await store.GetEntryAsync(messageId, "h-1", ct).ConfigureAwait(false)).ShouldNotBeNull().RetryCount.ShouldBe(receipt.RetryCount + 1);
+		interceptor.ResetCount();
+		(await store.FailRetryAsync(messageId, "h-1", receipt, "duplicate failure", null, ct).ConfigureAwait(false)).ShouldBeFalse();
+		interceptor.PreconditionedCommits.ShouldBe(0, "a snapshot proving the receipt obsolete is an observed refusal");
+	}
+
+	[Fact]
+	public async Task ReturnObservedRetryRefusals_WithoutAttemptingAConditionalWrite()
+	{
+		var interceptor = new StalePreconditionInterceptor();
+		var store = CreateStore(interceptor);
+		var messageId = $"retry-refused-{Guid.NewGuid():N}";
+		var ct = CancellationToken.None;
+		await SeedAsync(store, messageId).ConfigureAwait(false);
+		interceptor.ResetCount();
+		interceptor.ForceStale = true;
+
+		(await store.TryAcquireRetryLeaseAsync(messageId, "h-1", TimeSpan.FromMinutes(5), 3,
+			DateTimeOffset.UtcNow, ct).ConfigureAwait(false)).ShouldBeNull("Received is not a retry candidate");
+		(await store.FailRetryAsync(messageId, "h-1", new InboxRetryLease(new LeaseToken("other"), 0),
+			"not the owner", null, ct).ConfigureAwait(false)).ShouldBeFalse();
+		interceptor.PreconditionedCommits.ShouldBe(0);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task PreserveOrdinaryLeaseMethodsExistingExhaustionResults(bool fail)
+	{
+		var interceptor = new StalePreconditionInterceptor();
+		var store = CreateStore(interceptor);
+		var messageId = $"ordinary-exhaustion-{Guid.NewGuid():N}";
+		var ct = CancellationToken.None;
+		await SeedAsync(store, messageId).ConfigureAwait(false);
+		var token = fail
+			? (await store.TryAcquireLeaseAsync(messageId, "h-1", TimeSpan.FromMinutes(5), ct).ConfigureAwait(false)).ShouldNotBeNull()
+			: default;
+		interceptor.ResetCount();
+		interceptor.ForceStale = true;
+
+		if (fail)
+		{
+			(await store.FailAsync(messageId, "h-1", token, "ordinary failure", ct).ConfigureAwait(false)).ShouldBeFalse();
+		}
+		else
+		{
+			(await store.TryAcquireLeaseAsync(messageId, "h-1", TimeSpan.FromMinutes(5), ct).ConfigureAwait(false)).ShouldBeNull();
+		}
+
+		interceptor.PreconditionedCommits.ShouldBe(Bound);
 	}
 
 	private static Task SeedAsync(FirestoreInboxStore store, string messageId) =>

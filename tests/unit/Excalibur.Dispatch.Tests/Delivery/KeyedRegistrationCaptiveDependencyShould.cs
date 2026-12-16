@@ -39,6 +39,12 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 [Trait("Component", "Core")]
 public sealed class KeyedRegistrationCaptiveDependencyShould
 {
+	public KeyedRegistrationCaptiveDependencyShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<CaptiveProbeCommand, CaptiveProbeHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<DependencyFreeProbeCommand, DependencyFreeProbeHandler>();
+	}
+
 	private const string DependencyKey = "cache";
 
 	private sealed record CaptiveProbeCommand : IDispatchAction

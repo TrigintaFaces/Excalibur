@@ -140,6 +140,11 @@ public sealed class KeyCompositionRoutesThroughTheCanonicalComposerShould
 		return !Directory.Exists(src)
 			? 0
 			: Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+				// Excluded for the same reason as the finding scan below, and it matters MORE here: this
+				// is the arm's own POSITIVE CONTROL, counting canonical-composer call sites. Counting
+				// generated output would let an obj/ directory inflate the control and make a real drop
+				// in hand-written call sites invisible.
+				.Where(static f => !IsGeneratedBuildOutput(f.Replace('\\', '/')))
 				.SelectMany(File.ReadAllLines)
 				.Count(line =>
 					!line.TrimStart().StartsWith("///", StringComparison.Ordinal)
@@ -243,6 +248,19 @@ public sealed class KeyCompositionRoutesThroughTheCanonicalComposerShould
 		foreach (var file in Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories))
 		{
 			var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+
+			// GENERATED BUILD OUTPUT IS NOT OUR SOURCE, and scanning it made this arm's verdict depend on
+			// which projects happened to have been built. Measured: a [LoggerMessage] template emitted into
+			// Excalibur.Dispatch.AgentTools/obj/.../LoggerMessage.g.cs reads
+			// "CallId:{CallId} CorrelationId:{CorrelationId} TenantId:{TenantId} ..." and was reported as an
+			// unrouted tenant-key composition. It is a LOG MESSAGE, composes no key, and no human wrote it.
+			// The same shard run was green on a tree where that obj/ had not been populated and red on one
+			// where it had -- a check whose answer turns on build state cannot be read either way.
+			if (IsGeneratedBuildOutput(relative))
+			{
+				continue;
+			}
+
 			var lines = File.ReadAllLines(file);
 
 			for (var i = 0; i < lines.Length; i++)
@@ -262,6 +280,22 @@ public sealed class KeyCompositionRoutesThroughTheCanonicalComposerShould
 
 		return findings;
 	}
+
+	/// <summary>
+	/// Whether a path is compiler- or generator-produced build output rather than our own source.
+	/// </summary>
+	/// <param name="path">A forward-slashed path, absolute or repository-relative.</param>
+	/// <returns><see langword="true" /> when the path lies under an <c>obj</c> or <c>bin</c> directory.</returns>
+	/// <remarks>
+	/// Matched on a path SEGMENT, not a substring, so a legitimate directory whose name merely contains
+	/// "obj" or "bin" (a hypothetical <c>Binding/</c> or <c>Objects/</c>) is not excluded. A substring test
+	/// here would silently stop policing real source, which is the direction that costs a tenant-isolation
+	/// defect rather than a false alarm.
+	/// </remarks>
+	private static bool IsGeneratedBuildOutput(string path) =>
+		path.Split('/').Any(static segment =>
+			segment.Equals("obj", StringComparison.OrdinalIgnoreCase)
+			|| segment.Equals("bin", StringComparison.OrdinalIgnoreCase));
 
 	private static string RepositoryRoot()
 	{

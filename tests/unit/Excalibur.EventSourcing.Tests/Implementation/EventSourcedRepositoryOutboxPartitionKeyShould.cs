@@ -53,7 +53,7 @@ public sealed class EventSourcedRepositoryOutboxPartitionKeyShould
 		public string? Tenant { get; init; }
 	}
 
-	[MessageName("PartitionKeyAggregate")]
+	[StreamName("PartitionKeyAggregate")]
 	internal sealed class PartitionKeyAggregate : AggregateRoot
 	{
 		public PartitionKeyAggregate() { }

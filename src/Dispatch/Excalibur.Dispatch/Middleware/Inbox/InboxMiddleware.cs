@@ -5,6 +5,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Reflection;
 using System.Text;
@@ -57,6 +58,13 @@ namespace Excalibur.Dispatch.Middleware.Inbox;
 public sealed partial class InboxMiddleware : IDispatchMiddleware
 {
 	private const int MaxCacheEntries = 1024;
+
+	// The narrowest deduplication-identity width any shipped store declares for its key column. A key a
+	// store cannot hold is not a key: depending on the substrate the write either fails the delivery or
+	// shortens the value into one a different message could also produce. So an identity wider than this
+	// is reported as unkeyable instead, which degrades that message to at-least-once visibly rather than
+	// risking a silent suppression.
+	private const int MaxDeduplicationKeyLength = 255;
 	private static readonly ActivitySource InboxActivitySource = new(DispatchTelemetryConstants.ActivitySources.Inbox, "1.0.0");
 
 	// One instrument set per container IMeterFactory. The middleware may be resolved per dispatch scope,
@@ -96,10 +104,17 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 			errorMessage: "The message is being processed by another consumer and has not completed; retry the delivery later.",
 			disposition: MessageDisposition.InFlightElsewhere);
 
-	// Per-layer claim-key namespace: the inbox at-most-once layer claims under "inbox:" so it cannot
-	// spuriously collide with the business-effect idempotency layer ("idem:") on the shared in-memory
-	// dedup engine. Distinct layers structurally cannot steal each other's claim.
-	private const string ClaimKeyPrefix = "inbox:";
+	// Per-layer claim-key namespace, carried as the key's FIRST SEGMENT rather than as a raw prefix. The
+	// inbox at-most-once layer claims under "inbox" so a second layer claiming under its own name on the
+	// same in-memory engine structurally cannot steal its claims: SegmentedKey escapes every segment and
+	// its output alphabet excludes the separator, so no term can forge a boundary and reach another
+	// layer's namespace. As a raw prefix it could -- a producer-chosen message id is caller data, and one
+	// spelled "<tenant>:<id>:<name>" rendered a key identical to another message's composed key.
+	//
+	// This is a RESERVED namespace, not a boundary against a live counterparty: no second layer claims
+	// on this engine in the framework today. (The comment here previously named an "idem:" layer as
+	// though one existed; it does not.)
+	private const string ClaimKeyLayer = "inbox";
 
 	// CancelAfter accepts at most int.MaxValue milliseconds; a longer processing timeout bounds finalization here.
 	private static readonly TimeSpan MaxFinalizationBound = TimeSpan.FromDays(24);
@@ -113,6 +128,12 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	private readonly InboxOptions _options;
 	private readonly IInboxStore? _inboxStore;
 	private readonly IInMemoryDeduplicator? _deduplicator;
+	private readonly ITenantContext _tenantContext;
+
+	// Deployment MODE, read from TenantContextOptions.RequireTenant (set by AddMultiTenancy()). NOT
+	// "is an ITenantContext present": the framework always registers a single-tenant default, so
+	// presence would report every deployment as multi-tenant.
+	private readonly bool _requireTenant;
 	private readonly ILogger<InboxMiddleware> _logger;
 	private readonly Instruments? _instruments;
 
@@ -125,12 +146,32 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// <param name="deduplicator"> The in-memory deduplicator. </param>
 	/// <param name="logger"> Logger for diagnostic information. </param>
 	/// <param name="meterFactory"> The container's meter factory; when null, no inbox metrics are recorded. </param>
+	/// <param name="tenantContext">
+	/// The ambient tenant context. Required: the framework always registers a single-tenant default, so an
+	/// optional one would make the key depend on whether a context happened to be registered by this or any
+	/// unrelated feature. Light mode has no store to apply a tenant predicate, so the tenant term has to
+	/// reach the key from here or not at all.
+	/// </param>
+	/// <param name="tenantContextOptions">
+	/// The tenant-context options. Its <see cref="TenantContextOptions.RequireTenant"/> (set by
+	/// <c>AddMultiTenancy()</c>) is the deployment MODE and is what decides whether a real tenant term
+	/// reaches the deduplication key — never the mere presence of a context.
+	/// </param>
 	public InboxMiddleware(
 		IOptions<InboxOptions> options,
 		IInMemoryDeduplicator deduplicator,
 		ILogger<InboxMiddleware> logger,
+		ITenantContext tenantContext,
+		IOptions<TenantContextOptions> tenantContextOptions,
 		IMeterFactory? meterFactory = null)
-		: this(options, inboxStore: null, deduplicator ?? throw new ArgumentNullException(nameof(deduplicator)), logger, meterFactory)
+		: this(
+			options,
+			inboxStore: null,
+			deduplicator ?? throw new ArgumentNullException(nameof(deduplicator)),
+			logger,
+			tenantContext,
+			tenantContextOptions,
+			meterFactory)
 	{
 	}
 
@@ -143,19 +184,35 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// <param name="deduplicator"> Optional in-memory deduplicator for light mode. </param>
 	/// <param name="logger"> Logger for diagnostic information. </param>
 	/// <param name="meterFactory"> The container's meter factory; when null, no inbox metrics are recorded. </param>
+	/// <param name="tenantContext">
+	/// The ambient tenant context. Required, for the reason given on the light-mode overload. Full mode's
+	/// store emits its own tenant term from the physical column it detected; light mode has no store, so
+	/// the term reaches the key here.
+	/// </param>
+	/// <param name="tenantContextOptions">
+	/// The tenant-context options. Its <see cref="TenantContextOptions.RequireTenant"/> (set by
+	/// <c>AddMultiTenancy()</c>) is the deployment MODE and is what decides whether a real tenant term
+	/// reaches the deduplication key — never the mere presence of a context.
+	/// </param>
 	public InboxMiddleware(
 		IOptions<InboxOptions> options,
 		IInboxStore? inboxStore,
 		IInMemoryDeduplicator? deduplicator,
 		ILogger<InboxMiddleware> logger,
+		ITenantContext tenantContext,
+		IOptions<TenantContextOptions> tenantContextOptions,
 		IMeterFactory? meterFactory = null)
 	{
 		ArgumentNullException.ThrowIfNull(options);
 		ArgumentNullException.ThrowIfNull(logger);
+		ArgumentNullException.ThrowIfNull(tenantContext);
+		ArgumentNullException.ThrowIfNull(tenantContextOptions);
 
 		_options = options.Value;
 		_inboxStore = inboxStore;
 		_deduplicator = deduplicator;
+		_tenantContext = tenantContext;
+		_requireTenant = tenantContextOptions.Value.RequireTenant;
 		_logger = logger;
 		_instruments = meterFactory is null ? null : InstrumentsByFactory.GetValue(meterFactory, static factory => new Instruments(factory));
 
@@ -312,6 +369,26 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 			new KeyValuePair<string, object?>("inbox.mode", mode));
 
 	/// <summary>
+	/// Resolves the deduplication identity of a message, bounded to a width every store can hold.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The bound is applied here, at the resolver's single exit, rather than inside each source: every
+	/// source is consumer data, and a source added later is bounded without its author having to know
+	/// that. An identity wider than the bound yields NO key and is reported as unkeyable; it is never
+	/// shortened to fit, because a truncated key is one two different messages can share, and sharing a
+	/// key means the second is suppressed as a duplicate of the first on the success path, where nothing
+	/// reports a dropped message.
+	/// </para>
+	/// </remarks>
+	private static string? GetMessageId(IDispatchMessage message, IMessageContext context)
+	{
+		var candidate = ResolveMessageIdCandidate(message, context);
+
+		return candidate is not null && candidate.Length > MaxDeduplicationKeyLength ? null : candidate;
+	}
+
+	/// <summary>
 	/// Resolves the deduplication identity of a message, preferring the sources that survive a
 	/// redelivery over the sources that are cheapest to read.
 	/// </summary>
@@ -374,7 +451,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		"Trimming",
 		"IL2075:'this' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicProperties' in call to target method",
 		Justification = "Message types are preserved through source generation and DI registration")]
-	private static string? GetMessageId(IDispatchMessage message, IMessageContext context)
+	private static string? ResolveMessageIdCandidate(IDispatchMessage message, IMessageContext context)
 	{
 		// 1. The message's own identity, typed. IDomainEvent.EventId is an interface member carrying a
 		//    per-event unique value that is part of the serialized payload, so it is identical on every
@@ -398,7 +475,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		var contextMessageId = context.GetItem<object>("MessageId");
 		if (contextMessageId != null)
 		{
-			var fromItems = ToNullableString(contextMessageId);
+			var fromItems = ToIdentityString(contextMessageId);
 			if (!string.IsNullOrEmpty(fromItems))
 			{
 				return fromItems;
@@ -436,7 +513,7 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		if (messageIdProperty != null)
 		{
 			var messageIdPropertyValue = messageIdProperty.GetValue(message);
-			var fromProperty = ToNullableString(messageIdPropertyValue);
+			var fromProperty = ToIdentityString(messageIdPropertyValue);
 			if (!string.IsNullOrEmpty(fromProperty))
 			{
 				return fromProperty;
@@ -459,15 +536,25 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	/// interface changes and no consumer implementation acquires a member it has no concept of.
 	/// </para>
 	/// <para>
-	/// A context that is not a <see cref="MessageContext" /> has no minting behaviour to distinguish, so
-	/// its identifier is treated as assigned. That is the correct reading for every implementation that
-	/// does not invent one, and an implementation that does invent one is indistinguishable from a
-	/// producer-supplied value by any means available here.
+	/// The bit is read from the INTERFACE, never inferred from the concrete type. Inferring it is what
+	/// made this unsound: the question is asked of an <see cref="IMessageContext" /> while only one
+	/// implementation could answer it, so every other implementation had its identifier trusted by
+	/// default — including one that mints its own in its constructor. Testing for the types known to mint
+	/// does not fix that, it only moves it: the set of implementations is open, so each test closes one
+	/// case and leaves the next silently trusted.
+	/// </para>
+	/// <para>
+	/// An implementation that does not state its provenance answers <see langword="false" /> and supplies
+	/// no key from here, which is the safe direction: the resolver then derives a key from a source whose
+	/// meaning is unambiguous rather than treating a possibly-per-delivery value as the message's
+	/// identity. Such a context is not stranded — an identity in <c>Items</c> and the wire envelope's own
+	/// identifier both outrank this source and both state one meaning — and a message's payload-borne
+	/// identity outranks the context entirely in either case.
 	/// </para>
 	/// </remarks>
 	private static bool TryGetAssignedMessageId(IMessageContext context, out string? messageId)
 	{
-		if (context is MessageContext concrete && !concrete.MessageIdWasAssigned)
+		if (!context.MessageIdWasAssigned)
 		{
 			messageId = null;
 			return false;
@@ -477,7 +564,37 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		return !string.IsNullOrEmpty(messageId);
 	}
 
-	private static string? ToNullableString(object? value) => value as string ?? value?.ToString();
+	/// <summary>
+	/// Renders a candidate identity as text, yielding <see langword="null" /> for a value whose textual
+	/// form is not an identity.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The two untyped sources — an identity a middleware placed in <c>Items</c>, and a <c>MessageId</c>
+	/// property found by convention — carry <see cref="object" />, so this conversion is what decides
+	/// whether a value becomes a deduplication key. <see cref="object.ToString" /> is the wrong
+	/// instrument for that decision: it is defined on every type and documented to return an
+	/// implementation-specific description, so it answers for types that carry no identity semantics at
+	/// all. A type that does not override it returns its own type NAME — the same text for every
+	/// instance — so two unrelated messages render one key and the second is suppressed as a duplicate of
+	/// the first. That happens on the success path, where nothing reports a dropped message.
+	/// </para>
+	/// <para>
+	/// The accepted set is therefore closed, and every member's textual form is a documented,
+	/// round-trippable identity: text as itself, a GUID in its canonical form, and the integral types.
+	/// Anything else yields no key, which leaves the message undeduplicated and RECORDED as such, rather
+	/// than keyed on a value that cannot tell it apart from another message. Formatting is
+	/// culture-invariant because a key written on one host and read back on another must be the same key.
+	/// </para>
+	/// </remarks>
+	private static string? ToIdentityString(object? value) => value switch
+	{
+		string text => text,
+		Guid guid => guid.ToString("D", CultureInfo.InvariantCulture),
+		long or ulong or int or uint or short or ushort or byte or sbyte =>
+			((IFormattable)value).ToString(format: null, CultureInfo.InvariantCulture),
+		_ => null,
+	};
 
 	/// <summary>
 	/// Sets OpenTelemetry activity tags for inbox tracing.
@@ -595,12 +712,15 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 		// through the rest of the pipeline -- which is what the three early-outs above leave behind.
 		MarkInboxDisposition(context, InboxLeaseDisposition.Declined);
 
-		// Use message type as handler type for middleware-level inbox tracking.
-		// The composite key (messageId, handlerType) supports per-handler deduplication,
-		// but at middleware level we use message type as a reasonable default since
-		// the specific handler is not yet known.
-		var messageType = message.GetType();
-		var handlerType = messageType.FullName ?? messageType.Name;
+		// The composite key's second term, and it carries the MESSAGE's name -- this stage runs before the
+		// handler fan-out, so no handler identity exists here and one claim covers every handler of this
+		// dispatch. The parameter the stores name `handlerType` has never held a handler on any path.
+		//
+		// The value is the name the message DECLARES, not its CLR type name: a derived name embeds the
+		// namespace and the assembly, so a namespace move or a rename changed the key of every message in
+		// flight and a redelivery after the deployment missed its own entry and ran again. Light mode
+		// composes its single-string key from the same term, so the two modes now agree.
+		var handlerType = MessageNameHelper.GetDeduplicationName(message.GetType());
 
 		// Highest-precedence atomic path: IScopedTransactionalInboxStore — a native transaction that commits
 		// the handler's enlisted writes and the processed-mark together, giving an exactly-once STATE
@@ -656,27 +776,21 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 
 		if (supportsLeasedClaim && _inboxStore is ILeasedInboxStore leasedStore)
 		{
+			// The drain owns attempt accounting and any dead-letter handoff. Recognize that borrowed
+			// responsibility before trying another acquisition: expiry must not let this stage replace
+			// the drain's term and consume its final attempt before the drain can publish the outcome.
+			if (CallerHoldsLeaseOnEntry(context, messageId, handlerType))
+			{
+				MarkInboxDisposition(context, InboxLeaseDisposition.Admitted);
+				return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
+			}
+
 			var lease = await leasedStore
 				.TryAcquireLeaseAsync(messageId, handlerType, _options.ProcessingTimeout, cancellationToken)
 				.ConfigureAwait(false);
 
 			if (lease is not { } heldLease)
 			{
-				// A refusal has two causes and the store cannot tell them apart: a COMPETITOR holds a live
-				// term, or THIS caller already holds it and is dispatching the entry it claimed. Treating the
-				// holder as a competitor skips the handler and still reports a completion, so a drain finalizes
-				// an entry whose handler never ran -- and records its external id as deduplicated, which makes a
-				// later redelivery of the same message skip the handler too. Recognise the caller's own term.
-				if (CallerHoldsLeaseOnEntry(context, messageId, handlerType))
-				{
-					// Borrower: run the handler, return the real result, finalize NOTHING. The claimant that
-					// minted the term owns both outcomes, because that is where attempt accounting lives. A
-					// failure recorded here would clear the term the claimant is about to finalize under, and
-					// the attempt would be recorded by nobody.
-					MarkInboxDisposition(context, InboxLeaseDisposition.Admitted);
-					return await nextDelegate(message, context, cancellationToken).ConfigureAwait(false);
-				}
-
 				// The refusal does not say whether the entry is terminal or held by a live lease, and only the
 				// first is a settled duplicate. Read it to find out: this is the refusal path, not the hot path.
 				MarkInboxDisposition(context, InboxLeaseDisposition.Declined);
@@ -1074,6 +1188,42 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 	}
 
 	/// <summary>
+	/// The TENANT term of the deduplication key. Always concrete, so the key's shape does not vary by
+	/// deployment mode.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// With no tenant context registered, or none resolved, the term is the framework's reserved
+	/// untenanted sentinel rather than an absent segment — the same representation the document stores'
+	/// composed ids use. A resolved tenant that cannot name a partition (over-length, or carrying
+	/// surrounding whitespace) fails closed here, matching what the relational stores already do with
+	/// such a term rather than quietly deduplicating under a value nobody established.
+	/// </para>
+	/// <para>
+	/// <b>A known weakening, stated because it is the cost of closing a worse hole.</b> The tenant is
+	/// read from ambient context, so it is a property of the DELIVERY where every other term is a
+	/// property of the message. A redelivery that arrives outside the scope the first delivery ran under
+	/// resolves a different term and the handler runs again — at-least-once, which handlers are already
+	/// required to tolerate. Omitting the term instead makes two tenants sharing one producer-chosen
+	/// message id collapse onto one key, which acknowledges and discards the loser's message with
+	/// nothing reporting it. The second failure is silent and the first is not, so the term stays.
+	/// </para>
+	/// </remarks>
+	// Keyed on deployment MODE, never on whether a context happens to be registered. The framework always
+	// registers a single-tenant default, so "is an ITenantContext present" reports every deployment as
+	// multi-tenant -- the same reasoning the compliance stores carry, and the reason they take the context
+	// and the options as required parameters rather than a nullable context.
+	//
+	// BEHAVIOUR IS PRESERVED EXACTLY, which matters because this feeds the dedup key and a changed key
+	// strands every existing entry:
+	//   RequireTenant == false  -> Untenanted.TenantId, which is what a null context produced before
+	//   RequireTenant == true   -> FromContext(...), which is what a registered resolving context produced
+	private string DedupTenantTerm() =>
+		_requireTenant
+			? KeyedTenantPartition.FromContext(_tenantContext).TenantId
+			: KeyedTenantPartition.Untenanted.TenantId;
+
+	/// <summary>
 	/// Processes message using light mode with in-memory deduplication.
 	/// </summary>
 	private async Task<IMessageResult> ProcessWithLightModeAsync(
@@ -1105,7 +1255,17 @@ public sealed partial class InboxMiddleware : IDispatchMiddleware
 				"deduplicator (the default InMemoryDeduplicator supports atomic claiming).");
 		}
 
-		var claimKey = ClaimKeyPrefix + messageId;
+		// The WHOLE triple, not the bare message id. Light mode has no store to hold a composite column
+		// key and no store to emit a tenant predicate, so every term the guarantee names has to be in
+		// this one string or it is in nothing: the key used to be the layer prefix plus the message id,
+		// which made two message types sharing one producer-chosen id, and two tenants sharing one, read
+		// as duplicates of each other. Both drop a message on the SUCCESS path -- the loser is
+		// acknowledged, so the transport deletes a message no handler ever saw, and nothing raises.
+		var claimKey = SegmentedKey.Compose(
+			ClaimKeyLayer,
+			DedupTenantTerm(),
+			messageId,
+			MessageNameHelper.GetDeduplicationName(message.GetType()));
 
 		// Atomically claim the message id: first writer wins and proceeds; the rest are duplicates.
 		var claimToken = await claim.TryClaimAsync(claimKey, expiry, cancellationToken).ConfigureAwait(false);

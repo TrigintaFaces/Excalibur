@@ -146,10 +146,10 @@ public sealed class DispatchPipelineIntegrationShould
 
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
+		_ = services.AddActionHandler<TestAction, string, TestActionHandler>();
 		_ = services.AddDispatch(dispatch =>
 		{
 			_ = dispatch.RegisterProfile(profile);
-			_ = dispatch.AddHandlersFromAssembly(typeof(DispatchPipelineIntegrationShould).Assembly);
 		});
 
 		using var provider = services.BuildServiceProvider();
@@ -270,7 +270,8 @@ public sealed class DispatchPipelineIntegrationShould
 		_ = services.AddSingleton<IMiddlewareApplicabilityStrategy, DefaultMiddlewareApplicabilityStrategy>();
 
 		_ = services.AddDispatchPipeline();
-		_ = services.AddDispatchHandlers(typeof(DispatchPipelineIntegrationShould).Assembly);
+		_ = services.AddActionHandler<TestAction, string, TestActionHandler>();
+		_ = services.AddDispatchHandlers();
 
 		var provider = services.BuildServiceProvider();
 

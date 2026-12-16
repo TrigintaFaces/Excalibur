@@ -336,8 +336,24 @@ public sealed class PostgresInboxStoreKitConformanceShould : InboxStoreConforman
 		ProcessedEntry_MustNotBeDemotedByTheProcessingMark();
 
 	[Fact]
+	public Task RetryAdmission_MustNotRecreateAnAbsentEntry_Test() => RetryAdmission_MustNotRecreateAnAbsentEntry();
+
+	[Fact]
+	public Task RetryAdmission_MustUseCurrentRetryState_Test() => RetryAdmission_MustUseCurrentRetryState();
+
+	[Fact]
+	public Task RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts_Test() => RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts();
+
+	[Fact]
+	public Task RetryFailure_MustRespectBackoffCapability_Test() => RetryFailure_MustRespectBackoffCapability();
+
+	[Fact]
 	public Task FailedEntry_MustBeReAdmittedByTheLeasePath_Test() =>
 		FailedEntry_MustBeReAdmittedByTheLeasePath();
+
+	[Fact]
+	public Task FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath_Test() =>
+		FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath();
 
 	[Fact]
 	public Task LapsedHolderCompletion_MustBeRecorded_AndASuccessorsFailureMustNotClearIt_Test() =>
@@ -360,4 +376,19 @@ public sealed class PostgresInboxStoreKitConformanceShould : InboxStoreConforman
 		ConformanceSuite_ShouldWireEveryArm();
 
 	#endregion Suite wiring
+	[Fact]
+	public Task RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged_Test() => RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged();
+
+	[Fact]
+	public Task RecoveryDisposition_MustBindAdministrativeTenantAndCount_Test() => RecoveryDisposition_MustBindAdministrativeTenantAndCount();
+
+	[Fact]
+	public Task RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership_Test() => RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership();
+
+	[Fact]
+	public Task RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart_Test() => RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart();
+
+	[Fact]
+	public Task RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation_Test() => RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation();
+
 }

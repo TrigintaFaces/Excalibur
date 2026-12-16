@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Delivery.Registry;
 using Excalibur.Dispatch.Serialization;
 
@@ -224,6 +225,7 @@ public sealed class TransportInboundDispatcherShould
 			var services = new ServiceCollection();
 			_ = services.AddLogging();
 			_ = services.AddSingleton(_probe);
+			PrecompiledDirectDispatchRegistry.RegisterActionHandler<Ship, ShipHandler>();
 			_ = services.AddScoped<IActionHandler<Ship>, ShipHandler>();
 			_ = services.AddDispatch(_ => { });
 			_ = services.AddSingleton<IPayloadSerializer>(new JsonPayloadSerializer());
@@ -249,7 +251,7 @@ public sealed class TransportInboundDispatcherShould
 			var serializer = _provider.GetRequiredService<IPayloadSerializer>();
 			return new TransportReceivedMessage
 			{
-				Id = id,
+				DeliveryId = id,
 				MessageId = id,
 				MessageType = "tests.dispatcher.ship",
 				Body = serializer.SerializeObject(new Ship(id), typeof(Ship)),

@@ -1262,9 +1262,11 @@ public abstract class AuditStoreConformanceTestKit : ConformanceTestKit
 			var fromFirst = CreateAuditEvent(timestamp: now);
 			var fromSecond = CreateAuditEvent(timestamp: now);
 
+#pragma warning disable RS0030 // Schedule independent store actors so synchronous append work can contend.
 			await Task.WhenAll(
 				Task.Run(() => first.StoreAsync(fromFirst, CancellationToken.None)),
 				Task.Run(() => second.StoreAsync(fromSecond, CancellationToken.None))).ConfigureAwait(false);
+#pragma warning restore RS0030
 		}
 
 		var result = await first.VerifyChainIntegrityAsync(

@@ -120,7 +120,7 @@ public sealed class TransportMetadataContractShould
 		// Arrange & Act
 		var msg = new TransportReceivedMessage
 		{
-			Id = "rm-001",
+			DeliveryId = "rm-001",
 			Body = Encoding.UTF8.GetBytes("{\"order\":42}"),
 			ContentType = "application/json",
 			MessageType = "OrderPlacedEvent",
@@ -144,7 +144,7 @@ public sealed class TransportMetadataContractShould
 		};
 
 		// Assert - every field preserved
-		msg.Id.ShouldBe("rm-001");
+		msg.DeliveryId.ShouldBe("rm-001");
 		msg.Body.Length.ShouldBeGreaterThan(0);
 		msg.ContentType.ShouldBe("application/json");
 		msg.MessageType.ShouldBe("OrderPlacedEvent");

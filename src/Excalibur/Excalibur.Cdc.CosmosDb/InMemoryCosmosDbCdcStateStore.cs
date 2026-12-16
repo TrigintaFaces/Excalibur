@@ -42,7 +42,11 @@ internal sealed class InMemoryCosmosDbCdcStateStore : ICosmosDbCdcStateStore
 	}
 
 	/// <inheritdoc/>
-	public Task SavePositionAsync(
+	/// <remarks>
+	/// The write is unconditional -- no watermark guard -- so it always reports
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/>.
+	/// </remarks>
+	public Task<CdcPositionSaveOutcome> SavePositionAsync(
 		string processorName,
 		CosmosDbCdcPosition position,
 		CancellationToken cancellationToken)
@@ -68,7 +72,7 @@ internal sealed class InMemoryCosmosDbCdcStateStore : ICosmosDbCdcStateStore
 				return existing;
 			});
 
-		return Task.CompletedTask;
+		return Task.FromResult(CdcPositionSaveOutcome.Advanced);
 	}
 
 	/// <inheritdoc/>
@@ -114,10 +118,7 @@ internal sealed class InMemoryCosmosDbCdcStateStore : ICosmosDbCdcStateStore
 			cosmosPosition = CosmosDbCdcPosition.FromContinuationToken(position.ToToken());
 		}
 
-		await SavePositionAsync(consumerId, cosmosPosition, cancellationToken).ConfigureAwait(false);
-
-		// No watermark guard on this store: the write is unconditional, so it always advanced.
-		return CdcPositionSaveOutcome.Advanced;
+		return await SavePositionAsync(consumerId, cosmosPosition, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>

@@ -102,7 +102,7 @@ public sealed class MqttCloudEventConformanceTests : CloudEventTransportConforma
 
 		return new TransportReceivedMessage
 		{
-			Id = "mqtt-wire-1",
+			DeliveryId = "mqtt-wire-1",
 			Body = encoded.Payload.ToArray(),
 			// Structured mode is identified by its MEDIA TYPE, which this transport carries on the message
 			// envelope rather than among the user properties. Dropping it here produces a false RED that

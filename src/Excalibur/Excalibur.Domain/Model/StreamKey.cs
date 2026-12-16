@@ -3,6 +3,7 @@
 
 using System.Globalization;
 
+
 namespace Excalibur.Domain.Model;
 
 /// <summary>
@@ -31,9 +32,11 @@ internal static class StreamKey
 		+ "key's stable text from ToString(format, formatProvider).";
 
 	internal static string MissingNameMessage(Type aggregateType) =>
-		$"Aggregate type '{aggregateType}' declares no stream name. Add [MessageName(\"...\")] to "
-		+ $"'{aggregateType.Name}' or override AggregateType. The name addresses the aggregate's stream in "
+		$"Aggregate type '{aggregateType}' declares no stream name. Add [StreamName(\"...\")] to "
+		+ $"'{aggregateType.Name}'. The name addresses the aggregate's stream in "
 		+ "the event store, so it must not change when the class is renamed or moved; an existing stream "
-		+ $"was written under the class name, so declare [MessageName(\"{aggregateType.Name}\")] to keep "
-		+ "reading it.";
+		+ $"was written under the class name, so declare [StreamName(\"{aggregateType.Name}\")] to keep "
+		+ "reading it. [MessageName] no longer names a stream: it names a MESSAGE, and an aggregate is "
+		+ "never dispatched or serialized as itself. If this type previously relied on [MessageName] for "
+		+ "its stream, carry the SAME value across to [StreamName] so the existing stream stays readable.";
 }

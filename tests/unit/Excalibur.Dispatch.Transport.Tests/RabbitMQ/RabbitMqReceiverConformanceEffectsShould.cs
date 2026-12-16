@@ -85,7 +85,7 @@ public sealed class RabbitMqReceiverConformanceEffectsShould
 		{
 			var seeded = messages.Single();
 			var native = new BasicGetResult(42, false, "", Queue, 0,
-				new global::RabbitMQ.Client.BasicProperties { MessageId = seeded.Id }, seeded.Body);
+				new global::RabbitMQ.Client.BasicProperties { MessageId = seeded.DeliveryId }, seeded.Body);
 			A.CallTo(() => _channel.BasicGetAsync(Queue, false, A<CancellationToken>._)).Returns(native);
 			return Task.CompletedTask;
 		}

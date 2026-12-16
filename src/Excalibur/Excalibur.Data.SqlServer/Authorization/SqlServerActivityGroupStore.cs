@@ -266,13 +266,22 @@ public sealed class SqlServerActivityGroupStore : IActivityGroupStore
 		                         AND Name = @ActivityGroupName
 		                         AND ActivityName = @ActivityName
 		                      );
+		                      SET @Inserted = @@ROWCOUNT;
 		                   """;
 
-		return await _connection.ExecuteAsync(
+		var parameters = new DynamicParameters(
+			new { TenantId = tenantId, ActivityGroupName = name, ActivityName = activityName });
+		parameters.Add("Inserted", dbType: DbType.Int32, direction: ParameterDirection.Output);
+
+		// ExecuteNonQuery's aggregate count includes trigger work and can be -1 under NOCOUNT.
+		// Read the outer INSERT's explicit outcome only after all results and errors have completed.
+		_ = await _connection.ExecuteAsync(
 			new CommandDefinition(sql,
-				new { TenantId = tenantId, ActivityGroupName = name, ActivityName = activityName },
+				parameters,
 				commandTimeout: DbTimeouts.RegularTimeoutSeconds,
 				cancellationToken: cancellationToken)).ConfigureAwait(false);
+
+		return parameters.Get<int>("Inserted");
 	}
 
 	private static string ToJson(ActivityGroupCatalogue catalogue)

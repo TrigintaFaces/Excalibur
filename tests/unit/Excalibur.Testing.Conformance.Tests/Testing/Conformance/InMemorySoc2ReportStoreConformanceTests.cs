@@ -3,8 +3,11 @@
 
 using Excalibur.Compliance;
 using Excalibur.Compliance.Soc2;
+using Excalibur.Dispatch;
 
 using Excalibur.Testing.Conformance;
+
+using Microsoft.Extensions.Options;
 
 using Xunit;
 
@@ -40,7 +43,29 @@ namespace Excalibur.Tests.Testing.Conformance;
 public sealed class InMemorySoc2ReportStoreConformanceTests : Soc2ReportStoreConformanceTestKit
 {
 	/// <inheritdoc />
-	protected override ISoc2ReportStore CreateStore() => new InMemorySoc2ReportStore();
+	protected override ISoc2ReportStore CreateStore() =>
+		new InMemorySoc2ReportStore(
+			new FixedTenantContext(),
+			Options.Create(new TenantContextOptions { RequireTenant = true }));
+
+	/// <summary>
+	/// A tenant context supplying one fixed tenant, so the kit's arms exercise the store's tenanted
+	/// path rather than its untenanted one.
+	/// </summary>
+	/// <remarks>
+	/// Implemented here rather than reusing a framework type because the framework's single-tenant
+	/// context is <see langword="internal" />, and a production visibility change to satisfy a test is
+	/// refused by this repository's internal-first standard. The interface carries two members, so the
+	/// double costs nothing.
+	/// </remarks>
+	private sealed class FixedTenantContext : ITenantContext
+	{
+		/// <inheritdoc />
+		public string? TenantId => "conformance-tenant";
+
+		/// <inheritdoc />
+		public bool HasTenant => true;
+	}
 
 	#region Save Report Tests
 

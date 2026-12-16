@@ -7,6 +7,11 @@ namespace Excalibur.Data.ElasticSearch.Projections;
 /// <summary>
 /// Defines types of migration step operations.
 /// </summary>
+/// <remarks>
+/// Every member names an operation the migration handler performs. The numbering is not contiguous:
+/// values 3, 4 and 6 were reserved for document transformation, integrity validation and index
+/// deletion, none of which was built. They are not members, so a plan cannot ask for them.
+/// </remarks>
 public enum StepOperationType
 {
 	/// <summary>
@@ -25,24 +30,9 @@ public enum StepOperationType
 	Reindex = 2,
 
 	/// <summary>
-	/// Transform documents.
-	/// </summary>
-	Transform = 3,
-
-	/// <summary>
-	/// Validate data integrity.
-	/// </summary>
-	Validate = 4,
-
-	/// <summary>
 	/// Switch alias.
 	/// </summary>
 	SwitchAlias = 5,
-
-	/// <summary>
-	/// Delete old index.
-	/// </summary>
-	DeleteIndex = 6,
 
 	/// <summary>
 	/// Create backup.

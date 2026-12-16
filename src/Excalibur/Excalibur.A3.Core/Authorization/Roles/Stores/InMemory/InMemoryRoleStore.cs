@@ -30,11 +30,10 @@ internal sealed class InMemoryRoleStore : IRoleStore
 	/// <inheritdoc />
 	public Task<IReadOnlyList<RoleSummary>> GetRolesAsync(string? tenantId, CancellationToken cancellationToken)
 	{
-		var results = tenantId is null
-			? _roles.Values.ToList()
-			: _roles.Values
-				.Where(r => string.Equals(r.TenantId, tenantId, StringComparison.Ordinal))
-				.ToList();
+		List<RoleSummary> results = tenantId is null
+			? [.. _roles.Values]
+			: [.. _roles.Values
+				.Where(r => string.Equals(r.TenantId, tenantId, StringComparison.Ordinal))];
 
 		return Task.FromResult<IReadOnlyList<RoleSummary>>(results);
 	}

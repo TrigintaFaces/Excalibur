@@ -49,7 +49,7 @@ public sealed class BinaryCloudEventExtensionsShould
             properties[key] = value;
         }
 
-        return new TransportReceivedMessage { Id = "m-1", Body = Encoding.UTF8.GetBytes("{}"), Properties = properties };
+        return new TransportReceivedMessage { DeliveryId = "m-1", Body = Encoding.UTF8.GetBytes("{}"), Properties = properties };
     }
 
     [Theory]
@@ -100,7 +100,7 @@ public sealed class BinaryCloudEventExtensionsShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             ContentType = "application/cloudevents+json",
             Body = Encoding.UTF8.GetBytes("""{"specversion":"9.9","id":"e","type":"t","source":"s"}"""),
         };

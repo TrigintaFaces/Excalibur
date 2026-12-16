@@ -87,6 +87,34 @@ services.AddElasticSearchProjectionStore<OrderSummary>("http://localhost:9200");
 
 Use the same registration in the API, Jobs, or both. `.Inline()` automatically registers recovery in
 each host; it does not require `EnableProjectionProcessing()` or an `IProjectionProcessor` call.
+
+### Which host advances the cursor
+
+Registering an `.Inline()` projection also starts a **background cursor** in that host: it folds the
+subscription toward the stream head on a timer, from application start, with no request or save needed.
+Its job is to recover a fold a save could not finish and to keep the host advancing between saves.
+
+That matters as soon as **more than one process registers the same projections**, which is the normal
+shape for an API plus a worker. Every such host runs a cursor, so several processes advance the same
+projection rows. This is safe — the positioned write admits one fold per position and nothing is lost —
+but the losing fold is discarded and recomputed, and the host that lost logs a contention warning. Pick
+one bearer per deployment:
+
+| the host should | call | effect |
+|---|---|---|
+| poll in the background | `EnableProjectionProcessing(...)` | runs the cursor on a timer |
+| drive projections itself | `AddProjectionProcessor(...)` | **stands the cursor down**; saves still fold, and you call `IProjectionProcessor.ProcessPendingAsync` for anything else |
+| neither — the default above | *(no call)* | runs the cursor, exactly as shown in the quick start |
+
+The two calls are read at start-up, not at registration, so it does not matter whether you call one
+before or after `AddProjection<T>(...)`.
+
+**Standing the cursor down is a transfer of obligation, not a saving.** In that host a fold interrupted
+by a crash, a cancellation, an expired wait, or a suppressed bulk load whose final `ProcessPendingAsync`
+never ran is recovered by the **next save in that process** and by nothing else. If saves stop, the read
+model stops where the last one left it. Choose it for a host that genuinely drives its own processing —
+a Function, a Lambda, a request-scoped API that wants its read models current before it returns — and
+leave the background cursor in the host that is meant to keep the subscription moving.
 SQL Server supplies a checkpoint store bound to its event source. Deploy the provider's event-store
 and subscription-checkpoint schema migrations before startup; registration does not create SQL tables.
 

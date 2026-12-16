@@ -32,6 +32,23 @@ End-to-end GDPR sample demonstrating:
 6. **Crypto-shredding** - personal fields encrypted at rest under a per-subject key, read back as `null`
    once that key is destroyed
 
+## Reading retained encrypted records
+
+The crypto-shredding walkthrough writes versioned binary envelopes (`EXCR`, then
+hexadecimal `00 01`, then the JSON body) inside the existing `EXCR1:` string carrier.
+Valid records using the older `EXCR` + JSON frame remain readable permanently;
+append-only events do not need to be rewritten. This does not bypass key-generation
+or body-format validation.
+
+When adapting this sample to shared persistent storage, stop affected activity and
+upgrade every reader before resuming new writes. A process upgrade also upgrades its
+writer, and old binaries cannot read the new frames. Account for the two extra raw
+bytes, or up to four extra Base64 characters, in application column limits. The
+frame version is an interpretation marker, not a ciphertext authentication check.
+
+See the [encryption architecture guide](../../../docs-site/docs/security/encryption-architecture.md#stored-envelope-framing)
+for parsing and deployment details.
+
 ## What it shows
 
 ### 1. `[PersonalData]` annotations (Domain/Customer.cs)
@@ -68,10 +85,18 @@ The framework's auto-discovery uses these markers for:
 ### 2. Erasure registration (Program.cs)
 
 ```csharp
+using Excalibur.Compliance;
+using Excalibur.Compliance.Erasure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var signingKeyFromSecretManager = Convert.FromBase64String(builder.Configuration["Erasure:SigningKey"]
+    ?? throw new InvalidOperationException("Configure the certificate signing key."));
 builder.Services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod  = TimeSpan.FromHours(72);
-    options.EnableAutoDiscovery = true;
+    options.EnableDataInventoryLookup = true;
 
     // Certificates are signed with HMAC-SHA256 and an unsigned one is never written, so a host with
     // no key configured completes the erasure and produces no evidence of it. Source this from your

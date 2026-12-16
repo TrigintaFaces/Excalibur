@@ -473,8 +473,22 @@ public sealed partial class SqlServerEventStore : ITransactionalProjectionEventS
 		// READ COMMITTED, deliberately. The UNIQUE constraint is the concurrency control.
 		//
 		// This was Serializable, which bought range locks to prevent a phantom that
-		// UQ_EventStoreEvents_Stream (AggregateId, AggregateType, Version, TenantId) already makes
-		// UNWRITABLE -- and charged deadlocks for it. Measured on an empty table: of ten concurrent appends
+		// UQ_EventStoreEvents_Stream already makes UNWRITABLE -- and charged deadlocks for it.
+		//
+		// THE KEY IS SEVEN COLUMNS, NOT FOUR, AND THE THREE LENGTH COLUMNS ARE LOAD-BEARING:
+		// (AggregateId, AggregateIdLength, AggregateType, AggregateTypeLength, Version, TenantId,
+		// TenantIdLength). The DDL states why in its own words -- "the complete key, including identity
+		// byte lengths, makes optimistic concurrency per exact tenant and stream rather than global."
+		// Do not read this justification as resting on the four business columns alone: dropping a
+		// length column widens what the constraint treats as one stream, and the queries that compute a
+		// length call DATALENGTH() as a FUNCTION over the value rather than reading these columns, so
+		// removing them changes uniqueness WITHOUT breaking any query. That is the shape of change this
+		// comment exists to stop.
+		//
+		// (This comment listed a four-column key until it was corrected here. The omission is not
+		// cosmetic: it describes a key the DDL does not have, in the one place a reader checks before
+		// touching the concurrency control, and it reads as evidence that the length columns are
+		// incidental.) Measured on an empty table: of ten concurrent appends
 		// to ten DISTINCT aggregates, eight were chosen as deadlock victims, because with no row yet for any
 		// of them every transaction range-locked the same key gap and then needed to upgrade it. A fresh
 		// deployment is exactly that empty-table case.

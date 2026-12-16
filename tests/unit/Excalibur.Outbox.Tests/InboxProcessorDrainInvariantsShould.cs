@@ -331,6 +331,18 @@ public sealed class InboxProcessorDrainInvariantsShould
 			int maxRetries, DateTimeOffset? olderThan, int batchSize, CancellationToken cancellationToken) =>
 			((IInboxStoreAdmin)inner).GetAllTenantsFailedEntriesAsync(maxRetries, olderThan, batchSize, cancellationToken);
 
+		public ValueTask<IEnumerable<InboxEntry>> GetAllTenantsRecoveryEntriesAsync(
+			DateTimeOffset? olderThan, int batchSize, CancellationToken cancellationToken) =>
+			((IInboxStoreAdmin)inner).GetAllTenantsRecoveryEntriesAsync(olderThan, batchSize, cancellationToken);
+
+		public ValueTask<bool> RecordRecoveryDispositionAsync(KeyedTenantPartition tenant, string messageId, string handlerType,
+			int expectedRetryCount, InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken)
+		{
+			Observe();
+			return ((IInboxStoreAdmin)inner).RecordRecoveryDispositionAsync(tenant, messageId, handlerType,
+				expectedRetryCount, disposition, recordFailure, errorMessage, cancellationToken);
+		}
+
 		public ValueTask<InboxMarkFailedOutcome> MarkFailedAsync(
 			KeyedTenantPartition tenant,
 			string messageId,

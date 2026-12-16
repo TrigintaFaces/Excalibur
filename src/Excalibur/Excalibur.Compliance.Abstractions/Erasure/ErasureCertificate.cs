@@ -185,10 +185,16 @@ public enum VerificationMethod
 	/// </summary>
 	KeyManagementSystem = 2,
 
-	/// <summary>
-	/// Verified via HSM attestation.
-	/// </summary>
-	HsmAttestation = 4,
+	// 4 is deliberately unused. It was HsmAttestation, removed because nothing in this framework could
+	// perform it: there is no HSM abstraction anywhere in the tree, and attestation requires the device.
+	// Its only reachable effect was to let a certificate handed to an auditor name a verification that
+	// never ran, which the signer then accepted as a declared bit. If HSM attestation is ever supported it
+	// needs a provider seam a consumer plugs their own HSM into, not a flag on this enum, so the member was
+	// at the wrong seam rather than merely unimplemented.
+	//
+	// The gap is NOT closed by renumbering DecryptionFailure down to 4. These values are persisted on
+	// signed certificates and serialized into stored verification summaries, so renumbering would silently
+	// change the meaning of every value already written. A hole in a [Flags] enum costs nothing.
 
 	/// <summary>
 	/// Verified data is unreadable (decryption fails).

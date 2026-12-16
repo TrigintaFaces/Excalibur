@@ -736,16 +736,6 @@ public sealed partial class FirestorePersistenceProvider : ICloudNativePersisten
 		await GetDocumentStoreStatisticsAsync(cancellationToken).ConfigureAwait(false);
 
 	/// <inheritdoc/>
-	public async Task InitializeAsync(
-		IPersistenceOptions options,
-		CancellationToken cancellationToken)
-	{
-		// Options parameter is intentionally unused - configuration comes from constructor
-		_ = options;
-		await InitializeAsync(cancellationToken).ConfigureAwait(false);
-	}
-
-	/// <inheritdoc/>
 	public Task<TConnection> GetConnectionAsync<TConnection>(
 		CancellationToken cancellationToken)
 		where TConnection : IDisposable

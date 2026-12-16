@@ -9,7 +9,7 @@ namespace Excalibur.Examples.TransactionalInline;
 [MessageName("Sample.TransactionalInline.AmountAdded")]
 public sealed record AmountAdded(string OrderId, decimal Amount) : DomainEvent;
 
-[MessageName("Order")]
+[StreamName("Order")]
 public sealed class Order : AggregateRoot
 {
     public Order() { }

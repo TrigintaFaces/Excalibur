@@ -168,6 +168,28 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 		var mapping = GetTypeMapping(request.NewSchema);
 		var steps = new List<MigrationStep>();
 		var stepNumber = 1;
+		var planId = Guid.NewGuid().ToString("N");
+
+		if (_settings.SchemaEvolution.AutoBackup)
+		{
+			// The backup is a plan step rather than a side effect of ExecuteMigrationAsync so the
+			// consumer can see it, and the index it will be written to, before anything runs.
+			// IsCritical: a backup that fails stops the migration instead of letting it proceed
+			// against a promise that was not kept.
+			steps.Add(new MigrationStep
+			{
+				StepNumber = stepNumber++,
+				Name = "Backup",
+				Description = "Copy the source index to a backup index before migrating",
+				OperationType = StepOperationType.Backup,
+				IsCritical = true,
+				Parameters = new Dictionary<string, object>(StringComparer.Ordinal)
+				{
+					["SourceIndex"] = request.SourceIndex,
+					["BackupIndex"] = BackupIndexName(request.SourceIndex, planId),
+				},
+			});
+		}
 
 		if (request.Strategy is MigrationStrategy.Reindex or MigrationStrategy.AliasSwitch or MigrationStrategy.DualWrite)
 		{
@@ -266,7 +288,7 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 
 		return new SchemaMigrationPlan
 		{
-			PlanId = Guid.NewGuid().ToString("N"),
+			PlanId = planId,
 			ProjectionType = request.ProjectionType,
 			Strategy = request.Strategy,
 			Steps = steps,
@@ -401,6 +423,8 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 		ArgumentException.ThrowIfNullOrWhiteSpace(registration.ProjectionType);
 		ArgumentException.ThrowIfNullOrWhiteSpace(registration.Version);
 
+		ThrowIfTrackingDisabled(nameof(RegisterSchemaVersionAsync));
+
 		await EnsureIndicesAsync(cancellationToken).ConfigureAwait(false);
 
 		var schemaJson = SerializeSchema(registration.Schema);
@@ -434,6 +458,10 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(projectionType);
+
+		// An empty history is indistinguishable from "nothing was ever registered", so a consumer who
+		// switched tracking off is told that rather than handed a result that reads as a measurement.
+		ThrowIfTrackingDisabled(nameof(GetSchemaHistoryAsync));
 
 		await EnsureIndicesAsync(cancellationToken).ConfigureAwait(false);
 
@@ -592,6 +620,29 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 		return [];
 	}
 
+	/// <summary>
+	/// Refuses an operation whose only purpose is to write or read the schema-tracking indices when the
+	/// consumer has turned schema-evolution tracking off.
+	/// </summary>
+	private void ThrowIfTrackingDisabled(string operation)
+	{
+		if (!_settings.SchemaEvolution.Enabled)
+		{
+			throw new InvalidOperationException(
+				$"{operation} needs the schema-tracking indices, and schema-evolution tracking is turned off " +
+				"by ElasticSearch:ProjectionManagement:SchemaEvolution:Enabled. Set it to true to record and " +
+				"read schema history, or stop calling this operation. Comparing and migrating schemas does " +
+				"not need tracking and still works.");
+		}
+	}
+
+	/// <summary>
+	/// Names the index a plan's backup step writes to. Derived from the plan id rather than a clock
+	/// so the name is stable for the life of the plan and a re-run of the same plan is idempotent.
+	/// </summary>
+	private static string BackupIndexName(string sourceIndex, string planId) =>
+		IndexNameNormalizer.Normalize($"{sourceIndex}-backup-{planId}");
+
 	private static string GetRequiredParameter(MigrationStep step, string key)
 	{
 		if (step.Parameters is null || !step.Parameters.TryGetValue(key, out var value))
@@ -666,6 +717,9 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 		};
 	}
 
+	// No tracking-disabled check here on purpose: all three callers are already gated, so one added
+	// here would be unreachable. A mutant that inverted it left every arm green, which is how that was
+	// established rather than argued.
 	private async Task EnsureIndicesAsync(CancellationToken cancellationToken)
 	{
 		if (_initialized)
@@ -795,20 +849,27 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 						.ConfigureAwait(false);
 				}
 
-			case StepOperationType.Transform:
-				return true;
-
-			case StepOperationType.Validate:
-				return true;
-
-			case StepOperationType.DeleteIndex:
-				return true;
-
 			case StepOperationType.Backup:
-				return true;
+				{
+					var sourceIndex = GetRequiredParameter(step, "SourceIndex");
+					var backupIndex = GetRequiredParameter(step, "BackupIndex");
+
+					// A backup is a copy of the source index under a different name. The mapping is
+					// deliberately not re-applied: the backup must preserve the pre-migration shape.
+					var outcome = await _ops
+						.MigrateAsync(sourceIndex, backupIndex, mapping: null, cancellationToken)
+						.ConfigureAwait(false);
+					return outcome.Success;
+				}
 
 			default:
-				return true;
+				// Every declared member is handled above, so this arm is reachable only for a value
+				// cast in from outside the enum. Reporting success for work that did not happen is
+				// the one outcome a caller cannot detect, so the step fails by name.
+				throw new NotSupportedException(
+					$"Migration step {step.StepNumber} ('{step.Name}') asks for operation type " +
+					$"'{step.OperationType}', which is not a declared operation type. " +
+					"Remove the step from the plan; the steps before it have already run.");
 		}
 	}
 
@@ -828,6 +889,13 @@ public sealed class SchemaEvolutionHandler : ISchemaEvolutionHandler, ISchemaEvo
 		SchemaMigrationResult result,
 		CancellationToken cancellationToken)
 	{
+		if (!_settings.SchemaEvolution.Enabled)
+		{
+			// The migration is the work and it already ran; the record of it is the tracking the
+			// consumer declined. Skipped silently here, where refusing would fail a completed migration.
+			return;
+		}
+
 		await EnsureIndicesAsync(cancellationToken).ConfigureAwait(false);
 
 		var resultJson = JsonSerializer.Serialize(result, ElasticSearchInternalJsonContext.Default.SchemaMigrationResult);

@@ -41,31 +41,10 @@ public sealed class StepOperationTypeShould
 	}
 
 	[Fact]
-	public void DefineTransformAsThree()
-	{
-		// Assert
-		((int)StepOperationType.Transform).ShouldBe(3);
-	}
-
-	[Fact]
-	public void DefineValidateAsFour()
-	{
-		// Assert
-		((int)StepOperationType.Validate).ShouldBe(4);
-	}
-
-	[Fact]
 	public void DefineSwitchAliasAsFive()
 	{
 		// Assert
 		((int)StepOperationType.SwitchAlias).ShouldBe(5);
-	}
-
-	[Fact]
-	public void DefineDeleteIndexAsSix()
-	{
-		// Assert
-		((int)StepOperationType.DeleteIndex).ShouldBe(6);
 	}
 
 	[Fact]
@@ -80,30 +59,21 @@ public sealed class StepOperationTypeShould
 	#region Enum Count Tests
 
 	[Fact]
-	public void HaveEightDefinedValues()
-	{
-		// Act
-		var values = Enum.GetValues<StepOperationType>();
-
-		// Assert
-		values.Length.ShouldBe(8);
-	}
-
-	[Fact]
 	public void ContainAllExpectedOperationTypes()
 	{
 		// Act
 		var values = Enum.GetValues<StepOperationType>();
 
 		// Assert
-		values.ShouldContain(StepOperationType.CreateIndex);
-		values.ShouldContain(StepOperationType.UpdateMapping);
-		values.ShouldContain(StepOperationType.Reindex);
-		values.ShouldContain(StepOperationType.Transform);
-		values.ShouldContain(StepOperationType.Validate);
-		values.ShouldContain(StepOperationType.SwitchAlias);
-		values.ShouldContain(StepOperationType.DeleteIndex);
-		values.ShouldContain(StepOperationType.Backup);
+		values.ShouldBe(
+			[
+				StepOperationType.CreateIndex,
+				StepOperationType.UpdateMapping,
+				StepOperationType.Reindex,
+				StepOperationType.SwitchAlias,
+				StepOperationType.Backup,
+			],
+			ignoreOrder: true);
 	}
 
 	#endregion
@@ -114,10 +84,7 @@ public sealed class StepOperationTypeShould
 	[InlineData("CreateIndex", StepOperationType.CreateIndex)]
 	[InlineData("UpdateMapping", StepOperationType.UpdateMapping)]
 	[InlineData("Reindex", StepOperationType.Reindex)]
-	[InlineData("Transform", StepOperationType.Transform)]
-	[InlineData("Validate", StepOperationType.Validate)]
 	[InlineData("SwitchAlias", StepOperationType.SwitchAlias)]
-	[InlineData("DeleteIndex", StepOperationType.DeleteIndex)]
 	[InlineData("Backup", StepOperationType.Backup)]
 	public void ParseFromString_WithValidName(string name, StepOperationType expected)
 	{

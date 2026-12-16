@@ -104,9 +104,9 @@ public sealed class InboxProcessorBackoffShould
 	{
 		DateTimeOffset? capturedOlderThan = null;
 		var store = A.Fake<IInboxStore>(o => o.Implements<IInboxStoreAdmin>());
-		_ = A.CallTo(() => ((IInboxStoreAdmin)store).GetAllTenantsFailedEntriesAsync(
-				A<int>._, A<DateTimeOffset?>._, A<int>._, A<CancellationToken>._))
-			.Invokes(call => capturedOlderThan = call.GetArgument<DateTimeOffset?>(1))
+		_ = A.CallTo(() => ((IInboxStoreAdmin)store).GetAllTenantsRecoveryEntriesAsync(
+				A<DateTimeOffset?>._, A<int>._, A<CancellationToken>._))
+			.Invokes(call => capturedOlderThan = call.GetArgument<DateTimeOffset?>(0))
 			.ReturnsLazily(() => new ValueTask<IEnumerable<InboxEntry>>(Array.Empty<InboxEntry>()));
 
 		var backoff = A.Fake<IBackoffCalculator>();

@@ -2,6 +2,11 @@
 
 Run `dotnet restore` and configure `ConnectionStrings:EventStore` for the selected database.
 
+Give each new domain event a distinct, stable `EventId`. Stores reject repeated IDs within
+one append batch before storage access. A retry of that append must retain its original
+ordered events and identities; do not generate replacement IDs to bypass validation or
+to resolve an uncertain commit.
+
 For SQL Server or PostgreSQL, create the database and apply the matching provider package's
 event-store, snapshot, and `004_CreateSubscriptionCheckpointSchema.sql` scripts before starting
 the application. SQL Server uses `001_CreateEventStoreSchema.sql` and `002_CreateSnapshotSchema.sql`;
@@ -83,6 +88,20 @@ variant does not implement TransactionalInline.
 
 Follow the [consumer repository guide](https://docs.excalibur-dispatch.dev/docs/event-sourcing/consumer-repository)
 and [relational provider setup](https://docs.excalibur-dispatch.dev/docs/event-sourcing/transactional-inline).
+
+## Optional SQL Server historical imports
+
+The database choice configures the generated event-sourcing application. A CDC/backfill pipeline is
+an explicit application addition. Add `Excalibur.Cdc.SqlServer`, `Excalibur.Data.DataProcessing`, and
+`Excalibur.Data.SqlServer` when that pipeline is needed, provision its state/queue/target schemas, and
+prepare a shared cutoff before starting workers. Use the same persisted window for both sides.
+
+The [SQL Server backfill recipe](https://docs.excalibur-dispatch.dev/docs/patterns/data-processing#reusable-sql-server-target-helper)
+shows a typed handler backed by reusable batch existence checks and atomic missing-only inserts.
+Its target keeps live rows and tombstones under one complete unique key, including tenant identity.
+Keep CDC writes ordered and retain deletion coverage while historical imports can still arrive.
+This is separate from this template's event-sourced read-model projections; adding a helper does not
+change projection ownership or turn an ordinary handler into a missing-only backfill handler.
 The complete runnable consumer sample is `samples/02-event-sourcing/TransactionalInline` in the repository;
 it covers SQL Server, PostgreSQL, SQLite and Oracle, scoped services, ETags, audit metadata and rollback.
 

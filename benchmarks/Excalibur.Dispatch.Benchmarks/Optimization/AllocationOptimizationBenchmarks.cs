@@ -6,6 +6,7 @@ using BenchmarkDotNet.Jobs;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -38,9 +39,11 @@ public class AllocationOptimizationBenchmarks
 
 		// Register handlers BEFORE AddDispatch
 		_ = services.AddTransient<TestCommandHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<TestCommand, TestCommandHandler>();
 		_ = services.AddTransient<IActionHandler<TestCommand>, TestCommandHandler>();
 
-		_ = services.AddDispatch();
+		// Keep the params overload while excluding unrelated benchmark assemblies from discovery.
+		_ = services.AddDispatch(typeof(IDispatcher).Assembly);
 
 		// Add middleware to exercise the optimized filtering
 		_ = services.AddScoped<IDispatchMiddleware, PassthroughMiddleware>();

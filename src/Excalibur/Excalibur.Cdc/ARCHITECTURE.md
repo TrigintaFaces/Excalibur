@@ -12,9 +12,12 @@ three things only:
 2. **The background loop** — `CdcProcessingHostedService`, which drives an `ICdcBackgroundProcessor`
    on a polling interval.
 3. **The checkpoint contract's outcome vocabulary** — every provider's `ICdcStateStore.SavePositionAsync`
-   answers with `CdcPositionSaveOutcome` (`Advanced`, `RefusedAsStale`, `Contended`, `Unknown`). The
-   type lives in `Excalibur.Dispatch.Abstractions`; the providers that implement it are described in
-   their own `ARCHITECTURE.md`.
+   answers with `CdcPositionSaveOutcome` (`Advanced`, `RefusedAsStale`, `Contended`, `Unknown`), and so
+   does every provider-typed `SavePositionAsync` overload. The type lives in
+   `Excalibur.Dispatch.Abstractions`; the providers that implement it are described in their own
+   `ARCHITECTURE.md`. **A caller advances its own position only on `Advanced`, tested by name** —
+   excluding the refusals instead would readmit `Unknown`, the value a `default` or an unset result
+   produces, and make every outcome added later a success.
 
 What a consumer is actually promised about delivery — at-least-once, the size of the duplicate window,
 what happens with two processors — is a **per-provider** property, because each provider has its own
@@ -27,8 +30,17 @@ position type and its own store. Read the provider's document: `Excalibur.Cdc.Sq
 ### A fault never advances the durable checkpoint
 
 **`CdcFatalGuard.Decide(exception, classifier)` returns `AdvanceCheckpoint = true` if and only if
-`exception` is `null`.** Every provider processor consults it before advancing its durable position,
-so a change whose handler threw is never checkpointed past, and is redelivered.
+`exception` is `null`.** A change whose handler threw is never checkpointed past, and is redelivered.
+
+**Three different mechanisms achieve that, and only two of them read the `AdvanceCheckpoint` field.**
+Poll-batch providers (Cosmos DB, DynamoDB) read it literally at the durable-advance site. Streaming
+providers (MongoDB, Firestore, PostgreSQL) place the durable save after the handler, so a throw unwinds
+before the save is reachable. SQL Server does neither: it keeps a per-table last-successful position
+plus a sticky failed-table set, drops a failed table's tracked position and bars it from being re-added
+for the rest of the run (`Excalibur.Cdc.SqlServer/CdcChangeApplier.cs:308-331`), then checkpoints only
+what remains — so the bad state is unreachable by construction, and the only field it reads from the
+decision is `Stop` (`:343`). A reader must not assume the field read is the protection everywhere; it
+is the protection in two of the three.
 
 ### An unrecognised fault stops; only known-transient faults retry
 
@@ -100,6 +112,39 @@ proven per provider against real infrastructure, or labelled UNVERIFIED, in that
   reports and then stops. Firestore has no position that can go stale and ignores the setting. The
   default is `FallbackToEarliest`, so on MongoDB the default is to stop. The strategy is read from the
   `CdcOptions` registered in the container; a processor constructed without them stops, as `Throw` does.
+- **A stop is terminal for the stream: there is no dead-letter path and no skip-after-N.** The
+  guarantee above says a fatal fault stops the loop without advancing, and that stopping on the unknown
+  is deliberate. What it does not say is that nothing resumes past the offending change. No CDC package
+  in this framework implements a dead-letter sink or a skip-after-N, so a handler that can never succeed
+  stops its stream rather than stepping over the change and continuing. Recovery is an operator action:
+  fix or reclassify the handler, then restart.
+  **The cost of a stopped stream is the provider's, not ours, and it is not uniform.** It is whatever
+  that provider retains while the position is unacknowledged — on PostgreSQL the server holds WAL for an
+  unacknowledged slot, so a permanently poisoned handler becomes a disk-space problem, which that
+  package's document states. The other providers' retention behaviour is theirs to document and is not
+  restated here; read your provider's document before deciding how long a stopped stream is survivable.
+
+- **Two provider-typed overloads signal one of their refusals by THROWING rather than returning it, so
+  a caller holding the provider-typed store must catch as well as read.** `ICosmosDbCdcStateStore`
+  throws `CdcLeadershipSupersededException` when another instance holds the processor lease — a
+  superseded instance must stop, not merely learn that one write did not land — and
+  `IFirestoreCdcStateStore` throws `FirestoreStalePositionException` on its monotonic refusal, because
+  that exception names both positions and an enum value cannot. The `ICdcStateStore` overload
+  translates them into `Contended` and `RefusedAsStale`, so a consumer holding only the shared
+  contract needs neither provider package to handle a declined checkpoint. Both cases unwind before
+  any advance, so neither is read as durable; what is uneven is only how a caller learns of them.
+
+- **Releasing a source's retention is a second durable fact, and only PostgreSQL's is driven by this
+  framework.** `Excalibur.Cdc.Postgres` acknowledges the replication slot, which lets the server
+  discard write-ahead log; it now does so only on an outcome that establishes the stored checkpoint
+  covers the position being released (`Advanced`, or `RefusedAsStale`, which means something at or
+  beyond it is already stored). On `Contended` or `Unknown` it retains the log, leaves its published
+  position where it was, logs a warning, and the changes are redelivered. Every other provider's
+  retention moves on that provider's own clock — a trim horizon, a feed TTL, an oplog window — which
+  this framework does not drive and cannot hold back; a change aged out there is gone whatever this
+  package does, and how long a stopped or lagging stream is survivable is stated in that provider's
+  document.
+
 - **No mutual exclusion between processors is provided here.** Whether two processors with the same
   name are safe is a property of the provider's checkpoint store; see each provider's document.
 - **The back-off has no jitter.** Several hosts failing in step retry in step.

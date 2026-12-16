@@ -333,7 +333,7 @@ public sealed class EventSourcedRepositoryDepthShould
 
 	// Test types
 	[SuppressMessage("Design", "CA1034:Nested types should not be visible", Justification = "Test helper")]
-	[MessageName("TestRepoAggregate")]
+	[StreamName("TestRepoAggregate")]
 	public sealed class TestRepoAggregate : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public TestRepoAggregate() { }

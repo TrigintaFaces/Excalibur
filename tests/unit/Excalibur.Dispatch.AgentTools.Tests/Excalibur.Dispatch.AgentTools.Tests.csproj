@@ -27,6 +27,8 @@
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.AgentTools.AspNetCore\Excalibur.Dispatch.AgentTools.AspNetCore.csproj" />
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <!-- Applied as a generator to this project's fixtures AND referenced as an assembly so the generator
          tests can drive it directly. -->
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.AgentTools.SourceGenerators\Excalibur.Dispatch.AgentTools.SourceGenerators.csproj"

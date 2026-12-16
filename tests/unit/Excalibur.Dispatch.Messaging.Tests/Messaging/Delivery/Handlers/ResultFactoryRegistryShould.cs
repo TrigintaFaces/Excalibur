@@ -18,8 +18,32 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Core)]
 [Trait("Priority", "0")]
+[Trait("Pattern", "Handler")]
 public sealed class ResultFactoryRegistryShould
 {
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void RejectNullForNonNullableValuesThroughBothFactoryFacades(bool lean)
+	{
+		ResultFactoryRegistry.RegisterFactory<int>();
+		Should.Throw<InvalidOperationException>(() => lean
+			? ResultFactoryRegistry.GetLeanFactory(typeof(int))!(null, MessageDisposition.Handled)
+			: ResultFactoryRegistry.GetFactory(typeof(int))!(null, null, null, null, MessageDisposition.Handled));
+	}
+
+	[Fact]
+	public void PreserveNullableValuesAndDispositionThroughBothFactoryFacades()
+	{
+		ResultFactoryRegistry.RegisterFactory<int?>();
+		var full = ResultFactoryRegistry.GetFactory(typeof(int?))!(null, null, null, null, MessageDisposition.ServedFromCache);
+		var lean = ResultFactoryRegistry.GetLeanFactory(typeof(int?))!(null, MessageDisposition.ServedFromCache);
+		full.ShouldBeAssignableTo<IMessageResult<int?>>().ReturnValue.ShouldBeNull();
+		lean.ShouldBeAssignableTo<IMessageResult<int?>>().ReturnValue.ShouldBeNull();
+		full.Disposition.ShouldBe(MessageDisposition.ServedFromCache);
+		lean.Disposition.ShouldBe(MessageDisposition.ServedFromCache);
+	}
+
 	#region RegisterFactory Tests
 
 	[Fact]

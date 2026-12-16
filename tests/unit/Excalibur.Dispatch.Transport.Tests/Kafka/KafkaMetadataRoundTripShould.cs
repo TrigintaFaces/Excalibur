@@ -112,7 +112,7 @@ public sealed class KafkaMetadataRoundTripShould : IAsyncDisposable
         received.Count.ShouldBe(1);
         var msg = received[0];
 
-        msg.Id.ShouldBe(messageId);
+        msg.DeliveryId.ShouldBe(messageId);
         msg.CorrelationId.ShouldBe("corr-999");
         msg.MessageType.ShouldBe("OrderShipped");
         msg.ContentType.ShouldBe("application/json");
@@ -144,18 +144,18 @@ public sealed class KafkaMetadataRoundTripShould : IAsyncDisposable
         // The fallback is the receipt handle, which is distinct per record. Asserted as the PROPERTY
         // rather than as the literal, so a change of handle format does not redden this arm while a
         // regression to the key does.
-        msg.Id.ShouldNotBe(
+        msg.DeliveryId.ShouldNotBe(
             "key-no-headers",
             "the Id must never be the partition key. Two distinct messages sharing a key would then "
             + "carry the same identifier, which is what this property promises cannot happen.");
-        msg.Id.ShouldNotBeNullOrEmpty(
+        msg.DeliveryId.ShouldNotBeNullOrEmpty(
             "a message with no header still needs an identifier, or a consumer correlating a log line "
             + "to a delivery has nothing to correlate on.");
         // The fallback is expected to derive from the record's own position, which names the topic. If
         // this stops holding, the fallback changed and the new one owes its own injectivity argument.
         // No custom message: Shouldly's ShouldStartWith takes a Case as its second argument, not a
         // string, so passing one binds the wrong overload and fails to compile.
-        msg.Id.ShouldStartWith("round-trip-topic");
+        msg.DeliveryId.ShouldStartWith("round-trip-topic");
         msg.CorrelationId.ShouldBeNull();
         msg.ContentType.ShouldBeNull();
         msg.MessageType.ShouldBeNull();

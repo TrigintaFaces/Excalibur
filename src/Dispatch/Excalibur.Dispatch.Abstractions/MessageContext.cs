@@ -175,12 +175,12 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	/// </value>
 	/// <remarks>
 	/// <para>
-	/// Deliberately <see langword="internal" />, and the distinction it carries is load-bearing rather
-	/// than cosmetic. <see cref="MessageId" /> mints a fresh GUID in its own getter when nobody assigned
-	/// one, which is correct for logging and correlation and WRONG for a deduplication key: a minted value
-	/// describes this delivery, so a redelivery of the same message produces a different one. The string
-	/// alone cannot separate "a producer told us what this message is" from "this context invented a value
-	/// a microsecond ago", and those are opposite facts.
+	/// The distinction this carries is load-bearing rather than cosmetic. <see cref="MessageId" /> mints a
+	/// fresh GUID in its own getter when nobody assigned one, which is correct for logging and correlation
+	/// and WRONG for a deduplication key: a minted value describes this delivery, so a redelivery of the
+	/// same message produces a different one. The string alone cannot separate "a producer told us what
+	/// this message is" from "this context invented a value a microsecond ago", and those are opposite
+	/// facts.
 	/// </para>
 	/// <para>
 	/// Note what this does NOT establish: an assigned value is not necessarily a message identity either.
@@ -189,7 +189,7 @@ public class MessageContext(IDispatchMessage message, IServiceProvider requestSe
 	/// entirely, and use this bit only to reject a minted one.
 	/// </para>
 	/// </remarks>
-	internal bool MessageIdWasAssigned => _messageIdWasExplicitlySet;
+	public bool MessageIdWasAssigned => _messageIdWasExplicitlySet;
 
 	/// <inheritdoc />
 	/// <remarks>

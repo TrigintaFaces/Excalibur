@@ -161,6 +161,23 @@ only two seams, and they are the ones the Excalibur handler itself uses.
 | `FormatDiagnosticStack(Exception)` | Development only | change how the exception is rendered into the `stack` member |
 
 ```csharp
+using Excalibur.Dispatch.Hosting.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddExceptionHandler<MyExceptionHandler>();
+builder.Services.AddDispatchExceptionHandler();
+
+public sealed class MyLibraryValidationException(string field, string error) : Exception(error)
+{
+    public IDictionary<string, string[]> ToDictionary() =>
+        new Dictionary<string, string[]> { [field] = [Message] };
+}
+
 public sealed class MyExceptionHandler : GlobalExceptionHandler
 {
     public MyExceptionHandler(IHostEnvironment environment,
@@ -175,10 +192,12 @@ public sealed class MyExceptionHandler : GlobalExceptionHandler
     }
 }
 
-// Replace the registered handler with your subclass.
-builder.Services.AddDispatchExceptionHandler();
-builder.Services.AddSingleton<IExceptionHandler, MyExceptionHandler>();
+// Register your subclass before the framework fallback.
 ```
+
+Handlers run in registration order until one returns `true`. Register the custom handler first;
+appending it after the framework handler leaves it unreachable because the framework handler handles
+every exception. Enable both registrations with `app.UseExceptionHandler()`.
 
 :::danger `GetValidationErrors` output reaches production responses unsanitized
 The `errors` member is written whenever this method returns anything, in **every** environment — it is

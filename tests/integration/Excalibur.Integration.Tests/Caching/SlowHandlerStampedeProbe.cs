@@ -75,7 +75,6 @@ public sealed class SlowHandlerStampedeProbe
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(SlowHandlerStampedeProbe).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>

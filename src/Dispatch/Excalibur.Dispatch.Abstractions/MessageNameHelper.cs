@@ -19,6 +19,7 @@ public static class MessageNameHelper
 {
 	private static readonly ConcurrentDictionary<Type, string?> DeclaredNames = new();
 	private static readonly ConcurrentDictionary<Type, string[]> DeclaredAliases = new();
+	private static readonly ConcurrentDictionary<Type, string> DeduplicationNames = new();
 
 	/// <summary>
 	/// Gets the stable name <paramref name="type"/> declares.
@@ -86,13 +87,53 @@ public static class MessageNameHelper
 	}
 
 	/// <summary>
+	/// Gets the name used as the second term of a deduplication key for <paramref name="type"/>: the name
+	/// it declares, or a separable fallback when it declares none.
+	/// </summary>
+	/// <param name="type">The message type.</param>
+	/// <returns>A name that is equal for one type and never equal for two.</returns>
+	/// <exception cref="ArgumentNullException"><paramref name="type"/> is <see langword="null"/>.</exception>
+	/// <remarks>
+	/// <para>
+	/// This exists so the derivation has ONE definition. A deduplication key's terms must agree across
+	/// every component that composes or reads one — the stage that writes the entry, the drain that
+	/// re-presents it, and any reader that looks an entry up — and each of those is a separate place the
+	/// rule could drift. Two spellings of this rule means an entry written under one is unreachable under
+	/// the other, which reads as "no entry" rather than as an error.
+	/// </para>
+	/// <para>
+	/// Unlike <see cref="GetName(Type)"/> this never throws for an undeclared type, because a message
+	/// that declares no name must still be deduplicated: refusing it would trade a weaker guarantee the
+	/// consumer can see for a dropped message nobody can see. Such a type's key is stable only while its
+	/// namespace, name and assembly are unchanged, which is why declaring a name is a documented
+	/// obligation for any message a consumer deduplicates.
+	/// </para>
+	/// <para>
+	/// <b>The fallback is separable by construction, and that is load-bearing rather than tidy.</b> A
+	/// declared name may contain dots, so it can be spelled exactly like another type's fully-qualified
+	/// name; under a bare <see cref="Type.FullName"/> fallback those two types would render one key and
+	/// the second message would be dropped as a duplicate it is not. Appending the assembly after
+	/// <c>", "</c> makes that inexpressible, because the accepted shape of a declared name admits neither
+	/// a comma nor a space — so the two regimes are disjoint sets rather than merely unlikely to clash.
+	/// </para>
+	/// </remarks>
+	public static string GetDeduplicationName(Type type)
+	{
+		ArgumentNullException.ThrowIfNull(type);
+
+		// Cached because the fallback allocates: Assembly.GetName() builds a fresh AssemblyName on every
+		// call, and this sits on the per-message path.
+		return DeduplicationNames.GetOrAdd(type, static t =>
+			GetDeclaredName(t) ?? $"{t.FullName ?? t.Name}, {t.Assembly.GetName().Name}");
+	}
+
+	/// <summary>
 	/// Gets the names <paramref name="type"/> declares it was previously known by.
 	/// </summary>
 	/// <param name="type">The message type.</param>
 	/// <returns>The declared aliases; empty if it declares none.</returns>
 	internal static IReadOnlyList<string> GetDeclaredAliases(Type type) =>
 		DeclaredAliases.GetOrAdd(type, static t =>
-			t.GetCustomAttributes<MessageNameAliasAttribute>(inherit: false)
-				.Select(static a => a.Name)
-				.ToArray());
+			[.. t.GetCustomAttributes<MessageNameAliasAttribute>(inherit: false)
+				.Select(static a => a.Name)]);
 }

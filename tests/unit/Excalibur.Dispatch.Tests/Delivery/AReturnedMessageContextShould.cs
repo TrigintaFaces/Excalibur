@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.Tests.Helpers;
+
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Messaging;
 
@@ -189,6 +191,7 @@ public sealed class AReturnedMessageContextShould
 		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton<Kept>();
 		_ = services.AddActionHandler<Capture, CaptureHandler>();
+		HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<Capture>));
 		return services.BuildServiceProvider();
 	}
 

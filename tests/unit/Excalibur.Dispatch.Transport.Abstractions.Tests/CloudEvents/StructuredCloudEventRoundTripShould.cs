@@ -66,7 +66,7 @@ public sealed class StructuredCloudEventRoundTripShould
             """;
         var received = new TransportReceivedMessage
         {
-            Id = "independent-broker-envelope",
+            DeliveryId = "independent-broker-envelope",
             ContentType = "application/cloudevents+json",
             Body = Encoding.UTF8.GetBytes(wire),
         };
@@ -95,7 +95,7 @@ public sealed class StructuredCloudEventRoundTripShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "ordinary-broker-envelope",
+            DeliveryId = "ordinary-broker-envelope",
             ContentType = "text/plain",
             Body = Encoding.UTF8.GetBytes("ordinary"),
         };
@@ -141,7 +141,7 @@ public sealed class StructuredCloudEventRoundTripShould
             + name + "\":" + jsonValue + "}";
         var malformed = new TransportReceivedMessage
         {
-            Id = "original-malformed-receipt",
+            DeliveryId = "original-malformed-receipt",
             ContentType = "application/cloudevents+json",
             Body = Encoding.UTF8.GetBytes(body),
         };
@@ -222,7 +222,7 @@ public sealed class StructuredCloudEventRoundTripShould
         var settlement = new object();
         var received = new TransportReceivedMessage
         {
-            Id = "distinct-broker-envelope",
+            DeliveryId = "distinct-broker-envelope",
             Body = body,
             ContentType = encoded.ContentType,
             Properties = new Dictionary<string, object>(StringComparer.Ordinal) { ["applicationkey"] = "unchanged" },
@@ -233,7 +233,7 @@ public sealed class StructuredCloudEventRoundTripShould
         var returned = (await receiver.ReceiveAsync(1, CancellationToken.None)).ShouldHaveSingleItem();
 
         returned.ShouldBeSameAs(received);
-        returned.Id.ShouldBe("distinct-broker-envelope");
+        returned.DeliveryId.ShouldBe("distinct-broker-envelope");
         returned.Body.Span.SequenceEqual(body).ShouldBeTrue();
         returned.ContentType.ShouldBe(encoded.ContentType);
         returned.Properties["applicationkey"].ShouldBe("unchanged");

@@ -161,23 +161,34 @@ await _provider.BatchReplaceAsync(
 ### Change Feed (DynamoDB Streams)
 
 ```csharp
-var subscription = await _provider.CreateChangeFeedSubscriptionAsync<Order>(
-    "Orders",
-    new ChangeFeedOptions
-    {
-        StartPosition = ChangeFeedStartPosition.Beginning,
-        MaxBatchSize = 100
-    });
+using Excalibur.Data.CloudNative;
 
-await foreach (var change in subscription.ReadChangesAsync(cancellationToken))
+public static class OrderChanges
 {
-    Console.WriteLine($"{change.EventType}: {change.DocumentId}");
-
-    if (change.Document != null)
+    public static async Task SubscribeAsync(ICloudNativePersistenceChangeFeed provider, CancellationToken ct)
     {
-        // Process the changed document
+        var subscription = await provider.CreateChangeFeedSubscriptionAsync<Order>(
+            "Orders",
+            new ChangeFeedOptions
+            {
+                Position = ChangeFeedPosition.Beginning,
+                MaxBatchSize = 100
+            }, ct);
+        await subscription.StartAsync(ct);
+
+        await foreach (var change in subscription.ReadChangesAsync(ct))
+        {
+            Console.WriteLine($"{change.EventType}: {change.DocumentId}");
+
+            if (change.Document != null)
+            {
+                // Process the changed document
+            }
+        }
     }
 }
+
+public sealed record Order(string Id);
 ```
 
 > **Note**: DynamoDB Streams must be enabled on the table for change feed to work.

@@ -15,6 +15,8 @@ internal abstract class DispatchBehaviorRegistration
 {
 	/// <summary> Gets the action type the behaviour applies to. </summary>
 	internal abstract Type MessageType { get; }
+
+	internal abstract HandlerSlot WrapSlot(HandlerSlot slot, LocalMessageBus bus, IServiceProvider services);
 }
 
 /// <summary>
@@ -27,6 +29,11 @@ internal abstract class DispatchBehaviorRegistration<TMessage, TResponse> : Disp
 {
 	/// <inheritdoc />
 	internal sealed override Type MessageType => typeof(TMessage);
+
+	internal sealed override HandlerSlot WrapSlot(HandlerSlot slot, LocalMessageBus bus, IServiceProvider services) =>
+		slot is HandlerSlot<TResponse> typed
+			? new HandlerSlot<TResponse>(Wrap(typed.Invoke, bus, services), hasBehaviors: true)
+			: throw new InvalidOperationException($"The behavior for {typeof(TMessage).FullName} requires response {typeof(TResponse).FullName}.");
 
 	/// <summary>
 	/// Returns an invoker that runs the behaviour around <paramref name="next" />. Called once per container.
@@ -57,15 +64,43 @@ internal sealed class DispatchBehaviorRegistration<TMessage, TResponse, TBehavio
 		LocalMessageBus bus,
 		IServiceProvider services)
 	{
-		var behavior = services.GetRequiredService<TBehavior>();
+		// Slot construction is metadata-only; first activation occurs after a dispatch captures its record.
+		var behavior = new BehaviorResolver(services);
 
-		// Both delegates are built once here, so a dispatch through the behaviour allocates nothing for the chain.
-		DispatchActionDelegate<TMessage, TResponse> nextStep = (message, context, cancellationToken) =>
-			next(bus, message, context, context, cancellationToken);
-		return (_, action, context, handlerContext, cancellationToken) => behavior.HandleAsync(
-			(TMessage)action,
-			context ?? handlerContext,
-			nextStep,
-			cancellationToken);
+		// The public continuation has no registration argument. Bind this dispatch's snapshot, not a
+		// pending ValueTask: short circuits do no work, and each next call starts a fresh invocation.
+		return (_, registration, action, context, handlerContext, cancellationToken) =>
+		{
+			DispatchActionDelegate<TMessage, TResponse> nextStep = (message, nextContext, token) =>
+				next(bus, registration, message, nextContext, nextContext, token);
+			return behavior.Get().HandleAsync((TMessage)action, context ?? handlerContext, nextStep, cancellationToken);
+		};
+	}
+
+	// Cache only successful resolution. A transient factory failure must not poison this slot.
+	private sealed class BehaviorResolver(IServiceProvider services)
+	{
+		private readonly Lock _gate = new();
+		private TBehavior? _resolved;
+
+		internal TBehavior Get()
+		{
+			var resolved = Volatile.Read(ref _resolved);
+			if (resolved is not null)
+			{
+				return resolved;
+			}
+
+			lock (_gate)
+			{
+				resolved = _resolved;
+				if (resolved is null)
+				{
+					resolved = services.GetRequiredService<TBehavior>();
+					Volatile.Write(ref _resolved, resolved);
+				}
+				return resolved;
+			}
+		}
 	}
 }

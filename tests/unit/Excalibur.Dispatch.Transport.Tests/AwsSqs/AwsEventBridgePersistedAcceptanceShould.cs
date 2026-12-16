@@ -294,6 +294,8 @@ public sealed class AwsEventBridgePersistedAcceptanceShould
 			processing.MaxRetryCount(1).PollingInterval(TimeSpan.FromMilliseconds(20)).RetryDelay(TimeSpan.FromMilliseconds(10)))));
 		services.Configure<InMemoryOutboxOptions>(options => options.FailureBackoffFloorSeconds = 1);
 		AwsPersistedOutboxObservation.Register(services);
+		HandlerInvokerRegistry.RegisterInvoker<PublishHandler, AcceptanceEvent>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
 		var provider = services.BuildServiceProvider();
 		provider.GetRequiredService<IHandlerRegistry>().Register(typeof(AcceptanceEvent), typeof(PublishHandler), expectsResponse: false);
 		return provider;

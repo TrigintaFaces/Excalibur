@@ -29,6 +29,11 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 /// </remarks>
 public sealed class MissingHandlerDiagnosticsShould
 {
+	public MissingHandlerDiagnosticsShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<BoomAction, BoomHandler>();
+	}
+
 	private sealed record OrphanAction : IDispatchAction;
 
 	private sealed record OrphanQuery : IDispatchAction<string>;
@@ -205,7 +210,7 @@ public sealed class MissingHandlerDiagnosticsShould
 		// An earlier revision of the registration check ran before this was considered and turned every such hit into a throw.
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddSingleton<IDispatchMiddleware, CacheHitMiddleware>();
 		await using var provider = services.BuildServiceProvider();
 

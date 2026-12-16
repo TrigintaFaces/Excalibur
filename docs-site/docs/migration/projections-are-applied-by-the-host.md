@@ -23,6 +23,48 @@ Elasticsearch, no separate projection processor, checkpoint registration, or sub
 needed. SQL checkpoint tables still need deployment through the provider migrations. For a non-default
 SQL schema, deploy the checkpoint tables in that same schema; the shipped script defaults to `dbo`.
 
+## If you moved to Async because Inline was gone, you can move back
+
+If you are on a build where `Inline()` was unavailable and you worked around it — converting
+projections to `Async()` and draining them by hand at each write endpoint — that work is no longer
+needed. `Inline()` is available again with the ordered, durable behaviour described below, so the
+hand-written drains can go. There is nothing to migrate if you are happy with `Async()`; see
+[Keep Async when it fits](#keep-async-when-it-fits).
+
+## Inline refuses to compose if its prerequisites are missing
+
+Inline is not a mode you can half-configure. The host refuses to start, rather than running and
+reporting a read model that can never catch up, in two cases:
+
+- **No ordered processor.** A save waits for the ordered processor to reach the position it just
+  committed. Without one, every save would commit its events and then report its read model behind
+  — permanently, since nothing would advance it.
+- **No durable checkpoint store.** The Inline cursor is what lets a completed fold survive a
+  restart. Without it a save cannot record what it applied, so a restart cannot tell applied work
+  from unapplied.
+
+Both are reported at startup with the missing registration named, so a composition that would have
+been silently useless fails while it is still cheap to fix. If you see one of these after enabling
+Inline, the fix is the registration it names, not a change to your projections.
+
+## Dispose the host asynchronously
+
+Inline registers a coordinator that implements `IAsyncDisposable` and not `IDisposable`, because
+shutting it down waits on work in flight. A container holding an async-only disposable throws if
+you tear it down synchronously, so dispose the provider the async way:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+await using var provider = services.BuildServiceProvider();
+```
+
+A generic host does this for you — `IHost.StopAsync` and `await host.RunAsync()` already dispose
+asynchronously — so this only bites code that builds and disposes a `ServiceProvider` itself, which
+is most often a test fixture or a console entry point. `provider.Dispose()` on such a provider
+throws rather than skipping the cleanup, so it will be obvious rather than quiet.
+
 ## What changed underneath
 
 The old Inline path applied only the locally saved events with no global position. Concurrent saves

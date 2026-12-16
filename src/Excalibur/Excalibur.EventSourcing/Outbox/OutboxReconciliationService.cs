@@ -39,7 +39,11 @@ namespace Excalibur.EventSourcing.Outbox;
 /// <list type="number">
 /// <item><description>
 /// <c>Conflict</c> COUNTS AS ACCEPTED. The receipt and the message row are inserted in one
-/// conditional write, so a receipt existing means this message was accepted. Only
+/// <b>Serializable transaction</b>, the receipt written second; they share a commit, so a receipt
+/// existing means this message was accepted. (This read "one conditional write" until the
+/// distinction was found to matter: a receipt can never be durable without its row, but the row
+/// CAN outlive the receipt, because receipt cleanup is expiry-driven while an unsent row is never
+/// purged. A row without a receipt is therefore a reachable state, and it is not handled here.) Only
 /// <c>AdmissionExpired</c> and <c>Unknown</c> are refusals. This is also why the reconciler need not
 /// reproduce the repository's submission identity at all.
 /// </description></item>
@@ -248,8 +252,13 @@ internal sealed partial class OutboxReconciliationService : BackgroundService
 		var result = await prepared.StageAsync(cancellationToken).ConfigureAwait(false);
 
 		// Conflict is ACCEPTED: a receipt exists, and the receipt and the row are written in one
-		// conditional write, so the message is there. Only a refusal throws -- which halts the walk and
-		// leaves the checkpoint at the last accepted event.
+		// Serializable transaction, so the message is there. Only a refusal throws -- which halts the walk
+		// and leaves the checkpoint at the last accepted event.
+		//
+		// KNOWN GAP, do not read the halt as safe in every case: a row whose receipt has been deleted by
+		// expiry cleanup -- which an unsent row outlives, because only a SENT row is ever purged -- makes
+		// this insert hit the primary key and answer Unknown. Unknown is a refusal, so the walk halts
+		// here forever and the checkpoint never advances past this event, blocking every later one.
 		if (result is not (OutboxStageResult.Staged or OutboxStageResult.AlreadyStaged or OutboxStageResult.Conflict))
 		{
 			throw new InvalidOperationException(

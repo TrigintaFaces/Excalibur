@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>false</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- This is a success probe; inherited diagnostic-probe exemptions must not apply. -->
+    <WarningsNotAsErrors></WarningsNotAsErrors>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <UseSharedCompilation>false</UseSharedCompilation>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.Abstractions/Excalibur.Dispatch.Abstractions.csproj" />
+    <!-- Compile the production readers themselves; the probe does not implement a second parser. -->
+    <Compile Include="../../../src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxMetadataJson.cs" Link="Production/SqlServerInboxMetadataJson.cs" />
+    <Compile Include="../../../src/Excalibur/Excalibur.Inbox.SqlServer/SqlServerInboxJsonContext.cs" Link="Production/SqlServerInboxJsonContext.cs" />
+    <Compile Include="../../../src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxMetadataJson.cs" Link="Production/OracleInboxMetadataJson.cs" />
+    <Compile Include="../../../src/Excalibur/Excalibur.Inbox.Oracle/OracleInboxJsonContext.cs" Link="Production/OracleInboxJsonContext.cs" />
+    <Compile Include="../../../src/Excalibur/Excalibur.Inbox.Postgres/PostgresInboxMetadataJson.cs" Link="Production/PostgresInboxMetadataJson.cs" />
+  </ItemGroup>
+</Project>

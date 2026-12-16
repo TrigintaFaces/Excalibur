@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Delivery.Registry;
 using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Serialization;
@@ -49,6 +50,7 @@ public sealed partial class TransportInboundPumpShould
 	public async Task Acknowledge_a_received_event_that_a_handler_is_registered_for()
 	{
 		MessageTypeRegistry.RegisterType<OrderNoted>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<OrderNoted, OrderNotedHandler>();
 		await using var host = await PumpHost.StartAsync(
 			configure: static s => _ = s.AddScoped<IEventHandler<OrderNoted>, OrderNotedHandler>());
 		host.Receiver.Enqueue(host.Message(new OrderNoted("o-21"), id: "m-21"));
@@ -107,6 +109,7 @@ public sealed partial class TransportInboundPumpShould
 		MessageTypeRegistry.RegisterType<OrderNoted>();
 		await using var host = await PumpHost.StartAsync(configure: static s =>
 		{
+			PrecompiledDirectDispatchRegistry.RegisterEventHandler<OrderNoted, OrderNotedHandler>();
 			_ = s.AddScoped<IEventHandler<OrderNoted>, OrderNotedHandler>();
 			_ = s.AddDispatch(static d => _ = d.UseInbox());
 		});
@@ -184,7 +187,14 @@ public sealed partial class TransportInboundPumpShould
 		// The inbox has already recorded one failed attempt, from a previous process or consumer. The pump's
 		// own count would be 1 on this delivery and requeue it; the durable count says this is attempt 2.
 		var store = A.Fake<IInboxStore>();
-		A.CallTo(() => store.GetEntryAsync("m-10", typeof(PlaceOrder).FullName!, A<CancellationToken>._))
+		// Keyed through the SHARED deduplication-name definition, not the type's full name. The pump's probe
+		// derived that name locally and the inbox had moved on, so the lookup missed every entry and the
+		// durable count silently fell back to the pump's own -- which is this arm's whole subject. Stubbing
+		// the shared function is what keeps the test and the reader from drifting apart again.
+		A.CallTo(() => store.GetEntryAsync(
+				"m-10",
+				MessageNameHelper.GetDeduplicationName(typeof(PlaceOrder)),
+				A<CancellationToken>._))
 			.Returns(new ValueTask<InboxEntry?>(new InboxEntry { MessageId = "m-10", RetryCount = 2 }));
 		await using var host = await PumpHost.StartAsync(maxAttempts: 2, failHandler: true, reportsDeliveryCount: false, inboxStore: store);
 		host.Receiver.Enqueue(host.Message(new PlaceOrder("o-10"), id: "m-10"));
@@ -198,7 +208,10 @@ public sealed partial class TransportInboundPumpShould
 	public async Task Requeue_below_the_limit_counted_by_the_inbox_store()
 	{
 		var store = A.Fake<IInboxStore>();
-		A.CallTo(() => store.GetEntryAsync("m-11", typeof(PlaceOrder).FullName!, A<CancellationToken>._))
+		A.CallTo(() => store.GetEntryAsync(
+				"m-11",
+				MessageNameHelper.GetDeduplicationName(typeof(PlaceOrder)),
+				A<CancellationToken>._))
 			.Returns(new ValueTask<InboxEntry?>(new InboxEntry { MessageId = "m-11", RetryCount = 1 }));
 		await using var host = await PumpHost.StartAsync(maxAttempts: 3, failHandler: true, reportsDeliveryCount: false, inboxStore: store);
 		host.Receiver.Enqueue(host.Message(new PlaceOrder("o-11"), id: "m-11"));
@@ -772,6 +785,7 @@ public sealed partial class TransportInboundPumpShould
 			var services = new ServiceCollection();
 			_ = services.AddLogging();
 			_ = services.AddSingleton(host._probe);
+			PrecompiledDirectDispatchRegistry.RegisterActionHandler<PlaceOrder, PlaceOrderHandler>();
 			_ = services.AddScoped<IActionHandler<PlaceOrder>, PlaceOrderHandler>();
 			configure?.Invoke(services);
 			_ = services.AddDispatch(_ => { });
@@ -863,7 +877,7 @@ public sealed partial class TransportInboundPumpShould
 
 			return new TransportReceivedMessage
 			{
-				Id = id,
+				DeliveryId = id,
 				MessageId = id,
 				Body = body,
 				MessageType = MessageNameHelper.GetDeclaredName(order.GetType()),
@@ -973,7 +987,7 @@ public sealed partial class TransportInboundPumpShould
 
 		public Task RejectAsync(TransportReceivedMessage message, string? reason, bool requeue, CancellationToken cancellationToken)
 		{
-			_reasons[message.Id] = reason;
+			_reasons[message.DeliveryId] = reason;
 			return Record(message, requeue ? "requeue" : "dead-letter");
 		}
 
@@ -992,7 +1006,7 @@ public sealed partial class TransportInboundPumpShould
 		private Task Record(TransportReceivedMessage message, string outcome)
 		{
 			_ = Interlocked.Decrement(ref _unsettled);
-			_outcomes.AddOrUpdate(message.Id, _ => [outcome], (_, list) =>
+			_outcomes.AddOrUpdate(message.DeliveryId, _ => [outcome], (_, list) =>
 			{
 				lock (list)
 				{

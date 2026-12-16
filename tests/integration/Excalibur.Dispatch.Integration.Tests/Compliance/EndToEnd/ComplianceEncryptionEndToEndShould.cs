@@ -500,6 +500,9 @@ public sealed class ComplianceEncryptionEndToEndShould : IAsyncLifetime, IDispos
                     AuthTag VARBINARY(64) NOT NULL,
                     MasterKeyId NVARCHAR(256) NOT NULL,
                     MasterKeyVersion INT NOT NULL,
+                    WrappedKeyBlob VARBINARY(MAX) NULL,
+                    WrappingKeyId NVARCHAR(256) NULL,
+                    WrappingAlgorithm NVARCHAR(128) NULL,
                     State INT NOT NULL,
                     EscrowedAt DATETIMEOFFSET NOT NULL,
                     ExpiresAt DATETIMEOFFSET NULL,
@@ -545,6 +548,9 @@ public sealed class ComplianceEncryptionEndToEndShould : IAsyncLifetime, IDispos
                     OuterAlgorithm INT NOT NULL,
                     OuterMasterKeyId NVARCHAR(256) NOT NULL,
                     OuterMasterKeyVersion INT NOT NULL,
+                    OuterWrappedKeyBlob VARBINARY(MAX) NULL,
+                    OuterWrappingKeyId NVARCHAR(256) NULL,
+                    OuterWrappingAlgorithm NVARCHAR(128) NULL,
                     WrapVersion INT NOT NULL,
                     CONSTRAINT PK_KeyEscrowWrap_E2E PRIMARY KEY (EscrowId, BatchId)
                 )

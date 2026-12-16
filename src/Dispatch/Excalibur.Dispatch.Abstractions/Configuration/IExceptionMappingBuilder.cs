@@ -27,6 +27,25 @@ namespace Excalibur.Dispatch.Configuration;
 /// });
 /// </code>
 /// </para>
+/// <para>
+/// WHAT YOUR MAPPER RETURNS IS SENT TO THE CALLER. Every mapper here receives the exception and decides
+/// what the caller sees, so the mapper is a disclosure boundary — the one place in this pipeline where an
+/// internal detail can become part of a response body. Note that the example above takes <c>ex</c> and
+/// deliberately ignores it; that is the point of it, not an oversight.
+/// </para>
+/// <para>
+/// So do not write <c>ex => MessageProblemDetails.InternalError(ex.Message)</c>, or put the exception's
+/// message, type name, stack trace or <c>ToString()</c> into any problem-details <c>Detail</c>. An
+/// exception message routinely carries a connection string fragment, a file-system path, a SQL statement,
+/// a key identifier or a configuration key. Map to a fixed string per exception type, and keep the real
+/// reason where it belongs: the mapping middleware already logs the mapped exception itself, at warning
+/// level, alongside the status code and error type your mapper chose — so discarding it here costs your
+/// diagnostics nothing.
+/// </para>
+/// <para>
+/// A mapper that needs to vary its response should vary the <c>Status</c> and <c>Type</c>, which are
+/// classifications you chose, rather than the <c>Detail</c>, which is free text from the throw site.
+/// </para>
 /// </remarks>
 public interface IExceptionMappingBuilder
 {

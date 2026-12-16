@@ -118,11 +118,15 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		ArgumentNullException.ThrowIfNull(payload);
 		ArgumentNullException.ThrowIfNull(metadata);
 
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		using var activity = InboxActivitySource.StartCreateEntryActivity(messageId, handlerType);
 
-		var entry = new InboxEntry(messageId, handlerType, messageType, payload, metadata);
+		var entry = new InboxEntry(messageId, handlerType, messageType, payload, metadata)
+		{
+			TenantId = tenant.TenantId,
+		};
 		var doc = ToDocument(entry);
-		var docId = GetDocumentId(messageId, handlerType);
 
 		var response = await CreateDocumentAsync(docId, doc, cancellationToken).ConfigureAwait(false);
 
@@ -172,6 +176,7 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			}
 
 			existing.Status = (int)InboxStatus.Processed;
+			existing.RecoveryDisposition = (int)InboxRecoveryDisposition.None;
 			existing.ProcessedAt = DateTimeOffset.UtcNow;
 
 			if (await TryWriteIfUnchangedAsync(docId, existing, get, cancellationToken).ConfigureAwait(false))
@@ -219,6 +224,7 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			}
 
 			existing.Status = (int)InboxStatus.Processing;
+			existing.RecoveryDisposition = (int)InboxRecoveryDisposition.None;
 			existing.LastAttemptAt = DateTimeOffset.UtcNow;
 
 			if (await TryWriteIfUnchangedAsync(docId, existing, get, cancellationToken).ConfigureAwait(false))
@@ -237,6 +243,8 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		var doc = new ElasticsearchInboxDocument
 		{
 			MessageId = messageId,
@@ -245,9 +253,8 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			Status = (int)InboxStatus.Processed,
 			ProcessedAt = DateTimeOffset.UtcNow,
 			ReceivedAt = DateTimeOffset.UtcNow,
+			TenantId = tenant.TenantId,
 		};
-
-		var docId = GetDocumentId(messageId, handlerType);
 
 		var response = await CreateDocumentAsync(docId, doc, cancellationToken).ConfigureAwait(false);
 
@@ -274,6 +281,8 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		// Atomic first-writer-wins claim into the NON-TERMINAL Processing state via OpType.Create: the create
 		// fails with a 409 conflict on an existing doc (already claimed/processed) => not claimed. Finalized via
 		// MarkProcessedAsync, removed via ReleaseAsync.
@@ -284,9 +293,8 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			MessageType = "Unknown",
 			Status = (int)InboxStatus.Processing,
 			ReceivedAt = DateTimeOffset.UtcNow,
+			TenantId = tenant.TenantId,
 		};
-
-		var docId = GetDocumentId(messageId, handlerType);
 
 		var response = await CreateDocumentAsync(docId, doc, cancellationToken).ConfigureAwait(false);
 
@@ -396,13 +404,20 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		long now = System.currentTimeMillis();
 		def st = ctx._source.status;
 		def exp = ctx._source.leaseExpiresAt;
-		if (!(st == params.received || st == params.failed || (st == params.processing && exp != null && exp < now))) {
+		if (!((!params.retry && st == params.received) || st == params.failed || (st == params.processing && exp != null && exp < now))) {
+			ctx.op = 'noop'; return;
+		}
+		if (params.recovery && ctx._source.recoveryDisposition != null && ctx._source.recoveryDisposition != 0) {
+			ctx.op = 'noop'; return;
+		}
+		if (params.retry && (ctx._source.retryCount == null || (params.maxAttempts != null && ctx._source.retryCount >= params.maxAttempts)
+			|| (ctx._source.lastAttemptAt != null && !ZonedDateTime.parse(ctx._source.lastAttemptAt).toInstant().isBefore(Instant.parse(params.lastAttemptBefore))))) {
 			ctx.op = 'noop'; return;
 		}
 		ctx._source.status = params.processing;
+		ctx._source.recoveryDisposition = 0;
 		ctx._source.leaseExpiresAt = now + params.leaseMs;
 		ctx._source.leaseToken = params.token;
-		ctx._source.tenantId = params.tenant;
 		""";
 
 	// A failure applies only while the document is Processing under the caller's exact term. A completion is
@@ -411,7 +426,8 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 	// nothing to match.
 	private const string LeaseFinalizeScript = """
 		if (ctx._source.status == params.processed
-			|| (!params.complete && (ctx._source.status != params.processing || ctx._source.leaseToken != params.token))) {
+			|| (!params.complete && (ctx._source.status != params.processing || ctx._source.leaseToken != params.token
+				|| (params.expectedRetryCount != null && ctx._source.retryCount != params.expectedRetryCount)))) {
 			ctx.op = 'noop'; return;
 		}
 		if (params.complete) {
@@ -427,6 +443,7 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		}
 		ctx._source.remove('leaseToken');
 		ctx._source.remove('leaseExpiresAt');
+		ctx._source.recoveryDisposition = 0;
 		""";
 
 	/// <inheritdoc/>
@@ -446,16 +463,41 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		string messageId,
 		string handlerType,
 		TimeSpan leaseDuration,
+		CancellationToken cancellationToken) =>
+		(await AcquireLeaseAsync(messageId, handlerType, leaseDuration, null, default, cancellationToken).ConfigureAwait(false))?.Token;
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
 		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
+		return AcquireLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken);
+	}
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken,
+		bool recoveryOnly = false)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+
+		var tenant = CurrentTenantPartition;
+		var docId = ComposeDocumentId(tenant.TenantId, messageId, handlerType);
 		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 
 		var token = Guid.NewGuid().ToString("N");
-		var docId = GetDocumentId(messageId, handlerType);
-		var tenant = CurrentTenantPartition.TenantId;
 		var leaseMs = (long)leaseDuration.TotalMilliseconds;
 		var upsert = new ElasticsearchInboxDocument
 		{
@@ -464,6 +506,7 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			MessageType = "Unknown",
 			Status = (int)InboxStatus.Received,
 			ReceivedAt = DateTimeOffset.UtcNow,
+			TenantId = tenant.TenantId,
 		};
 
 		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
@@ -480,10 +523,24 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 					parameters.WriteNumber("failed", (int)InboxStatus.Failed);
 					parameters.WriteNumber("leaseMs", leaseMs);
 					parameters.WriteString("token", token);
-					parameters.WriteString("tenant", tenant);
+					parameters.WriteBoolean("retry", maxAttempts.HasValue || recoveryOnly);
+					parameters.WriteBoolean("recovery", recoveryOnly);
+					if (maxAttempts.HasValue)
+					{
+						parameters.WriteNumber("maxAttempts", maxAttempts.Value);
+					}
+					else
+					{
+						parameters.WriteNull("maxAttempts");
+					}
+
+					if (maxAttempts.HasValue || recoveryOnly)
+					{
+						parameters.WriteString("lastAttemptBefore", lastAttemptBefore.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+					}
 				},
-				upsert,
-				RefreshQuery,
+				maxAttempts.HasValue || recoveryOnly ? null : upsert,
+				maxAttempts.HasValue || recoveryOnly ? RefreshQuery + "&_source_includes=retryCount" : RefreshQuery,
 				cancellationToken).ConfigureAwait(false);
 
 			if (response.Success)
@@ -491,10 +548,18 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 				if (response.Result is "created" or "updated")
 				{
 					LogTryClaimSuccess(messageId, handlerType);
-					return new LeaseToken(token);
+					var retryCount = maxAttempts.HasValue || recoveryOnly
+						? response.RetryCount ?? throw new InvalidOperationException("Elasticsearch granted a retry lease without its retry count.")
+						: 0;
+					return new InboxRetryLease(new LeaseToken(token), retryCount);
 				}
 
 				LogTryClaimDuplicate(messageId, handlerType);
+				return null;
+			}
+
+			if ((maxAttempts.HasValue || recoveryOnly) && response.StatusCode == 404)
+			{
 				return null;
 			}
 
@@ -557,16 +622,49 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 		return done;
 	}
 
+	/// <inheritdoc/>
+	public async ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+		ArgumentNullException.ThrowIfNull(errorMessage);
+		if (nextAttemptAt.HasValue)
+		{
+			throw new NotSupportedException("This inbox store does not persist per-entry retry schedules.");
+		}
+
+		var failed = await FinalizeUnderLeaseAsync(messageId, handlerType, lease.Token, complete: false,
+			errorMessage, cancellationToken, lease.RetryCount).ConfigureAwait(false);
+		if (failed)
+		{
+			LogFailedEntry(messageId, handlerType, errorMessage);
+		}
+
+		return failed;
+	}
+
 	private async Task<bool> FinalizeUnderLeaseAsync(
 		string messageId,
 		string handlerType,
 		LeaseToken lease,
 		bool complete,
 		string? error,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		int? expectedRetryCount = null)
 	{
-		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
+		if (!complete && string.IsNullOrEmpty(lease.Value))
+		{
+			return false;
+		}
+
 		var docId = GetDocumentId(messageId, handlerType);
+		await EnsureIndexAsync(cancellationToken).ConfigureAwait(false);
 		var at = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture);
 
 		for (var attempt = 0; attempt < ReleaseMaxRetries; attempt++)
@@ -583,6 +681,14 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 					parameters.WriteNumber("failed", (int)InboxStatus.Failed);
 					parameters.WriteString("token", lease.Value);
 					parameters.WriteBoolean("complete", complete);
+					if (expectedRetryCount.HasValue)
+					{
+						parameters.WriteNumber("expectedRetryCount", expectedRetryCount.Value);
+					}
+					else
+					{
+						parameters.WriteNull("expectedRetryCount");
+					}
 					parameters.WriteString("error", error ?? string.Empty);
 					parameters.WriteString("at", at);
 				},
@@ -737,6 +843,7 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			}
 
 			existing.Status = (int)InboxStatus.Failed;
+			existing.RecoveryDisposition = (int)InboxRecoveryDisposition.None;
 			existing.LastError = errorMessage;
 			existing.LeaseToken = null;
 			existing.LeaseExpiresAt = null;
@@ -1107,6 +1214,7 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			Status = (int)entry.Status,
 			LastError = entry.LastError,
 			RetryCount = entry.RetryCount,
+			RecoveryDisposition = (int)entry.RecoveryDisposition,
 			LastAttemptAt = entry.LastAttemptAt,
 			CorrelationId = entry.CorrelationId,
 			TenantId = entry.TenantId,
@@ -1126,6 +1234,7 @@ public sealed partial class ElasticsearchInboxStore : IInboxStore, IProcessingTr
 			Status = (InboxStatus)doc.Status,
 			LastError = doc.LastError,
 			RetryCount = doc.RetryCount,
+			RecoveryDisposition = (InboxRecoveryDisposition)doc.RecoveryDisposition,
 			LastAttemptAt = doc.LastAttemptAt,
 			CorrelationId = doc.CorrelationId,
 			TenantId = doc.TenantId,

@@ -334,10 +334,15 @@ public sealed partial class FirestoreEventStore : IEventStore, ICloudNativeProvi
 		var streamId = BuildStreamId(aggregateType, aggregateId);
         var eventsList = events.ToList();
         var eventIds = new string[eventsList.Count];
+        var uniqueIds = eventsList.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
         for (var i = 0; i < eventsList.Count; i++)
         {
             ArgumentNullException.ThrowIfNull(eventsList[i]);
             eventIds[i] = eventsList[i].EventId;
+            if (uniqueIds is not null && !uniqueIds.Add(eventIds[i]))
+            {
+                throw new ArgumentException("An append batch must contain distinct event identifiers.", nameof(events));
+            }
         }
         ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
         _ = checked(expectedVersion + eventsList.Count);

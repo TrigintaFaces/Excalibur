@@ -157,9 +157,12 @@ public sealed class NestedDispatchContextPropagationShould(ITestOutputHelper out
 	{
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddMessageContextAccessor();
 		_ = services.AddSingleton(probe);
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<OuterAction, OuterHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<OuterContextDeclaringAction, OuterContextDeclaringHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<InnerAction, InnerHandler>();
 		_ = services.AddTransient<IActionHandler<OuterAction>, OuterHandler>();
 		_ = services.AddTransient<IActionHandler<OuterContextDeclaringAction>, OuterContextDeclaringHandler>();
 		_ = services.AddTransient<IActionHandler<InnerAction>, InnerHandler>();

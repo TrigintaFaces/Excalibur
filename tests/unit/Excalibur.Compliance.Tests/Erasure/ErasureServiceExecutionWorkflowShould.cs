@@ -21,11 +21,12 @@ public sealed class ErasureServiceExecutionWorkflowShould
 
 	private ErasureService CreateSut(
 		IEnumerable<IErasureContributor>? contributors = null,
-		bool keyShredOnly = false)
+		bool keyShredOnly = false,
+		bool dataInventoryLookup = true)
 	{
 		var options = Microsoft.Extensions.Options.Options.Create(new ErasureOptions
 		{
-			EnableAutoDiscovery = true,
+			EnableDataInventoryLookup = dataInventoryLookup,
 			// Opt-in per arm, defaulting OFF so no other arm's host model changes. An arm whose subject is
 			// crypto-shred states that it is a key-destruction-only host rather than letting the service
 			// infer a misconfiguration from an empty data-location registry.
@@ -103,6 +104,79 @@ public sealed class ErasureServiceExecutionWorkflowShould
 		A.CallTo(() => contributor2.EraseAsync(A<ErasureContributorContext>._, A<CancellationToken>._))
 			.MustHaveHappenedOnceExactly();
 	}
+
+	/// <summary>
+	/// LIVENESS. With the lookup enabled, FILING a request reports the inventory summary.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The assertion is on the RETURNED SUMMARY, not on whether the service was called.</b> An earlier
+	/// version of this pair asserted the call and exercised execution instead of filing — and it PASSED
+	/// with the option both on and off, because two other call sites consult the inventory during
+	/// execution and neither is gated by this option. The arm was green, and vacuous: its predicate was
+	/// "the inventory was consulted at some point" where the requirement is "this step ran".
+	/// </para>
+	/// <para>
+	/// Paired with the safety arm below, and neither is sufficient alone: without this one, an option that
+	/// suppressed the summary permanently would satisfy the arm below while removing the step entirely.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task Report_the_inventory_summary_when_the_lookup_is_enabled()
+	{
+		SetupEmptyInventory();
+		SetupNoLegalHolds();
+		var sut = CreateSut(dataInventoryLookup: true);
+
+		var result = await sut.RequestErasureAsync(LookupArmRequest(), CancellationToken.None);
+
+		result.InventorySummary.ShouldNotBeNull(
+			"with the lookup enabled, filing a request must consult the inventory and report what it "
+			+ "found; a null summary here means the step did not run");
+	}
+
+	/// <summary>
+	/// SAFETY. With the lookup disabled, filing a request reports no inventory summary.
+	/// </summary>
+	/// <remarks>
+	/// This is the property the option actually governs, stated narrowly on purpose. It does NOT mean an
+	/// erasure never consults the inventory: the execution path does so independently of this option, to
+	/// decide which keys to destroy and to derive the certificate's locations. Asserting the broader
+	/// property would fail, and asserting it loosely would pass vacuously.
+	/// </remarks>
+	[Fact]
+	public async Task Report_no_inventory_summary_when_the_lookup_is_disabled()
+	{
+		SetupEmptyInventory();
+		SetupNoLegalHolds();
+		var sut = CreateSut(dataInventoryLookup: false);
+
+		var result = await sut.RequestErasureAsync(LookupArmRequest(), CancellationToken.None);
+
+		result.InventorySummary.ShouldBeNull(
+			"with the lookup disabled, the filing path must not consult the inventory, so there is nothing "
+			+ "for it to summarise; a summary here means the option is inert");
+	}
+
+	private static ErasureRequest LookupArmRequest() => new()
+	{
+		DataSubjectId = "subject-lookup-arm",
+		IdType = DataSubjectIdType.UserId,
+		Scope = ErasureScope.User,
+		LegalBasis = ErasureLegalBasis.DataSubjectRequest,
+		RequestedBy = "test-admin",
+	};
+
+	private void SetupEmptyInventory() =>
+		A.CallTo(() => _dataInventoryService.DiscoverAsync(
+				A<string>._, A<DataSubjectIdType>._, A<string?>._, A<CancellationToken>._))
+			.Returns(Task.FromResult(new DataInventory
+			{
+				DataSubjectId = "hash",
+				Locations = [],
+				DeclaredLocations = [],
+				AssociatedKeys = [],
+			}));
 
 	[Fact]
 	public async Task Continue_execution_when_contributor_fails()

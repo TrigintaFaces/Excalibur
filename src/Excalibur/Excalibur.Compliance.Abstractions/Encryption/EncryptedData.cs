@@ -19,9 +19,19 @@ public sealed record EncryptedData
 	/// </summary>
 	/// <remarks>
 	/// Encrypted fields are identified by these magic bytes at the start of the serialized data.
-	/// Format: 0x45 0x58 0x43 0x52 ("EXCR" for Excalibur Encrypted)
+	/// Format: 0x45 0x58 0x43 0x52 ("EXCR" for Excalibur Encrypted). This identifies the family,
+	/// not the complete header. Use <see cref="UnwrapEnvelope"/> to locate the body.
 	/// </remarks>
 	public static ReadOnlySpan<byte> MagicBytes => [0x45, 0x58, 0x43, 0x52];
+
+	/// <summary>
+	/// The binary framing version written after the magic bytes and a zero-byte sentinel.
+	/// </summary>
+	/// <remarks>
+	/// This version is independent of the JSON body's <see cref="CurrentFormatVersion"/> and the
+	/// string carrier's marker. Valid legacy frames without the sentinel remain permanently readable.
+	/// </remarks>
+	public const byte CurrentFrameVersion = 1;
 
 	/// <summary>
 	/// Checks if the provided data appears to be encrypted by this framework.
@@ -107,8 +117,13 @@ public sealed record EncryptedData
 		try
 		{
 			envelope = JsonSerializer.Deserialize(
-				framed[MagicBytes.Length..],
+				UnwrapEnvelope(framed),
 				EncryptedDataJsonContext.Default.EncryptedData);
+		}
+		catch (EncryptionException)
+		{
+			// A recognized family can still have an incomplete or unsupported frame.
+			return false;
 		}
 		catch (JsonException)
 		{
@@ -171,7 +186,7 @@ public sealed record EncryptedData
 	public string? KeyGeneration { get; init; }
 
 	/// <summary>
-	/// Gets the envelope layout this payload was written with.
+	/// Gets the cryptographic envelope body format this payload was written with.
 	/// </summary>
 	/// <remarks>
 	/// Declared rather than inferred, so a payload written by an unsupported layout is REFUSED by name instead
@@ -241,35 +256,54 @@ public sealed record EncryptedData
 	public string? TenantId { get; init; }
 
 	/// <summary>
-	/// Returns the serialized envelope body that follows the framing magic bytes, or throws when the frame
-	/// is malformed.
+	/// Copies a serialized envelope body into the current versioned binary frame.
 	/// </summary>
-	/// <param name="framed">The stored value: the framing magic bytes followed by the serialized envelope.</param>
+	/// <param name="body">The nonempty serialized envelope body.</param>
+	/// <returns>A new array containing the magic bytes, a zero-byte sentinel, the frame version and the body.</returns>
+	/// <exception cref="ArgumentException"><paramref name="body"/> is empty.</exception>
+	/// <remarks>
+	/// The body is copied without parsing, changing or authenticating it. Callers retain their own
+	/// source-generated serializer contexts. The header adds two bytes to the legacy four-byte prefix.
+	/// </remarks>
+	public static byte[] WrapEnvelope(ReadOnlySpan<byte> body)
+	{
+		if (body.IsEmpty)
+		{
+			throw new ArgumentException("An encrypted envelope body cannot be empty.", nameof(body));
+		}
+
+		var bodyOffset = MagicBytes.Length + 2;
+		var framed = new byte[checked(bodyOffset + body.Length)];
+		MagicBytes.CopyTo(framed);
+		framed[MagicBytes.Length] = 0;
+		framed[MagicBytes.Length + 1] = CurrentFrameVersion;
+		body.CopyTo(framed.AsSpan(bodyOffset));
+		return framed;
+	}
+
+	/// <summary>
+	/// Returns the unchanged serialized body from a current or valid legacy envelope frame.
+	/// </summary>
+	/// <param name="framed">The complete stored binary frame.</param>
 	/// <returns>The envelope body, ready to deserialize.</returns>
 	/// <exception cref="EncryptionException">
-	/// <paramref name="framed"/> does not start with <see cref="MagicBytes"/>, or carries no body after them.
+	/// <paramref name="framed"/> has no magic prefix or body, has a truncated header, or names an unsupported frame version.
 	/// </exception>
 	/// <remarks>
 	/// <para>
-	/// <b>THE LENGTH IS CHECKED FIRST, AND STRICTLY.</b> A value that is EXACTLY the magic bytes satisfies
-	/// <see cref="IsFieldEncrypted(ReadOnlySpan{byte})"/> — that heuristic only asks whether the frame
-	/// STARTS correctly — and then yields an EMPTY body. Handed straight to a JSON reader, as six
-	/// open-coded copies of this parse did, an empty body raises <c>JsonException</c>: NOT the documented
-	/// <see cref="EncryptionException"/>, so a consumer catching the type this framework documents did not
-	/// catch it. A frame with no body is MALFORMED, not empty, and that distinction is this method's whole
-	/// reason for existing.
+	/// A zero byte immediately after <see cref="MagicBytes"/> selects the versioned header. It cannot
+	/// begin valid UTF-8 JSON, including JSON whitespace, so valid legacy frames remain distinguishable
+	/// and permanently supported. Append-only events do not require a rewrite or a migration window.
 	/// </para>
 	/// <para>
-	/// It owns the FRAME and not the payload. Callers deserialize the returned span with their own
-	/// source-generated serializer context, so the framing check is shared while the AOT-safe
-	/// deserialization stays where the context lives.
+	/// This method validates framing, not JSON or ciphertext. Callers deserialize the returned span with
+	/// their own source-generated context and retain its policies. Malformed JSON can still raise a
+	/// serializer exception. The discriminator is not authenticated or downgrade-resistant: removing
+	/// the sentinel and version produces the supported legacy frame around the same body.
 	/// </para>
 	/// <para>
-	/// <b>Known limitation, stated because it bounds what this method can promise.</b> The frame carries
-	/// no version and no length of its own: <see cref="FormatVersion"/> lives INSIDE the serialized body,
-	/// so it is only readable after the body has parsed. A future change to the FRAMING is therefore still
-	/// indistinguishable from a corrupt value of the current framing. This method makes the malformed case
-	/// report correctly; it does not make the frame self-describing.
+	/// Old binaries cannot read versioned writes. Quiesce affected activity and upgrade all readers
+	/// before resuming writes; upgrading a process also upgrades its writer. Mixed versions are not supported.
 	/// </para>
 	/// </remarks>
 	public static ReadOnlySpan<byte> UnwrapEnvelope(ReadOnlySpan<byte> framed)
@@ -291,6 +325,28 @@ public sealed record EncryptedData
 				+ "because parsing it would surface a serializer error for what is a framing mismatch.");
 		}
 
-		return framed[MagicBytes.Length..];
+		if (framed[MagicBytes.Length] != 0)
+		{
+			return framed[MagicBytes.Length..];
+		}
+
+		var versionOffset = MagicBytes.Length + 1;
+		if (framed.Length <= versionOffset)
+		{
+			throw new EncryptionException("An encrypted value has a versioned-frame sentinel but no frame version.");
+		}
+
+		if (framed[versionOffset] != CurrentFrameVersion)
+		{
+			throw new EncryptionException($"Encrypted frame version {framed[versionOffset]} is not supported.");
+		}
+
+		var bodyOffset = versionOffset + 1;
+		if (framed.Length == bodyOffset)
+		{
+			throw new EncryptionException("A versioned encrypted frame has no envelope body.");
+		}
+
+		return framed[bodyOffset..];
 	}
 }

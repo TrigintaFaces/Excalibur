@@ -22,7 +22,7 @@ public sealed class HandlerSealedAnalyzer : DiagnosticAnalyzer
 {
 	/// <inheritdoc />
 	public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-		ImmutableArray.Create(DiagnosticDescriptors.HandlerShouldBeSealed);
+		[DiagnosticDescriptors.HandlerShouldBeSealed];
 
 	/// <inheritdoc />
 	public override void Initialize(AnalysisContext context)

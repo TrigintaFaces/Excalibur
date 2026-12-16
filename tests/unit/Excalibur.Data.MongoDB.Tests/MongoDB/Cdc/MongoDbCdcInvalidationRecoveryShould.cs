@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 
 using Excalibur.Cdc.MongoDB;
+using Excalibur.Dispatch;
 
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -387,7 +388,7 @@ public sealed class MongoDbCdcInvalidationRecoveryShould : UnitTestBase
 					// The round trip is deliberate: a mode held only in memory would pass every arm here
 					// and still strand a restarted process.
 					_last = MongoDbCdcPosition.FromString(position.TokenString);
-					return Task.CompletedTask;
+					return Task.FromResult(CdcPositionSaveOutcome.Advanced);
 				});
 		}
 

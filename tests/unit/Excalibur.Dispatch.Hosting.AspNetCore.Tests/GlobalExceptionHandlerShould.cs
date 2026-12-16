@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 using Handler = Excalibur.Dispatch.Hosting.AspNetCore.Diagnostics.GlobalExceptionHandler;
 
@@ -158,12 +159,55 @@ public sealed class GlobalExceptionHandlerShould
         provider.GetServices<IExceptionHandler>().OfType<Handler>().Count().ShouldBe(1);
     }
 
-    private static async Task<(int Status, string Body)> InvokeThroughHttpAsync(Exception exception, string environment)
+    [Fact]
+    public async Task Reach_Custom_Validation_Handler_Through_Documented_Registration()
+    {
+        var (status, body) = await InvokeThroughHttpAsync(
+            new ApiException(400, "PRIVATE-CUSTOM-EXCEPTION", null),
+            Environments.Production,
+            services =>
+            {
+                services.AddExceptionHandler<CustomValidationHandler>();
+                services.AddDispatchExceptionHandler();
+            });
+
+        status.ShouldBe(StatusCodes.Status400BadRequest);
+        using var json = JsonDocument.Parse(body);
+        json.RootElement.GetProperty("errors").GetProperty("Field")[0].GetString().ShouldBe("PUBLIC-VALIDATION-SENTINEL");
+        json.RootElement.GetProperty("detail").GetString().ShouldBe("One or more validation errors occurred.");
+        json.RootElement.TryGetProperty("stack", out _).ShouldBeFalse();
+        json.RootElement.TryGetProperty("errorCode", out _).ShouldBeFalse();
+        body.ShouldNotContain("PRIVATE-CUSTOM-EXCEPTION");
+    }
+
+    private sealed class CustomValidationHandler(
+        IHostEnvironment environment,
+        IOptions<Excalibur.Dispatch.Hosting.AspNetCore.Diagnostics.ProblemDetailsOptions> options,
+        ILogger<Handler> logger) : Handler(environment, options, logger)
+    {
+        protected override IDictionary<string, string[]>? GetValidationErrors(Exception exception) =>
+            base.GetValidationErrors(exception) ?? new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                ["Field"] = ["PUBLIC-VALIDATION-SENTINEL"],
+            };
+    }
+
+    private static async Task<(int Status, string Body)> InvokeThroughHttpAsync(
+        Exception exception,
+        string environment,
+        Action<IServiceCollection>? configureHandlers = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
-        builder.Services.AddDispatchExceptionHandler(options => options.StatusTypeBaseUrl = "https://custom.example");
+        if (configureHandlers is null)
+        {
+            builder.Services.AddDispatchExceptionHandler(options => options.StatusTypeBaseUrl = "https://custom.example");
+        }
+        else
+        {
+            configureHandlers(builder.Services);
+        }
         await using var app = builder.Build();
         app.UseExceptionHandler();
         app.MapGet("/throw", (Func<IResult>)(() => throw exception));

@@ -38,7 +38,7 @@ public sealed class InMemoryTransportSenderConformanceShould : TransportSenderCo
 		{
 			_receiver.Enqueue(new TransportReceivedMessage
 			{
-				Id = msg.Id,
+				DeliveryId = msg.Id,
 				Body = msg.Body,
 				ContentType = msg.ContentType,
 				MessageType = msg.MessageType,

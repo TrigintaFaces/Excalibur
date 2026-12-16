@@ -49,7 +49,6 @@ public sealed class CacheModeIntegrationShould
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CacheModeIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>
@@ -122,7 +121,6 @@ public sealed class CacheModeIntegrationShould
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CacheModeIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>

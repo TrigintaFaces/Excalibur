@@ -60,10 +60,26 @@ public sealed class MessageProblemDetails : IMessageProblemDetails
 		new MessageProblemDetails { Type = "validation-error", Title = "Validation Error", Detail = detail, Status = 400 };
 
 	/// <summary>
-	/// Creates problem details for an authorization error.
+	/// Creates problem details for an authorization or authentication failure, with status 403.
 	/// </summary>
-	/// <param name="detail"> The error detail. </param>
-	/// <returns> Problem details for authorization error. </returns>
+	/// <remarks>
+	/// <para>
+	/// <paramref name="detail"/> IS SENT TO THE CALLER VERBATIM. Pass a fixed, non-revealing string. Never
+	/// pass an exception message, a policy name, a required role or scope, a claim value, or anything
+	/// derived from the evaluation — a denial reason tells an unauthorized caller what to acquire next, and
+	/// an exception message can carry a key identifier or a configuration path.
+	/// </para>
+	/// <para>
+	/// Every call site in this framework passes a literal, and the authentication middleware deliberately
+	/// routes all four of its denial paths through a single shared constant so the text cannot drift into
+	/// saying more. Where a reason is genuinely needed for diagnosis, put it on the activity or in a log —
+	/// the signing middleware does exactly that, tagging the exception message rather than returning it.
+	/// </para>
+	/// </remarks>
+	/// <param name="detail">
+	/// A fixed, non-revealing description. Sent to the caller verbatim; see the remarks.
+	/// </param>
+	/// <returns> Problem details with status 403. </returns>
 	public static IMessageProblemDetails AuthorizationError(string detail) =>
 		new MessageProblemDetails { Type = "authorization-error", Title = "Authorization Error", Detail = detail, Status = 403 };
 

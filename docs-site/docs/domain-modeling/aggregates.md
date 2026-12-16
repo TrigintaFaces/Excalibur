@@ -1,4 +1,4 @@
-﻿---
+---
 sidebar_position: 1
 title: Aggregates
 description: Model domain boundaries with aggregate roots
@@ -22,13 +22,22 @@ Aggregates are the primary building blocks for domain modeling. An aggregate is 
 Excalibur provides `AggregateRoot<TId>` as the base class for all aggregates:
 
 ```csharp
+using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
-    // Your aggregate implementation
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderOpened opened) return false;
+        Id = opened.OrderId;
+        return true;
+    }
 }
+
+[MessageName("Contoso.Orders.OrderOpened")]
+public sealed record OrderOpened(Guid OrderId) : DomainEvent;
 ```
 
 ### Key Properties
@@ -57,7 +66,10 @@ public class Order : AggregateRoot<Guid>
 Always emit events in constructors rather than setting state directly:
 
 ```csharp
-[MessageName("Order")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -77,7 +89,21 @@ public class Order : AggregateRoot<Guid>
 
         RaiseEvent(new OrderCreated(id, customerId));
     }
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderCreated created) return false;
+        Id = created.OrderId;
+        CustomerId = created.CustomerId;
+        Status = OrderStatus.Draft;
+        return true;
+    }
 }
+
+[MessageName("Contoso.Orders.OrderCreated")]
+public sealed record OrderCreated(Guid OrderId, string CustomerId) : DomainEvent;
+
+public enum OrderStatus { Draft, Shipped }
 ```
 
 ### Domain Events
@@ -178,21 +204,43 @@ Excalibur supports multiple ID types:
 ### String Keys (Default)
 
 ```csharp
-[MessageName("Customer")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("Customer")]
 public class Customer : AggregateRoot
 {
-    // Id is string by default
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not CustomerOpened opened) return false;
+        Id = opened.CustomerId;
+        return true;
+    }
 }
+
+[MessageName("Contoso.Customers.CustomerOpened")]
+public sealed record CustomerOpened(string CustomerId) : DomainEvent;
 ```
 
 ### GUID Keys
 
 ```csharp
-[MessageName("Order")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
-    // Id is Guid
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderOpened opened) return false;
+        Id = opened.OrderId;
+        return true;
+    }
 }
+
+[MessageName("Contoso.Orders.OrderOpened")]
+public sealed record OrderOpened(Guid OrderId) : DomainEvent;
 ```
 
 ### Strongly-Typed IDs
@@ -200,6 +248,12 @@ public class Order : AggregateRoot<Guid>
 For maximum type safety, use custom ID types:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+var orderId = OrderId.New();
+var order = new Order(orderId, "CUST-123");
+
 // Define the ID type
 public readonly record struct OrderId(Guid Value)
 {
@@ -208,18 +262,27 @@ public readonly record struct OrderId(Guid Value)
 }
 
 // Use in aggregate
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot<OrderId>
 {
     public Order(OrderId id, string customerId)
     {
-        RaiseEvent(new OrderCreated(id, customerId));
+        RaiseEvent(new TypedOrderCreated(id, customerId));
+    }
+
+    public string CustomerId { get; private set; } = string.Empty;
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not TypedOrderCreated created) return false;
+        Id = created.OrderId;
+        CustomerId = created.CustomerId;
+        return true;
     }
 }
 
-// Usage
-var orderId = OrderId.New();
-var order = new Order(orderId, "CUST-123");
+[MessageName("Contoso.Orders.TypedOrderCreated")]
+public sealed record TypedOrderCreated(OrderId OrderId, string CustomerId) : DomainEvent;
 ```
 
 ## CRTP Convenience Base Class
@@ -227,7 +290,10 @@ var order = new Order(orderId, "CUST-123");
 For aggregates that want zero-argument repository registration and built-in factory methods, use the CRTP (Curiously Recurring Template Pattern) base class:
 
 ```csharp
-[MessageName("OrderAggregate")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<OrderAggregate, Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -237,9 +303,9 @@ public class OrderAggregate : AggregateRoot<OrderAggregate, Guid>
     public OrderAggregate() { }
 
     // Static factory methods satisfy IAggregateRoot<TAggregate, TKey>
-    public static OrderAggregate Create(Guid id) => new() { Id = id };
+    public new static OrderAggregate Create(Guid id) => new() { Id = id };
 
-    public static OrderAggregate FromEvents(Guid id, IEnumerable<HistoricEvent> events)
+    public new static OrderAggregate FromEvents(Guid id, IEnumerable<HistoricEvent> events)
     {
         var aggregate = Create(id);
         aggregate.LoadFromHistory(events);
@@ -256,6 +322,9 @@ public class OrderAggregate : AggregateRoot<OrderAggregate, Guid>
     private bool Apply(OrderCreated e) { Id = e.OrderId; CustomerId = e.CustomerId; Status = OrderStatus.Draft; return true; }
     private bool Apply(OrderShipped _) { Status = OrderStatus.Shipped; return true; }
 }
+
+[MessageName("Contoso.Orders.OrderShipped")]
+public sealed record OrderShipped(Guid OrderId) : DomainEvent;
 ```
 
 ### Benefits of the CRTP Base Class
@@ -322,29 +391,27 @@ order.LoadFromHistory(events);
 Include only what's needed for invariant enforcement:
 
 ```csharp
+using Excalibur.Domain.Model;
+
 // Good: Order contains only what it needs
-[MessageName("Order")]
-public class Order : AggregateRoot<Guid>
+[StreamName("Order")]
+public abstract class Order : AggregateRoot<Guid>
 {
-    public string CustomerId { get; private set; }  // Reference by ID
+    public string CustomerId { get; private set; } = string.Empty;  // Reference by ID
     private readonly List<OrderLine> _lines = new();  // Part of order invariants
 }
-
-// Avoid: Don't embed entire related aggregates
-[MessageName("Order")]
-public class Order : AggregateRoot<Guid>
-{
-    public Customer Customer { get; }  // Wrong: Customer is its own aggregate
-}
+// Avoid storing a Customer reference here. Resolve the other aggregate by its ID.
 ```
 
 ### Reference Other Aggregates by ID
 
 ```csharp
-[MessageName("Order")]
-public class Order : AggregateRoot<Guid>
+using Excalibur.Domain.Model;
+
+[StreamName("Order")]
+public abstract class Order : AggregateRoot<Guid>
 {
-    public string CustomerId { get; private set; }      // ID reference
+    public string CustomerId { get; private set; } = string.Empty;      // ID reference
     public Guid ShippingAddressId { get; private set; } // ID reference
 
     // Load related data through services when needed
@@ -356,8 +423,10 @@ public class Order : AggregateRoot<Guid>
 Use private setters and expose read-only collections:
 
 ```csharp
-[MessageName("Order")]
-public class Order : AggregateRoot<Guid>
+using Excalibur.Domain.Model;
+
+[StreamName("Order")]
+public abstract class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderLine> _lines = new();
 
@@ -370,6 +439,8 @@ public class Order : AggregateRoot<Guid>
         // Validation and event emission
     }
 }
+
+public sealed record OrderLine(string ProductId, int Quantity, decimal UnitPrice);
 ```
 
 ## Next Steps

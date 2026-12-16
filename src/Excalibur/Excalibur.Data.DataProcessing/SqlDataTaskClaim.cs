@@ -99,7 +99,8 @@ internal sealed class SqlDataTaskClaim : IAsyncDisposable
     internal async Task<DataTaskRequest?> ReadEligibleAsync(CancellationToken cancellationToken)
     {
         using var command = CreateCommand($"""
-            SELECT DataTaskId, CreatedAt, RecordType, Attempts, MaxAttempts, CompletedCount, FetchCursor, ProcessedCursor
+            SELECT DataTaskId, CreatedAt, RecordType, Attempts, MaxAttempts, CompletedCount, FetchCursor, ProcessedCursor,
+                BackfillOperationId, BackfillCutoffUtc, BackfillFromUtc
             FROM {_options.QualifiedTableName} WHERE DataTaskId=@DataTaskId AND Attempts < MaxAttempts;
             """);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -158,7 +159,29 @@ internal sealed class SqlDataTaskClaim : IAsyncDisposable
         CompletedCount = reader.GetInt64(5),
         FetchCursor = reader.IsDBNull(6) ? null : reader.GetString(6),
         ProcessedCursor = reader.IsDBNull(7) ? null : reader.GetString(7),
+        BackfillWindow = ReadBackfillWindow(reader),
     };
+
+    private static BackfillWindow? ReadBackfillWindow(DbDataReader reader)
+    {
+        if (reader.IsDBNull(8))
+        {
+            if (!reader.IsDBNull(9) || !reader.IsDBNull(10))
+            {
+                throw new InvalidOperationException("A persisted backfill window has bounds but no operation identity.");
+            }
+            return null;
+        }
+        // SequentialAccess forbids returning to an earlier column after checking a later one.
+        var operationId = reader.GetGuid(8);
+        if (reader.IsDBNull(9))
+        {
+            throw new InvalidOperationException("A persisted backfill window has no cutoff.");
+        }
+        var cutoff = reader.GetFieldValue<DateTimeOffset>(9);
+        var from = reader.IsDBNull(10) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(10);
+        return new BackfillWindow(operationId, cutoff, from);
+    }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities",
         Justification = "Only private fixed SQL templates and validated QualifiedTableName reach this method; all values are parameters.")]

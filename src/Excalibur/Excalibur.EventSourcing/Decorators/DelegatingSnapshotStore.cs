@@ -34,6 +34,25 @@ public abstract class DelegatingSnapshotStore : ISnapshotStore, Excalibur.Dispat
 		Inner = inner ?? throw new ArgumentNullException(nameof(inner));
 	}
 
+	/// <summary>
+	/// Resolves an optional capability, answering for this decorator when it provides one itself and
+	/// otherwise for the store it wraps.
+	/// </summary>
+	/// <param name="serviceType">The capability interface to resolve.</param>
+	/// <returns>The capability, or <see langword="null"/> when nothing in the chain provides it.</returns>
+	/// <remarks>
+	/// Without this, every capability of the wrapped store disappears behind the decorator: a decorator's
+	/// interface list is fixed when it is compiled, while what the store beneath it provides is known only
+	/// at run time. A subclass that provides a capability itself rather than forwarding it overrides this.
+	/// </remarks>
+	/// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is <see langword="null"/>.</exception>
+	public virtual object? GetService(Type serviceType)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+
+		return serviceType.IsInstanceOfType(this) ? this : Inner.GetService(serviceType);
+	}
+
 	/// <inheritdoc />
 	public virtual ValueTask<ISnapshot?> GetLatestSnapshotAsync(
 		string aggregateId,

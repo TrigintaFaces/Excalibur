@@ -44,9 +44,45 @@ THE SEAM THIS CLAIMS TO CORRESPOND TO.
   src/Excalibur/Excalibur.EventSourcing/Queries/IGlobalStreamQuery.cs
     ReadAllAsync(fromPosition, ...) -- how a sweeper would enumerate candidates
 
-WHAT A PASS DOES NOT MEAN. Reconcile = TRUE models a sweeper that DOES NOT EXIST
-in the shipped system. The holding arm describes a DESIGN. _O_NoSweeper is the
-shipped shape.
+WHAT A PASS DOES NOT MEAN. Reconcile = TRUE models the sweeper that SHIPS as
+OutboxReconciliationService, opt-in through AddOutboxReconciliation(). _O_NoSweeper
+is the shape of a host that does not opt in, which is the default.
+
+  CORRECTED 2026-12-09. This paragraph read "a sweeper that DOES NOT EXIST in the
+  shipped system. The holding arm describes a DESIGN. _O_NoSweeper is the shipped
+  shape." All three sentences were true when written and are now false: the service,
+  its registration and this model are all committed. The same stale wording was on
+  two arm labels in check-models.sh and is corrected there. A green arm labelled
+  "not shipped" is how a closed design gets re-derived as an open blocker, and it
+  did exactly that to an architect reading this file.
+
+THE SCOPE GAP THAT MATTERS MOST, ADDED 2026-12-09 AFTER A LIVENESS DEFECT WAS FOUND
+BY REVIEW THAT THIS MODEL CANNOT REPRESENT. Do not cite EventuallyStaged as
+evidence about the state described here; it is outside the modelled state space for
+two independent reasons, each verified by case analysis over every action in Next.
+
+  1. THE SWEEPER ONLY EVER RUNS WHERE NO ROW EXISTS. Sweep requires phase = "dead".
+     Exactly three actions assign phase -- Append ("appended"), RepoStage ("done"),
+     Crash ("dead") -- and the other three leave it UNCHANGED. Nothing transitions
+     "done" to "dead". So once RepoStage succeeds, Sweep is unreachable forever, and
+     the ordering "repository stages, cleanup later deletes the receipt, THEN the
+     sweeper runs" is not a behaviour of this spec.
+  2. THERE IS NO PRIMARY KEY. Stage(d) adds d to a set. A second accepted submission
+     for the same message would union into `staged`; nothing models the shipped
+     table's primary key on the message id, so there is no transition representing
+     "a row already exists, the insert is refused, the outcome is Unknown".
+
+  WHAT THAT HIDES, in the shipped system: receipt cleanup is expiry-driven, while a
+  row is purged only once it is sent, so an UNSENT ROW OUTLIVES ITS OWN RECEIPT. The
+  sweeper then meets a durable row with no witness, its insert hits the primary key,
+  and the outcome is Unknown -- a refusal, so the walk halts and the checkpoint never
+  advances past that event, blocking every later one. Single tenant, framework-minted
+  id, default configuration. EventuallyStaged passes without seeing any of it.
+
+  TO CLOSE THE GAP this spec needs a reachable post-stage sweep and a uniqueness
+  constraint on the message identity, so that a refused insert is representable.
+  Until then the holding arm establishes the design's three properties on the CRASH
+  path only, which is what it was written for and is less than it reads as.
 
 CORRECTION, recorded because the superseded version of this file was committed and
 pushed. Its safety invariant read

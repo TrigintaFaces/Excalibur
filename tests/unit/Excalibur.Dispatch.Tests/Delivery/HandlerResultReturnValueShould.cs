@@ -107,6 +107,8 @@ public sealed class HandlerResultReturnValueShould
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
 		_ = services.AddSingleton<Observed>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Next, NextHandler, int>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Ping, PingHandler>();
 		_ = services.AddTransient<IActionHandler<Next, int>, NextHandler>();
 		_ = services.AddTransient<IActionHandler<Ping>, PingHandler>();
 		if (withMiddleware)

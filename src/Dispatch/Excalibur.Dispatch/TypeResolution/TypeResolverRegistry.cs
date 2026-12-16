@@ -52,6 +52,20 @@ internal static class TypeResolverRegistry
 	}
 
 	/// <summary>
+	/// Gets a value indicating whether any resolver is registered.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> when at least one resolver is registered; otherwise <see langword="false"/>.
+	/// </value>
+	/// <remarks>
+	/// An empty registry rejects every name whatever the type, which is a different fault from a name no
+	/// registered resolver recognises. Callers that turn a resolution miss into an error read this to say
+	/// which of the two happened. Takes the same snapshot read as resolution, so it never blocks a
+	/// concurrent registration.
+	/// </remarks>
+	public static bool HasResolvers => _resolvers.Length > 0;
+
+	/// <summary>
 	/// Tries to resolve a type using all registered resolvers.
 	/// </summary>
 	/// <param name="typeName"> The name of the type to resolve. </param>

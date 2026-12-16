@@ -195,83 +195,6 @@ Excalibur.Dispatch.Channels.MessagePump<T>.Writer.get -> System.Threading.Channe
 Excalibur.Dispatch.Channels.WaitStrategyBase
 Excalibur.Dispatch.Channels.WaitStrategyBase.Dispose() -> void
 Excalibur.Dispatch.Channels.WaitStrategyBase.WaitStrategyBase() -> void
-Excalibur.Dispatch.CloudEvents.CloudEventBatch
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.AddRange(System.Collections.Generic.IEnumerable<CloudNative.CloudEvents.CloudEvent!>! events) -> int
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.Clear() -> void
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.CloudEventBatch() -> void
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.CloudEventBatch(Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions? options) -> void
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.CloudEventBatch(System.Collections.Generic.IEnumerable<CloudNative.CloudEvents.CloudEvent!>! events, Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions? options = null) -> void
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.Count.get -> int
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.CurrentBatchSize.get -> long
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.GetEnumerator() -> System.Collections.Generic.IEnumerator<CloudNative.CloudEvents.CloudEvent!>!
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.MaxBatchSize.get -> long
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.MaxEvents.get -> int
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.Split() -> System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.CloudEvents.CloudEventBatch!>!
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.TryAdd(CloudNative.CloudEvents.CloudEvent! cloudEvent) -> bool
-Excalibur.Dispatch.CloudEvents.CloudEventBatch.this[int index].get -> CloudNative.CloudEvents.CloudEvent!
-Excalibur.Dispatch.CloudEvents.CloudEventContentTypes
-Excalibur.Dispatch.CloudEvents.CloudEventEnvelopeConverter
-Excalibur.Dispatch.CloudEvents.CloudEventEnvelopeConverter.CloudEventEnvelopeConverter(Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions! options) -> void
-Excalibur.Dispatch.CloudEvents.CloudEventEnvelopeConverter.FromEnvelopeAsync(Excalibur.Dispatch.MessageEnvelope! envelope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<CloudNative.CloudEvents.CloudEvent!>!
-Excalibur.Dispatch.CloudEvents.CloudEventEnvelopeConverter.ToEnvelopeAsync(CloudNative.CloudEvents.CloudEvent! cloudEvent, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.MessageEnvelope!>!
-Excalibur.Dispatch.CloudEvents.CloudEventExtensions
-Excalibur.Dispatch.CloudEvents.CloudEventMessage
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Body.get -> object!
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.CloudEventMessage() -> void
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Data.get -> object?
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Data.set -> void
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Features.get -> Excalibur.Dispatch.IMessageFeatures!
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Headers.get -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>!
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Id.get -> System.Guid
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.MessageId.get -> string!
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.MessageId.set -> void
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.MessageType.get -> string!
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Timestamp.get -> System.DateTimeOffset
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Timestamp.set -> void
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Type.get -> string!
-Excalibur.Dispatch.CloudEvents.CloudEventMessage.Type.set -> void
-Excalibur.Dispatch.CloudEvents.CloudEventMiddleware
-Excalibur.Dispatch.CloudEvents.CloudEventMiddleware.CloudEventMiddleware(Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.CloudEvents.CloudEventMiddleware!>! logger, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions!>! options, Excalibur.Dispatch.CloudEvents.IEnvelopeCloudEventBridge! bridge, Excalibur.Dispatch.CloudEvents.ISchemaRegistry? schemaRegistry = null) -> void
-Excalibur.Dispatch.CloudEvents.CloudEventMiddleware.InvokeAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchRequestDelegate! nextDelegate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
-Excalibur.Dispatch.CloudEvents.CloudEventMiddleware.Stage.get -> Excalibur.Dispatch.DispatchMiddlewareStage?
-Excalibur.Dispatch.CloudEvents.CloudEventMode
-Excalibur.Dispatch.CloudEvents.CloudEventMode.Binary = 1 -> Excalibur.Dispatch.CloudEvents.CloudEventMode
-Excalibur.Dispatch.CloudEvents.CloudEventMode.Structured = 0 -> Excalibur.Dispatch.CloudEvents.CloudEventMode
-Excalibur.Dispatch.CloudEvents.CloudEventPayloadSerialization
-Excalibur.Dispatch.CloudEvents.CloudEventSerializer
-Excalibur.Dispatch.CloudEvents.CloudEventSerializer.CloudEventSerializer(System.Text.Json.JsonSerializerOptions! options) -> void
-Excalibur.Dispatch.CloudEvents.CloudEventSerializer.Formatter.get -> CloudNative.CloudEvents.CloudEventFormatter!
-Excalibur.Dispatch.CloudEvents.CloudEventSerializer.Options.get -> System.Text.Json.JsonSerializerOptions!
-Excalibur.Dispatch.CloudEvents.CloudEventSerializer.SerializePayload(object! data) -> string!
-Excalibur.Dispatch.CloudEvents.CloudEventSerializer.SerializePayloadToUtf8Bytes(object! data) -> byte[]!
-Excalibur.Dispatch.CloudEvents.CloudEventVersion
-Excalibur.Dispatch.CloudEvents.DefaultCloudEventBatchProcessor
-Excalibur.Dispatch.CloudEvents.DefaultCloudEventBatchProcessor.CreateBatches(System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDispatchEvent!>! events, Excalibur.Dispatch.IMessageContext! context) -> System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.CloudEvents.CloudEventBatch!>!
-Excalibur.Dispatch.CloudEvents.DefaultCloudEventBatchProcessor.DefaultCloudEventBatchProcessor(Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions! batchOptions, Excalibur.Dispatch.IDispatcher! dispatcher, System.IServiceProvider! serviceProvider) -> void
-Excalibur.Dispatch.CloudEvents.DefaultCloudEventBatchProcessor.ProcessBatchAsync(Excalibur.Dispatch.CloudEvents.CloudEventBatch! batch, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.CloudEvents.EnvelopeCloudEventBridge
-Excalibur.Dispatch.CloudEvents.EnvelopeCloudEventBridge.EnvelopeCloudEventBridge(Excalibur.Dispatch.CloudEvents.ICloudEventEnvelopeConverter! converter, System.Collections.Generic.IEnumerable<Excalibur.Dispatch.CloudEvents.ICloudEventEncoderAdapter!>! adapters) -> void
-Excalibur.Dispatch.CloudEvents.EnvelopeCloudEventBridge.ToTransportAsync<TTransportMessage>(Excalibur.Dispatch.MessageEnvelope! envelope, Excalibur.Dispatch.CloudEvents.CloudEventMode mode, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TTransportMessage>!
-Excalibur.Dispatch.CloudEvents.ICloudEventBatchProcessor
-Excalibur.Dispatch.CloudEvents.ICloudEventBatchProcessor.CreateBatches(System.Collections.Generic.IEnumerable<Excalibur.Dispatch.IDispatchEvent!>! events, Excalibur.Dispatch.IMessageContext! context) -> System.Collections.Generic.IReadOnlyList<Excalibur.Dispatch.CloudEvents.CloudEventBatch!>!
-Excalibur.Dispatch.CloudEvents.ICloudEventBatchProcessor.ProcessBatchAsync(Excalibur.Dispatch.CloudEvents.CloudEventBatch! batch, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.CloudEvents.ICloudEventEncoderAdapter
-Excalibur.Dispatch.CloudEvents.ICloudEventEncoderAdapter.ToTransportAsync(CloudNative.CloudEvents.CloudEvent! cloudEvent, Excalibur.Dispatch.CloudEvents.CloudEventMode mode, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<object!>!
-Excalibur.Dispatch.CloudEvents.ICloudEventEncoderAdapter.TransportMessageType.get -> System.Type!
-Excalibur.Dispatch.CloudEvents.ICloudEventEnvelopeConverter
-Excalibur.Dispatch.CloudEvents.ICloudEventEnvelopeConverter.FromEnvelopeAsync(Excalibur.Dispatch.MessageEnvelope! envelope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<CloudNative.CloudEvents.CloudEvent!>!
-Excalibur.Dispatch.CloudEvents.ICloudEventEnvelopeConverter.ToEnvelopeAsync(CloudNative.CloudEvents.CloudEvent! cloudEvent, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.MessageEnvelope!>!
-Excalibur.Dispatch.CloudEvents.IEnvelopeCloudEventBridge
-Excalibur.Dispatch.CloudEvents.IEnvelopeCloudEventBridge.ToTransportAsync<TTransportMessage>(Excalibur.Dispatch.MessageEnvelope! envelope, Excalibur.Dispatch.CloudEvents.CloudEventMode mode, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TTransportMessage>!
-Excalibur.Dispatch.CloudEvents.ISchemaRegistry
-Excalibur.Dispatch.CloudEvents.ISchemaRegistry.GetSchemaAsync(string! eventType, string! version, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<string?>!
-Excalibur.Dispatch.CloudEvents.ISchemaRegistry.GetVersionsAsync(string! eventType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
-Excalibur.Dispatch.CloudEvents.ISchemaRegistry.RegisterSchemaAsync(string! eventType, string! version, string! schema, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode
-Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode.Backward = 2 -> Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode
-Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode.Forward = 1 -> Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode
-Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode.Full = 3 -> Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode
-Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode.None = 0 -> Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode
 Excalibur.Dispatch.Configuration.CompressionType
 Excalibur.Dispatch.Configuration.CompressionType.Brotli = 4 -> Excalibur.Dispatch.Configuration.CompressionType
 Excalibur.Dispatch.Configuration.CompressionType.Deflate = 2 -> Excalibur.Dispatch.Configuration.CompressionType
@@ -1184,6 +1107,7 @@ Excalibur.Dispatch.Messaging.MessageContext.MessageContext() -> void (forwarded,
 Excalibur.Dispatch.Messaging.MessageContext.MessageContext(Excalibur.Dispatch.IDispatchMessage! message, System.IServiceProvider! requestServices) -> void (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.MessageId.get -> string? (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.MessageId.set -> void (forwarded, contained in Excalibur.Dispatch.Abstractions)
+Excalibur.Dispatch.Messaging.MessageContext.MessageIdWasAssigned.get -> bool (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.Metadata.get -> Excalibur.Dispatch.IMessageMetadata? (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.Metadata.set -> void (forwarded, contained in Excalibur.Dispatch.Abstractions)
 Excalibur.Dispatch.Messaging.MessageContext.RequestServices.get -> System.IServiceProvider! (forwarded, contained in Excalibur.Dispatch.Abstractions)
@@ -1700,8 +1624,8 @@ Excalibur.Dispatch.Middleware.Inbox.IMessageEnvelope
 Excalibur.Dispatch.Middleware.Inbox.IMessageEnvelope.MessageId.get -> string!
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.ApplicableMessageKinds.get -> Excalibur.Dispatch.MessageKinds
-Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InboxMiddleware(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions!>! options, Excalibur.Dispatch.IInMemoryDeduplicator! deduplicator, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware!>! logger, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
-Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InboxMiddleware(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions!>! options, Excalibur.Dispatch.IInboxStore? inboxStore, Excalibur.Dispatch.IInMemoryDeduplicator? deduplicator, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware!>! logger, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
+Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InboxMiddleware(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions!>! options, Excalibur.Dispatch.IInMemoryDeduplicator! deduplicator, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.TenantContextOptions!>! tenantContextOptions, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
+Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InboxMiddleware(Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions!>! options, Excalibur.Dispatch.IInboxStore? inboxStore, Excalibur.Dispatch.IInMemoryDeduplicator? deduplicator, Microsoft.Extensions.Logging.ILogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware!>! logger, Excalibur.Dispatch.ITenantContext! tenantContext, Microsoft.Extensions.Options.IOptions<Excalibur.Dispatch.TenantContextOptions!>! tenantContextOptions, System.Diagnostics.Metrics.IMeterFactory? meterFactory = null) -> void
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.InvokeAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchRequestDelegate! nextDelegate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
 Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware.Stage.get -> Excalibur.Dispatch.DispatchMiddlewareStage?
 Excalibur.Dispatch.Middleware.Logging.AuditLoggingMiddleware
@@ -1815,7 +1739,7 @@ Excalibur.Dispatch.Middleware.Transaction.ITransaction.CommitAsync(System.Thread
 Excalibur.Dispatch.Middleware.Transaction.ITransaction.Id.get -> string!
 Excalibur.Dispatch.Middleware.Transaction.ITransaction.RollbackAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Dispatch.Middleware.Transaction.ITransactionService
-Excalibur.Dispatch.Middleware.Transaction.ITransactionService.BeginTransactionAsync(object! configuration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Middleware.Transaction.ITransaction!>!
+Excalibur.Dispatch.Middleware.Transaction.ITransactionService.BeginTransactionAsync(Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration configuration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Middleware.Transaction.ITransaction!>!
 Excalibur.Dispatch.Middleware.Transaction.NoTransactionAttribute
 Excalibur.Dispatch.Middleware.Transaction.NoTransactionAttribute.NoTransactionAttribute() -> void
 Excalibur.Dispatch.Middleware.Transaction.RequireTransactionAttribute
@@ -1823,9 +1747,22 @@ Excalibur.Dispatch.Middleware.Transaction.RequireTransactionAttribute.RequireTra
 Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute
 Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute.IsolationLevel.get -> System.Transactions.IsolationLevel
 Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute.IsolationLevel.set -> void
+Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute.ScopeOption.get -> System.Transactions.TransactionScopeOption
+Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute.ScopeOption.set -> void
 Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute.TimeoutSeconds.get -> int
 Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute.TimeoutSeconds.set -> void
 Excalibur.Dispatch.Middleware.Transaction.TransactionAttribute.TransactionAttribute() -> void
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.EnableDistributedTransactions.get -> bool
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.EnableDistributedTransactions.init -> void
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.IsolationLevel.get -> System.Transactions.IsolationLevel
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.IsolationLevel.init -> void
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.ScopeOption.get -> System.Transactions.TransactionScopeOption
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.ScopeOption.init -> void
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.Timeout.get -> System.TimeSpan
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.Timeout.init -> void
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.TransactionConfiguration() -> void
+Excalibur.Dispatch.Middleware.Transaction.TransactionConfiguration.TransactionConfiguration(System.Transactions.IsolationLevel IsolationLevel, System.TimeSpan Timeout, bool EnableDistributedTransactions, System.Transactions.TransactionScopeOption ScopeOption = System.Transactions.TransactionScopeOption.Required) -> void
 Excalibur.Dispatch.Middleware.Transaction.TransactionMiddleware
 Excalibur.Dispatch.Middleware.Transaction.TransactionMiddleware.ApplicableMessageKinds.get -> Excalibur.Dispatch.MessageKinds
 Excalibur.Dispatch.Middleware.Transaction.TransactionMiddleware.InvokeAsync(Excalibur.Dispatch.IDispatchMessage! message, Excalibur.Dispatch.IMessageContext! context, Excalibur.Dispatch.DispatchRequestDelegate! nextDelegate, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<Excalibur.Dispatch.IMessageResult!>
@@ -1961,53 +1898,6 @@ Excalibur.Dispatch.Options.Channels.SpinWaitOptions.SpinCount.set -> void
 Excalibur.Dispatch.Options.Channels.SpinWaitOptions.SpinIterations.get -> int
 Excalibur.Dispatch.Options.Channels.SpinWaitOptions.SpinIterations.set -> void
 Excalibur.Dispatch.Options.Channels.SpinWaitOptions.SpinWaitOptions() -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions.CloudEventBatchOptions() -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions.InitialCapacity.get -> int
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions.InitialCapacity.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions.MaxBatchSizeBytes.get -> long
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions.MaxBatchSizeBytes.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions.MaxEvents.get -> int
-Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions.MaxEvents.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions
-Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions.CloudEventCompressionOptions() -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions.CompressionThreshold.get -> int
-Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions.CompressionThreshold.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions.UseCompression.get -> bool
-Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions.UseCompression.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.CloudEventOptions() -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.Compression.get -> Excalibur.Dispatch.Options.CloudEvents.CloudEventCompressionOptions!
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.Compression.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.DefaultMode.get -> Excalibur.Dispatch.CloudEvents.CloudEventMode
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.DefaultMode.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.DefaultSource.get -> System.Uri!
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.DefaultSource.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.DispatchExtensionPrefix.get -> string!
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.DispatchExtensionPrefix.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.ExcludedExtensions.get -> System.Collections.Generic.HashSet<string!>!
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.Mode.get -> Excalibur.Dispatch.CloudEvents.CloudEventMode
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.Mode.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.Schema.get -> Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions!
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.Schema.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.SpecVersion.get -> CloudNative.CloudEvents.CloudEventsSpecVersion!
-Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions.SpecVersion.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.AutoRegisterSchemas.get -> bool
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.AutoRegisterSchemas.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.CloudEventSchemaOptions() -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.CustomValidator.get -> System.Func<CloudNative.CloudEvents.CloudEvent!, System.Threading.CancellationToken, System.Threading.Tasks.Task<bool>!>?
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.CustomValidator.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.IncludeSchemaVersion.get -> bool
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.IncludeSchemaVersion.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.OutgoingTransformer.get -> System.Func<CloudNative.CloudEvents.CloudEvent!, Excalibur.Dispatch.IDispatchEvent!, Excalibur.Dispatch.IMessageContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>?
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.OutgoingTransformer.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.SchemaProvider.get -> System.Func<System.Type!, string!>?
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.SchemaProvider.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.SchemaVersionProvider.get -> System.Func<System.Type!, string!>?
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.SchemaVersionProvider.set -> void
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.ValidateSchema.get -> bool
-Excalibur.Dispatch.Options.CloudEvents.CloudEventSchemaOptions.ValidateSchema.set -> void
 Excalibur.Dispatch.Options.Configuration.ConsumerOptions
 Excalibur.Dispatch.Options.Configuration.ConsumerOptions.AckAfterHandle.get -> bool
 Excalibur.Dispatch.Options.Configuration.ConsumerOptions.AckAfterHandle.set -> void
@@ -3186,36 +3076,6 @@ Excalibur.Dispatch.Serialization.PluggableSerializationOptions
 Excalibur.Dispatch.Serialization.PluggableSerializationOptions.CurrentSerializerName.get -> string?
 Excalibur.Dispatch.Serialization.PluggableSerializationOptions.CurrentSerializerName.set -> void
 Excalibur.Dispatch.Serialization.PluggableSerializationOptions.PluggableSerializationOptions() -> void
-Excalibur.Dispatch.Serialization.PoolHealth
-Excalibur.Dispatch.Serialization.PoolHealth.Critical = 2 -> Excalibur.Dispatch.Serialization.PoolHealth
-Excalibur.Dispatch.Serialization.PoolHealth.Healthy = 0 -> Excalibur.Dispatch.Serialization.PoolHealth
-Excalibur.Dispatch.Serialization.PoolHealth.Warning = 1 -> Excalibur.Dispatch.Serialization.PoolHealth
-Excalibur.Dispatch.Serialization.PoolStatistics
-Excalibur.Dispatch.Serialization.PoolStatistics.ActiveWriters.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.ActiveWriters.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.CurrentPoolSize.get -> int
-Excalibur.Dispatch.Serialization.PoolStatistics.CurrentPoolSize.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.MaxPoolSize.get -> int
-Excalibur.Dispatch.Serialization.PoolStatistics.MaxPoolSize.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.OptionMismatches.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.OptionMismatches.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.PeakPoolSize.get -> int
-Excalibur.Dispatch.Serialization.PoolStatistics.PeakPoolSize.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.PoolContractions.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.PoolContractions.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.PoolExpansions.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.PoolExpansions.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.PoolStatistics() -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.ThreadLocalHitRate.get -> double
-Excalibur.Dispatch.Serialization.PoolStatistics.ThreadLocalHitRate.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.ThreadLocalHits.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.ThreadLocalHits.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.ThreadLocalMisses.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.ThreadLocalMisses.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.TotalRented.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.TotalRented.init -> void
-Excalibur.Dispatch.Serialization.PoolStatistics.TotalReturned.get -> long
-Excalibur.Dispatch.Serialization.PoolStatistics.TotalReturned.init -> void
 Excalibur.Dispatch.Serialization.PooledSerializationResult
 Excalibur.Dispatch.Serialization.PooledSerializationResult.CopyTo(System.Buffers.IBufferWriter<byte>! writer) -> void
 Excalibur.Dispatch.Serialization.PooledSerializationResult.Dispose() -> void
@@ -3673,8 +3533,6 @@ Microsoft.Extensions.DependencyInjection.AuthorizationPipelineExtensions
 Microsoft.Extensions.DependencyInjection.BackgroundExecutionPipelineExtensions
 Microsoft.Extensions.DependencyInjection.BatchingPipelineExtensions
 Microsoft.Extensions.DependencyInjection.CircuitBreakerPipelineExtensions
-Microsoft.Extensions.DependencyInjection.CloudEventsPipelineExtensions
-Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.ContextValidationDispatchBuilderExtensions
 Microsoft.Extensions.DependencyInjection.ContextValidationServiceCollectionExtensions
 Microsoft.Extensions.DependencyInjection.ContractVersioningPipelineExtensions
@@ -3746,13 +3604,6 @@ abstract Excalibur.Dispatch.Delivery.ProjectionBase<TKey>.Version.get -> long
 abstract Excalibur.Dispatch.Delivery.ProjectionBase<TKey>.Version.set -> void
 abstract Excalibur.Dispatch.Delivery.ProjectionEventHandlerBase<TProjection, TKey, TEvent>.ApplyAsync(TEvent evt, TProjection projection, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TProjection>!
 abstract Excalibur.Dispatch.Delivery.ProjectionEventHandlerBase<TProjection, TKey, TEvent>.ResolveMatchingProjectionsAsync(TEvent evt, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<TProjection>!>!
-const Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.ApplicationJson = "application/json" -> string!
-const Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.ApplicationOctetStream = "application/octet-stream" -> string!
-const Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.CloudEventsBatchJson = "application/cloudevents-batch+json" -> string!
-const Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.CloudEventsJson = "application/cloudevents+json" -> string!
-const Excalibur.Dispatch.CloudEvents.CloudEventVersion.SchemaCompatibilityAttribute = "schemacompatibility" -> string!
-const Excalibur.Dispatch.CloudEvents.CloudEventVersion.SchemaVersionAttribute = "schemaversion" -> string!
-const Excalibur.Dispatch.CloudEvents.CloudEventVersion.SpecVersion = "1.0" -> string!
 const Excalibur.Dispatch.Configuration.DefaultPipelineProfiles.Batch = "batch" -> string!
 const Excalibur.Dispatch.Configuration.DefaultPipelineProfiles.Default = "default" -> string!
 const Excalibur.Dispatch.Configuration.DefaultPipelineProfiles.Direct = "direct" -> string!
@@ -3919,24 +3770,6 @@ static Excalibur.Dispatch.Channels.ChannelInstrumentationExtensions.BeginActivit
 static Excalibur.Dispatch.Channels.Diagnostics.ChannelEventSource.GetChannelTypeName<T>() -> string!
 static Excalibur.Dispatch.Channels.DispatchChannel<T>.CreateBounded(int capacity, System.Threading.Channels.BoundedChannelFullMode fullMode = System.Threading.Channels.BoundedChannelFullMode.Wait, bool singleReader = false, bool singleWriter = false) -> Excalibur.Dispatch.Channels.DispatchChannel<T>!
 static Excalibur.Dispatch.Channels.DispatchChannel<T>.CreateUnbounded(bool singleReader = false, bool singleWriter = false) -> Excalibur.Dispatch.Channels.DispatchChannel<T>!
-static Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.CreateContentTypeHeader(string! mediaType, string? charset = "utf-8", System.Collections.Generic.Dictionary<string!, string!>? parameters = null) -> string!
-static Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.Deserialize(byte[]! data, string! contentType, params CloudNative.CloudEvents.CloudEventAttribute![]! extensionAttributes) -> CloudNative.CloudEvents.CloudEvent!
-static Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.DeserializeBatch(byte[]! data, string! contentType = "application/cloudevents-batch+json", params CloudNative.CloudEvents.CloudEventAttribute![]! extensionAttributes) -> System.Collections.Generic.IReadOnlyList<CloudNative.CloudEvents.CloudEvent!>!
-static Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.GetFormatter(string! contentType) -> CloudNative.CloudEvents.SystemTextJson.JsonEventFormatter!
-static Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.NegotiateContentType(string? acceptHeader, bool supportsBatch = false) -> string!
-static Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.Serialize(CloudNative.CloudEvents.CloudEvent! cloudEvent, string! contentType) -> byte[]!
-static Excalibur.Dispatch.CloudEvents.CloudEventContentTypes.SerializeBatch(Excalibur.Dispatch.CloudEvents.CloudEventBatch! batch, string! contentType = "application/cloudevents-batch+json") -> byte[]!
-static Excalibur.Dispatch.CloudEvents.CloudEventExtensions.ToCloudEvent(this Excalibur.Dispatch.IDispatchEvent! evt, Excalibur.Dispatch.IMessageContext! context) -> CloudNative.CloudEvents.CloudEvent!
-static Excalibur.Dispatch.CloudEvents.CloudEventExtensions.ToDispatchEvent(this CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Excalibur.Dispatch.IDispatchEvent?
-static Excalibur.Dispatch.CloudEvents.CloudEventPayloadSerialization.CreateOptions(System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver! payloadTypeInfoResolver) -> System.Text.Json.JsonSerializerOptions!
-static Excalibur.Dispatch.CloudEvents.CloudEventPayloadSerialization.CreateReflectionOptions() -> System.Text.Json.JsonSerializerOptions!
-static Excalibur.Dispatch.CloudEvents.CloudEventSerializer.CreateWithMetadata(System.Text.Json.JsonSerializerOptions! options) -> Excalibur.Dispatch.CloudEvents.CloudEventSerializer!
-static Excalibur.Dispatch.CloudEvents.CloudEventVersion.CreateVersioned(string! source, string! type, object! data, string! schemaVersion, Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode compatibility = Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode.None) -> CloudNative.CloudEvents.CloudEvent!
-static Excalibur.Dispatch.CloudEvents.CloudEventVersion.GetSchemaCompatibility(this CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode
-static Excalibur.Dispatch.CloudEvents.CloudEventVersion.GetSchemaVersion(this CloudNative.CloudEvents.CloudEvent! cloudEvent) -> string?
-static Excalibur.Dispatch.CloudEvents.CloudEventVersion.IsCompatibleWith(this CloudNative.CloudEvents.CloudEvent! cloudEvent, string! targetVersion, Excalibur.Dispatch.CloudEvents.ISchemaRegistry? registry = null) -> bool
-static Excalibur.Dispatch.CloudEvents.CloudEventVersion.SetSchemaCompatibility(this CloudNative.CloudEvents.CloudEvent! cloudEvent, Excalibur.Dispatch.CloudEvents.SchemaCompatibilityMode mode) -> void
-static Excalibur.Dispatch.CloudEvents.CloudEventVersion.SetSchemaVersion(this CloudNative.CloudEvents.CloudEvent! cloudEvent, string! version) -> void
 static Excalibur.Dispatch.Configuration.DefaultPipelineProfiles.CreateBatchProfile() -> Excalibur.Dispatch.IPipelineProfile!
 static Excalibur.Dispatch.Configuration.DefaultPipelineProfiles.CreateDefaultProfile() -> Excalibur.Dispatch.IPipelineProfile!
 static Excalibur.Dispatch.Configuration.DefaultPipelineProfiles.CreateDirectProfile() -> Excalibur.Dispatch.IPipelineProfile!
@@ -3976,6 +3809,7 @@ static Excalibur.Dispatch.Delivery.Handlers.HandlerResult<TResult>.operator !=(E
 static Excalibur.Dispatch.Delivery.Handlers.HandlerResult<TResult>.operator ==(Excalibur.Dispatch.Delivery.Handlers.HandlerResult<TResult> left, Excalibur.Dispatch.Delivery.Handlers.HandlerResult<TResult> right) -> bool
 static Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TAction, THandler, TResponse>() -> void
 static Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TAction, THandler>() -> void
+static Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<TDocument, THandler>() -> void
 static Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<TEvent, THandler>() -> void
 static Excalibur.Dispatch.Delivery.Handlers.ResultFactoryRegistry.RegisterFactory<T>() -> void
 static Excalibur.Dispatch.Delivery.MessageMetadata.Default.get -> Excalibur.Dispatch.Delivery.MessageMetadata
@@ -4193,18 +4027,6 @@ static Microsoft.Extensions.DependencyInjection.AuthorizationPipelineExtensions.
 static Microsoft.Extensions.DependencyInjection.BackgroundExecutionPipelineExtensions.UseBackgroundExecution(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.BatchingPipelineExtensions.UseBatching(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.CircuitBreakerPipelineExtensions.UseCircuitBreaker(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsPipelineExtensions.UseCloudEventBatching(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Dispatch.Options.CloudEvents.CloudEventBatchOptions!>? configureBatch = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsPipelineExtensions.UseCloudEventTransformation(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Func<CloudNative.CloudEvents.CloudEvent!, Excalibur.Dispatch.IDispatchEvent!, Excalibur.Dispatch.IMessageContext!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! transformer) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsPipelineExtensions.UseCloudEventValidation(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Func<CloudNative.CloudEvents.CloudEvent!, System.Threading.CancellationToken, System.Threading.Tasks.Task<bool>!>! validator) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsPipelineExtensions.UseCloudEvents(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.AddCloudEventOptionsValidation(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.AddCloudEventSchemaAutoRegistration(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Func<System.Type!, string!>! schemaProvider, System.Func<System.Type!, string!>? versionProvider = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.AddCloudEventSchemaRegistry<TRegistry>(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.AddCloudEventSerializerGuard(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.AddCloudEvents(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.AddCloudEvents(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Text.Json.Serialization.Metadata.IJsonTypeInfoResolver! payloadTypeInfoResolver, System.Action<Excalibur.Dispatch.Options.CloudEvents.CloudEventOptions!>? configure = null) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.AddInMemorySchemaRegistry(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
-static Microsoft.Extensions.DependencyInjection.CloudEventsServiceCollectionExtensions.WithCloudEventExtensions(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder, System.Action<System.Collections.Generic.HashSet<string!>!>! configureExclusions) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.ContextValidationDispatchBuilderExtensions.AddLenientContextValidation(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.ContextValidationDispatchBuilderExtensions.AddStrictContextValidation(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!
 static Microsoft.Extensions.DependencyInjection.ContextValidationDispatchBuilderExtensions.UseContextValidation(this Excalibur.Dispatch.Configuration.IDispatchBuilder! builder) -> Excalibur.Dispatch.Configuration.IDispatchBuilder!

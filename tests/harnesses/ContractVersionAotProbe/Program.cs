@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 
@@ -97,7 +98,7 @@ internal static class Probe
 		}
 	}
 
-	private static void AddHandler<TEvent>(IServiceCollection services)
+	private static void AddHandler<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TEvent>(IServiceCollection services)
 		where TEvent : ProbeEvent
 	{
 		HandlerInvokerRegistry.RegisterInvoker<Handler<TEvent>, TEvent>(

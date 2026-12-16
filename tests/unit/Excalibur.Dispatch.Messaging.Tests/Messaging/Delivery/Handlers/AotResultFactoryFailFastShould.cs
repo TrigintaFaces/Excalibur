@@ -25,11 +25,9 @@ public sealed class AotResultFactoryFailFastShould
 	private sealed record ConstructorOnlyResult(string Value);
 
 	[Theory]
-	[InlineData(true, false)]
-	[InlineData(true, true)]
-	[InlineData(false, false)]
-	[InlineData(false, true)]
-	public void PreserveSuccessfulNullReferenceWithoutPayloadConstructor(bool dynamicCodeSupported, bool routed)
+	[InlineData(false)]
+	[InlineData(true)]
+	public void PreserveSuccessfulNullReferenceWithoutPayloadConstructor(bool routed)
 	{
 		ResultFactoryRegistry.RegisterFactory<ConstructorOnlyResult>();
 		var context = new MessageContext();
@@ -38,7 +36,7 @@ public sealed class AotResultFactoryFailFastShould
 			context.CachedRoutingDecision = RoutingDecision.Local;
 		}
 
-		var result = FinalDispatchHandler.CreateTypedResult(null, context, typeof(ConstructorOnlyResult), dynamicCodeSupported);
+		var result = FinalDispatchHandler.CreateTypedResult(null, context, typeof(ConstructorOnlyResult));
 		result.Succeeded.ShouldBeTrue();
 		result.ShouldBeAssignableTo<IMessageResult<ConstructorOnlyResult>>().ReturnValue.ShouldBeNull();
 		if (routed)
@@ -51,15 +49,13 @@ public sealed class AotResultFactoryFailFastShould
 		}
 	}
 
-	[Theory]
-	[InlineData(true)]
-	[InlineData(false)]
-	public void PreserveExistingConstructorOnlyPayload(bool dynamicCodeSupported)
+	[Fact]
+	public void PreserveExistingConstructorOnlyPayload()
 	{
 		ResultFactoryRegistry.RegisterFactory<ConstructorOnlyResult>();
 		var payload = new ConstructorOnlyResult("present");
 		var context = new MessageContext { CachedRoutingDecision = RoutingDecision.Local };
-		var result = FinalDispatchHandler.CreateTypedResult(payload, context, typeof(ConstructorOnlyResult), dynamicCodeSupported);
+		var result = FinalDispatchHandler.CreateTypedResult(payload, context, typeof(ConstructorOnlyResult));
 		result.Succeeded.ShouldBeTrue();
 		result.ShouldBeAssignableTo<IMessageResult<ConstructorOnlyResult>>().ReturnValue.ShouldBeSameAs(payload);
 	}
@@ -98,7 +94,7 @@ public sealed class AotResultFactoryFailFastShould
 		var context = PlainDispatchContext(new UnregisteredResult { Value = 7 });
 
 		var exception = Should.Throw<InvalidOperationException>(
-			() => FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: null, dynamicCodeSupported: false));
+			() => FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: typeof(UnregisteredResult)));
 
 		exception.Message.ShouldContain(typeof(UnregisteredResult).FullName!);
 		exception.Message.ShouldContain("RegisterFactory");
@@ -110,7 +106,7 @@ public sealed class AotResultFactoryFailFastShould
 		var context = RoutedDispatchContext(new UnregisteredResult { Value = 9 });
 
 		var exception = Should.Throw<InvalidOperationException>(
-			() => FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: null, dynamicCodeSupported: false));
+			() => FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: typeof(UnregisteredResult)));
 
 		exception.Message.ShouldContain(typeof(UnregisteredResult).FullName!);
 	}
@@ -125,7 +121,7 @@ public sealed class AotResultFactoryFailFastShould
 		ResultFactoryRegistry.RegisterFactory<RegisteredResult>();
 		var context = PlainDispatchContext(new RegisteredResult { Value = 42 });
 
-		var result = FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: null, dynamicCodeSupported: false);
+		var result = FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: typeof(RegisteredResult));
 
 		result.Succeeded.ShouldBeTrue();
 		var typed = result.ShouldBeOfType<SimpleSuccessMessageResultOfT<RegisteredResult>>();
@@ -138,7 +134,7 @@ public sealed class AotResultFactoryFailFastShould
 		ResultFactoryRegistry.RegisterFactory<RegisteredResult>();
 		var context = RoutedDispatchContext(new RegisteredResult { Value = 43 });
 
-		var result = FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: null, dynamicCodeSupported: false);
+		var result = FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: typeof(RegisteredResult));
 
 		result.Succeeded.ShouldBeTrue();
 
@@ -161,21 +157,9 @@ public sealed class AotResultFactoryFailFastShould
 
 	#endregion
 
-	#region JIT is unaffected
-
-	[Fact]
-	public void StillUseTheReflectiveFactory_OnJit_ForAnUnregisteredResultType()
-	{
-		// The same type that fails fast under AOT must keep working on JIT, where building a factory
-		// at runtime is available.
-		var context = PlainDispatchContext(new UnregisteredResult { Value = 11 });
-
-		var result = FinalDispatchHandler.CreateTypedResult(context.Response, context.Context, actionResultType: null, dynamicCodeSupported: true);
-
-		result.Succeeded.ShouldBeTrue();
-		var typed = result.ShouldBeOfType<SimpleSuccessMessageResultOfT<UnregisteredResult>>();
-		typed.ReturnValue!.Value.ShouldBe(11);
-	}
-
-	#endregion
+	// A region here used to hold RequireTheSameCompiledContractOnJit, which called CreateTypedResult with
+	// dynamicCodeSupported: true to assert it behaved the same as false. Once that parameter was removed
+	// the arm became two identical calls to one path, and the property it protected -- a missing contract
+	// fails fast -- is held by the two FailFast arms above. Deleted rather than left asserting a
+	// distinction the signature no longer makes.
 }

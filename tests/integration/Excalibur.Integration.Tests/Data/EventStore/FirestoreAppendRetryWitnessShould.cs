@@ -114,12 +114,13 @@ public sealed class FirestoreAppendRetryWitnessShould(FirestoreEventStoreContain
     }
 
     [Fact]
-    public async Task PreserveDuplicateMembershipWithoutCertifyingBlankIdentity()
+    public async Task RefuseDuplicateEventIdentifiersBeforeWritingTheBatch()
     {
         var store = Store();
         var stream = Guid.NewGuid().ToString("N");
-        (await store.AppendAsync(stream, "Retry", [E(stream, "A"), E(stream, "A")], -1, CancellationToken.None)).Success.ShouldBeTrue();
-        (await store.AppendAsync(stream, "Retry", [E(stream, "A"), E(stream, "A")], -1, CancellationToken.None)).Outcome.ShouldBe(AppendOutcome.AlreadyCommitted);
+        await Should.ThrowAsync<ArgumentException>(() =>
+            store.AppendAsync(stream, "Retry", [E(stream, "A"), E(stream, "A")], -1, CancellationToken.None).AsTask());
+        (await store.LoadAsync(stream, "Retry", CancellationToken.None)).ShouldBeEmpty();
     }
 
     // A blank event identity cannot be expressed in the serialized append, so it never reaches the store.

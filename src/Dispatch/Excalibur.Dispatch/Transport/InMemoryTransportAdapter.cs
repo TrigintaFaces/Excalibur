@@ -207,6 +207,24 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 			context.SetReceivedTimestampUtc(DateTimeOffset.UtcNow);
 			context.SetMessageDirection(MessageDirection.Inbound);
 
+			// The ambient tenant of the receiving flow, which the nine broker adapters get from the shared
+			// inbound-context factory. This adapter cannot call that factory -- it lives in a package the
+			// factory's own package references, so the dependency runs the wrong way -- and the term is
+			// reproduced here rather than left out because of what this adapter is FOR. A consumer reaches
+			// for it to check their own tenant isolation: they establish a scope, dispatch, and assert the
+			// handler saw their tenant. Without this line they see nothing, so they either conclude the
+			// framework does not isolate, or write the assertion to the absence they observed -- and that
+			// assertion then passes forever while every real transport behaves differently. A testing
+			// double that diverges from the thing it stands in for makes the consumer's own protective
+			// test unable to fail.
+			//
+			// It reads the ambient tenant and fabricates nothing: with no scope established, absence stays
+			// absence. Still diverging from the factory, and recorded rather than silently accepted: the
+			// IDomainEvent.Metadata tenant term and the inbound CorrelationId chain are not reproduced,
+			// because both live in private members of that unreachable factory and copying them here is
+			// how the next divergence gets written.
+			context.ApplyAmbientTenantFallback();
+
 			var result = await dispatcher.DispatchAsync(message, context, cancellationToken).ConfigureAwait(false);
 
 			_meter?.RecordOperationDuration(TransportType, TransportMeter.Receive, stopwatch.Elapsed);
@@ -254,7 +272,6 @@ public sealed partial class InMemoryTransportAdapter : ITransportAdapter, ITrans
 		}
 
 		var messageId = Guid.NewGuid().ToString();
-		var messageType = message.GetType().Name;
 		LogSendingMessage(messageId, destination);
 
 		// Store the message for testing verification

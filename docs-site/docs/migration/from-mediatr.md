@@ -661,8 +661,12 @@ The capabilities below are optional add-ons available in separate packages. They
 Dispatch includes built-in event sourcing support:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+using Excalibur.EventSourcing;
+
 // Aggregate Root
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -697,6 +701,8 @@ public sealed class OrderCommandHandler : IActionHandler<CreateOrderCommand, Cre
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
+    public OrderCommandHandler(IEventSourcedRepository<Order> repository) => _repository = repository;
+
     public async ValueTask<CreateOrderResult> HandleAsync(
         CreateOrderCommand command,
         IMessageContext context,
@@ -712,6 +718,14 @@ public sealed class OrderCommandHandler : IActionHandler<CreateOrderCommand, Cre
         return new CreateOrderResult(order.Id);
     }
 }
+
+public sealed record OrderItem(decimal Price, int Quantity);
+public sealed record CreateOrderResult(string OrderId);
+public sealed record CreateOrderCommand(string CustomerId, List<OrderItem> Items)
+    : IDispatchAction<CreateOrderResult>;
+
+[MessageName("Contoso.Orders.OrderCreatedEvent")]
+public sealed record OrderCreatedEvent(string OrderId, string CustomerId, List<OrderItem> Items) : DomainEvent;
 ```
 
 **MediatR equivalent:** None - requires custom implementation
@@ -915,8 +929,11 @@ public sealed class MyCommandHandler : IActionHandler<MyCommand>
 **Solution:** Dispatch events maintain order within aggregate:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 // Events applied in order
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot
 {
     protected override bool ApplyEventInternal(IDomainEvent @event)
@@ -942,6 +959,17 @@ public class Order : AggregateRoot
     private void ApplyEvent(OrderItemAddedEvent e) { /* set state */ }
     private void ApplyEvent(OrderSubmittedEvent e) { /* set state */ }
 }
+
+[MessageName("Contoso.Orders.OrderItemAddedEvent")]
+public sealed record OrderItemAddedEvent(string OrderId, OrderItem Item) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderSubmittedEvent")]
+public sealed record OrderSubmittedEvent(string OrderId) : DomainEvent;
+
+public sealed record OrderItem(decimal Price, int Quantity);
+
+[MessageName("Contoso.Orders.OrderCreatedEvent")]
+public sealed record OrderCreatedEvent(string OrderId, string CustomerId, List<OrderItem> Items) : DomainEvent;
 ```
 
 ### Issue 4: Pipeline Behavior Registration Order

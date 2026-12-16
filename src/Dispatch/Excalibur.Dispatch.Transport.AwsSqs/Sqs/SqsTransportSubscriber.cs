@@ -197,7 +197,7 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 						continue;
 					}
 
-					LogMessageReceived(received.Id, Source);
+					LogMessageReceived(received.DeliveryId, Source);
 
 					try
 					{
@@ -219,7 +219,7 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 									Id = entryId,
 									ReceiptHandle = sqsMessage.ReceiptHandle,
 								});
-								LogMessageAcknowledged(received.Id, Source);
+								LogMessageAcknowledged(received.DeliveryId, Source);
 								break;
 
 							case MessageAction.Reject:
@@ -232,11 +232,11 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 										Id = entryId,
 										ReceiptHandle = sqsMessage.ReceiptHandle,
 									});
-									LogMessageRejected(received.Id, Source, "discarded: no dead-letter queue is configured");
+									LogMessageRejected(received.DeliveryId, Source, "discarded: no dead-letter queue is configured");
 								}
 								else
 								{
-									LogMessageRejected(received.Id, Source, "left for redrive to the dead-letter queue");
+									LogMessageRejected(received.DeliveryId, Source, "left for redrive to the dead-letter queue");
 								}
 
 								break;
@@ -248,7 +248,7 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 									ReceiptHandle = sqsMessage.ReceiptHandle,
 									VisibilityTimeout = SqsTransportReceiver.RequeueVisibilitySeconds(received.DeliveryCount),
 								});
-								LogMessageRequeued(received.Id, Source);
+								LogMessageRequeued(received.DeliveryId, Source);
 								break;
 						}
 					}
@@ -258,7 +258,7 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 					}
 					catch (Exception ex)
 					{
-						LogError(received.Id, Source, ex);
+						LogError(received.DeliveryId, Source, ex);
 
 						// Visible again after the redelivery backoff, not at once.
 						requeueEntries.Add(new ChangeMessageVisibilityBatchRequestEntry
@@ -328,7 +328,7 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 
 		using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		using var handlerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-		var heartbeatTask = RunVisibilityHeartbeatAsync(received.Id, receiptHandle, handlerCts, heartbeatCts.Token);
+		var heartbeatTask = RunVisibilityHeartbeatAsync(received.DeliveryId, receiptHandle, handlerCts, heartbeatCts.Token);
 
 		try
 		{
@@ -516,7 +516,7 @@ internal sealed partial class SqsTransportSubscriber : ITransportSubscriber
 
 		return new TransportReceivedMessage
 		{
-			Id = sqsMessage.MessageId,
+			DeliveryId = sqsMessage.MessageId,
 			// The producer's id when it sent one; otherwise the SQS message id, which every redelivery keeps.
 			MessageId = properties.TryGetValue("message-id", out var producerId) && producerId is string { Length: > 0 } pid
 				? pid

@@ -1,5 +1,6 @@
 using Excalibur.Compliance;
 using Excalibur.Compliance.Soc2;
+using Excalibur.Dispatch;
 
 namespace Excalibur.Compliance.Tests.Soc2;
 
@@ -10,7 +11,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Save_and_retrieve_report()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var report = CreateReport();
 
 		await store.SaveReportAsync(report, CancellationToken.None).ConfigureAwait(false);
@@ -25,7 +26,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Return_null_for_unknown_report()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 
 		var result = await store.GetReportAsync(Guid.NewGuid(), CancellationToken.None).ConfigureAwait(false);
 
@@ -35,7 +36,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Throw_for_null_report()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 
 		await Should.ThrowAsync<ArgumentNullException>(
 			() => store.SaveReportAsync(null!, CancellationToken.None)).ConfigureAwait(false);
@@ -44,7 +45,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Delete_existing_report()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var report = CreateReport();
 		await store.SaveReportAsync(report, CancellationToken.None).ConfigureAwait(false);
 
@@ -58,7 +59,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Return_false_when_deleting_unknown_report()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 
 		var result = await store.DeleteReportAsync(Guid.NewGuid(), CancellationToken.None).ConfigureAwait(false);
 
@@ -68,7 +69,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task List_reports_with_no_filter()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(), CancellationToken.None).ConfigureAwait(false);
 
@@ -80,7 +81,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Filter_reports_by_type()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeI), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeII), CancellationToken.None).ConfigureAwait(false);
 
@@ -94,7 +95,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Filter_reports_by_opinion()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(overallLevel: ComplianceLevel.FullyCompliant), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(overallLevel: ComplianceLevel.NonCompliant), CancellationToken.None).ConfigureAwait(false);
 
@@ -108,7 +109,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Apply_pagination()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		for (var i = 0; i < 5; i++)
 		{
 			await store.SaveReportAsync(CreateReport(), CancellationToken.None).ConfigureAwait(false);
@@ -123,7 +124,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Get_report_count_with_filter()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeI), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeI), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeII), CancellationToken.None).ConfigureAwait(false);
@@ -137,7 +138,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public void Track_report_count()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 
 		store.ReportCount.ShouldBe(0);
 	}
@@ -145,7 +146,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Clear_all_reports()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(), CancellationToken.None).ConfigureAwait(false);
 
@@ -157,7 +158,7 @@ public sealed class InMemorySoc2ReportStoreShould
 	[Fact]
 	public async Task Sort_reports_ascending()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var older = CreateReport();
 		var newer = CreateReport();
 		await store.SaveReportAsync(older, CancellationToken.None).ConfigureAwait(false);
@@ -168,6 +169,9 @@ public sealed class InMemorySoc2ReportStoreShould
 
 		results.Count.ShouldBe(2);
 	}
+
+	private static InMemorySoc2ReportStore NewStore() =>
+		new(A.Fake<ITenantContext>(), Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()));
 
 	private static Soc2Report CreateReport(
 		Soc2ReportType type = Soc2ReportType.TypeI,

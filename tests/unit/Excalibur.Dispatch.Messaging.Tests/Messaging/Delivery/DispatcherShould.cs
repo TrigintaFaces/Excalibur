@@ -38,6 +38,8 @@ public sealed class DispatcherShould
 
 	public DispatcherShould()
 	{
+		ResultFactoryRegistry.RegisterFactory<int>();
+		ResultFactoryRegistry.RegisterFactory<string?>();
 		_context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => _context.Items).Returns(_contextItems);
 
@@ -689,7 +691,7 @@ public sealed class DispatcherShould
 		var handlerEntry = new HandlerRegistryEntry(
 			typeof(LocalTransportNullableQuery),
 			typeof(LocalTransportNullableQueryHandler),
-			expectsResponse: true);
+			expectsResponse: true, responseType: typeof(string));
 		IHandlerRegistryEntry outEntry = handlerEntry;
 		_ = A.CallTo(() => registry.TryGetHandler(typeof(LocalTransportNullableQuery), out outEntry))
 			.Returns(true)
@@ -748,7 +750,7 @@ public sealed class DispatcherShould
 		var handlerEntry = new HandlerRegistryEntry(
 			typeof(LocalTransportNullableQuery),
 			typeof(LocalTransportNullableQueryHandler),
-			expectsResponse: true);
+			expectsResponse: true, responseType: typeof(string));
 		IHandlerRegistryEntry outEntry = handlerEntry;
 		_ = A.CallTo(() => registry.TryGetHandler(typeof(LocalTransportNullableQuery), out outEntry))
 			.Returns(true)
@@ -953,7 +955,7 @@ public sealed class DispatcherShould
 		var finalLogger = A.Fake<ILogger<FinalDispatchHandler>>();
 		var busOptionsMap = new Dictionary<string, MessageBusOptions>();
 
-		var handlerEntry = new HandlerRegistryEntry(typeof(LocalTransportQuery), typeof(LocalTransportQueryHandler), expectsResponse: true);
+		var handlerEntry = new HandlerRegistryEntry(typeof(LocalTransportQuery), typeof(LocalTransportQueryHandler), expectsResponse: true, responseType: typeof(int));
 		IHandlerRegistryEntry outEntry = handlerEntry;
 		_ = A.CallTo(() => registry.TryGetHandler(typeof(LocalTransportQuery), out outEntry))
 			.Returns(true)

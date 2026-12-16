@@ -315,7 +315,7 @@ public sealed class DynamoDbStreamsSubscriptionDocumentIdShould
 			var options = A.Fake<IChangeFeedOptions>();
 			A.CallTo(() => options.PollingInterval).Returns(TimeSpan.FromMilliseconds(1));
 			A.CallTo(() => options.MaxBatchSize).Returns(100);
-			A.CallTo(() => options.StartPosition).Returns(ChangeFeedStartPosition.Beginning);
+			A.CallTo(() => options.Position).Returns(ChangeFeedPosition.Beginning);
 
 			await using var subscription = new DynamoDbStreamsSubscription<Doc>(
 				Client, Streams, TableName, PartitionKeyAttribute, SortKeyAttribute, options, NullLogger.Instance);

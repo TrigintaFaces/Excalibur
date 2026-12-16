@@ -123,7 +123,13 @@ public sealed class InboxMiddlewareTraceReparentShould
 			.Returns(new LeaseToken("test-lease"));
 
 		var options = Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true });
-		return new InboxMiddleware(options, inboxStore: null, deduplicator, NullLogger<InboxMiddleware>.Instance);
+		return new InboxMiddleware(
+			options,
+			inboxStore: null,
+			deduplicator,
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 	}
 
 	private static IMessageContext CreateContext(string? traceParent)
@@ -131,7 +137,11 @@ public sealed class InboxMiddlewareTraceReparentShould
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		_ = A.CallTo(() => context.Features).Returns(new Dictionary<Type, object>());
+		// The identifier is deliberate setup, so the fixture must also say it was SUPPLIED rather than
+		// minted. A context that states no provenance offers no deduplication identity, so the message
+		// would bypass the inbox before its activity is ever started -- and these arms assert on it.
 		_ = A.CallTo(() => context.MessageId).Returns("inbox-msg-1");
+		_ = A.CallTo(() => context.MessageIdWasAssigned).Returns(true);
 
 		if (traceParent is not null)
 		{

@@ -42,7 +42,9 @@ internal static class InboxCrashedHolderRecovery
 				new InboxConfigurationOptions { Enabled = true, ProcessingTimeout = ProcessingTimeout }),
 			store,
 			deduplicator: null,
-			NullLogger<InboxMiddleware>.Instance);
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 		var messageId = $"crashed-holder-{Guid.NewGuid():N}";
 		var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -93,7 +95,7 @@ internal static class InboxCrashedHolderRecovery
 
 		// The crashed holder wakes up and reports success: its finalize must not disturb the new record.
 		never.SetResult(MessageResult.Success());
-		var entry = await store.GetEntryAsync(messageId, typeof(Probe).FullName!, CancellationToken.None).ConfigureAwait(false);
+		var entry = await store.GetEntryAsync(messageId, ProbeName, CancellationToken.None).ConfigureAwait(false);
 		entry.ShouldNotBeNull();
 		entry.Status.ShouldBe(InboxStatus.Processed);
 	}
@@ -109,5 +111,10 @@ internal static class InboxCrashedHolderRecovery
 			},
 			CancellationToken.None).ConfigureAwait(false);
 
+	// The middleware's second key term is the name the message DECLARES, not its CLR type name, so the
+	// entry this arm reads back is addressed by the declared name.
+	internal const string ProbeName = "zz.probe.crashed-holder";
+
+	[MessageName(ProbeName)]
 	internal sealed class Probe : IDispatchMessage;
 }

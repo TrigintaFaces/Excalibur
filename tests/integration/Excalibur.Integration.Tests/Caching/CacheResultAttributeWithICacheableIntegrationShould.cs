@@ -77,7 +77,6 @@ public sealed class CacheResultAttributeWithICacheableIntegrationShould
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CacheResultAttributeWithICacheableIntegrationShould).Assembly);
 			_ = dispatch.UseResilience();
 			_ = dispatch.UseCaching()
 				.WithCachingOptions(o =>

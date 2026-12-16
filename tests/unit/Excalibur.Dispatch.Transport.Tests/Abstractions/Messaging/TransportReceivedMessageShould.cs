@@ -13,7 +13,7 @@ public sealed class TransportReceivedMessageShould
     public void Have_Default_Id_As_Empty()
     {
         var msg = new TransportReceivedMessage();
-        msg.Id.ShouldBe(string.Empty);
+        msg.DeliveryId.ShouldBe(string.Empty);
     }
 
     [Fact]
@@ -23,7 +23,7 @@ public sealed class TransportReceivedMessageShould
         var lockExpires = now.AddMinutes(5);
         var msg = new TransportReceivedMessage
         {
-            Id = "msg-1",
+            DeliveryId = "msg-1",
             Body = new byte[] { 1, 2 },
             ContentType = "application/json",
             MessageType = "OrderPlaced",
@@ -37,7 +37,7 @@ public sealed class TransportReceivedMessageShould
             LockExpiresAt = lockExpires,
         };
 
-        msg.Id.ShouldBe("msg-1");
+        msg.DeliveryId.ShouldBe("msg-1");
         msg.Body.ToArray().ShouldBe([1, 2]);
         msg.ContentType.ShouldBe("application/json");
         msg.MessageType.ShouldBe("OrderPlaced");

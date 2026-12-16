@@ -61,5 +61,10 @@
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Data.InMemory\Excalibur.Data.InMemory.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Inbox.InMemory\Excalibur.Inbox.InMemory.csproj" />
     <ProjectReference Include="..\\..\\Shared\\Tests.Shared\Tests.Shared.csproj" />
+    <!-- The generators were absent here, so nothing in this 5,900-test assembly exercised them. That is
+         what hid the accessibility defect: the generators emitted a reference to a private nested
+         middleware or result type and no suite compiled the result. Referencing them makes the whole
+         assembly a consumer-shaped build of the generated output. -->
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

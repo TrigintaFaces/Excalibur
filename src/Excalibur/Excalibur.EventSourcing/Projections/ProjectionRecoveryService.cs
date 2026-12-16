@@ -181,48 +181,39 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 				return;
 			}
 
-			if (positioned is null || (readAt is null && replayed.HighestPosition is null))
+			if (positioned is null)
 			{
-				// Either the store does not record positions, or there is neither a position to
-				// preserve nor one to claim. Nothing can be conditional on anything.
+				// This store records no position at all, so there is nothing for a write to be
+				// conditional on and no third state to state.
 				//
-				// THE STATE HERE IS A COMPLETE FOLD, and saying so is what stops this path recording the
-			// opposite. Writing it through the blind surface would record "not a fold over any prefix",
-			// which is false -- the replay folded the whole stream -- and the next batch would then be
-			// REFUSED against a row this method had just correctly rebuilt.
-			//
-			// WHAT REACHES THIS BRANCH, corrected: only an aggregate with NO EVENTS AT ALL, or a store
-			// that records no positions. It is NOT the erasure path any more. The highest position is now
-			// taken over every event EXAMINED rather than every event folded, so a fully erased aggregate
-			// yields the position of its highest tombstone and takes the numbered path above -- which is
-			// the point, because a row left with no number is UNADVANCEABLE by the live apply path: every
-			// subsequent batch is refused until someone rebuilds the projection.
-			//
-			// Superseded wording, quoted so an inheritor recognises it: "A fully erased aggregate yields
-			// no position BY CONSTRUCTION -- every event is a tombstone and the replay skips them all --
-			// so recovery lands here on exactly the compliance path that runs most often." That was true
-			// until the position was taken over examined events; it is now the case this branch no longer
-			// sees.
-			//
-			// KNOWN GAP, not fixed here: for an aggregate with no events the state written is the EMPTY
-			// fold, which overwrites whatever the row held. Recovering an aggregate that has no history is
-			// arguably a no-op rather than a wipe, and the row it leaves carries no number and is therefore
-			// unadvanceable until rebuilt. That is a separate question from the one this change closes.
-			if (positioned is not null)
-				{
-					await positioned.UpsertUnnumberedAsync(aggregateId, replayed.State, cancellationToken)
-						.ConfigureAwait(false);
-				}
-				else
-				{
-					// No position is recorded by this store at all, so there is no third state to state.
-					await store.UpsertAsync(aggregateId, replayed.State, cancellationToken)
-						.ConfigureAwait(false);
-				}
+				// Superseded wording, quoted so an inheritor recognises it: this branch also carried the
+				// case "there is neither a position to preserve nor one to claim", and on a POSITIONED
+				// store it wrote the fold with no number -- a row the live apply path can never advance
+				// from, so every subsequent batch was refused until someone rebuilt the projection. That
+				// case cannot occur and the write is gone: an aggregate with no events at all returns
+				// above, and for every other aggregate the replay below REFUSES to proceed when any
+				// examined event carries no global position. So a positioned store always reaches this
+				// method with a number, which is what the guard after this block states.
+				await store.UpsertAsync(aggregateId, replayed.State, cancellationToken)
+					.ConfigureAwait(false);
 
 				LogRecovered(aggregateId, replayed.EventCount, typeof(TProjection).Name);
 				return;
 			}
+
+			// A POSITIONED STORE HAS A NUMBER HERE, ESTABLISHED RATHER THAN ASSUMED, and the guard is what
+			// keeps the re-fold below from dereferencing a position that is not there. Two facts combine:
+			// an aggregate with no events returned above, and ReplayAsync throws when a positioned store
+			// is in play and any examined event -- a tombstone included, since erasure takes the payload
+			// and not the position -- carries no global position. So the maximum over the examined set
+			// exists whenever anything was examined at all.
+			var highest = replayed.HighestPosition
+				?? throw new InvalidOperationException(
+					$"Recovery of projection '{typeof(TProjection).Name}' for aggregate '{aggregateId}' "
+					+ $"replayed {replayed.EventCount} events and obtained no global position from any of "
+					+ "them, which the event store is required to refuse before reaching this point. "
+					+ "Nothing was written. This is a defect in the event store's position reporting, not "
+					+ "a condition retrying can clear.");
 
 			// ADVANCE vs RE-FOLD, decided by a comparison already in hand.
 			//
@@ -236,17 +227,16 @@ internal sealed class ProjectionRecoveryService : IProjectionRecovery
 			// requires the new position to exceed the stored one, so a caught-up row is refused and the
 			// refusal reads as "someone is ahead, you are done" -- which is how an erasure remedy came to
 			// report success while writing nothing.
-			var advancing = replayed.HighestPosition is { } h && (readAt is not { } at || h > at);
+			var advancing = readAt is not { } at || highest > at;
 
 			if (advancing)
 			{
 				var advanced = await positioned
 					.UpsertAtPositionAsync(
-						aggregateId, replayed.State, readAt, replayed.HighestPosition!.Value, cancellationToken)
+						aggregateId, replayed.State, readAt, highest, cancellationToken)
 					.ConfigureAwait(false);
 
-				if (PositionedProjectionWriter<TProjection>.IsSettled(
-						advanced, replayed.HighestPosition!.Value))
+				if (PositionedProjectionWriter<TProjection>.IsSettled(advanced, highest))
 				{
 					// Settled covers three endings, and all three mean STOP. The write landed; or the
 					// row is gone, which is how erasure removes personal data and re-folding would

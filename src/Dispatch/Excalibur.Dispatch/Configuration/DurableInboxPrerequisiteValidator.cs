@@ -60,6 +60,21 @@ internal sealed class DurableInboxPrerequisiteValidator
 			return;
 		}
 
+		// The inbox stage being OPERATIVE is not the same statement as "this host wants the DURABLE
+		// inbox", and keying on the first alone made light mode unreachable: the stage is the only
+		// middleware that deduplicates and it selects in-memory versus store-backed by whether a store is
+		// registered, so a light-mode host is an operative stage with no store -- exactly the shape
+		// refused below. Consumer.Dedupe.Enabled is the statement of which mode was asked for, and until
+		// it was read here nothing in the framework consulted it, so the two intents shared one flag.
+		//
+		// The guard keeps the whole case it was written for: every route that asks for durability
+		// (AddDispatchWithDurability, WithInbox, WithInboxMode) sets this false, so a host that requested
+		// a store and forgot to register one is still refused.
+		if (_options.Value.Consumer.Dedupe.Enabled)
+		{
+			return;
+		}
+
 		// Read descriptors rather than resolving. The non-keyed contract is aliased to the keyed "default"
 		// registration with GetRequiredKeyedService, so resolving it when no store exists throws instead of
 		// returning null — which would turn this check's own probe into the failure it is meant to report.

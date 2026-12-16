@@ -109,7 +109,8 @@ tagged with `operation.result`, whose values include `success`, `concurrency_con
 ## Projections and materialized views
 
 Meters: `Excalibur.EventSourcing.Projections` (`excalibur.projection.error.count`, tagged with
-`projection.type` and `error.type`) and `Excalibur.EventSourcing.MaterializedViews`
+`projection.type` and `error.type`; and `excalibur.projection.contention.count`, tagged with
+`projection.type`) and `Excalibur.EventSourcing.MaterializedViews`
 (`materialized_view.staleness`, `materialized_view.state`, `materialized_view.refresh.duration`,
 `materialized_view.refresh.failures`).
 
@@ -118,6 +119,7 @@ Meters: `Excalibur.EventSourcing.Projections` (`excalibur.projection.error.count
 | A projection handler throws on an event | `113103`; `excalibur.projection.error.count` rises with the `error.type` tag | The error is recorded. The projection does not silently advance past an event it did not apply. | Fix the handler, then rebuild the projection. |
 | A projection falls behind the stream | `113102` *projection behind*; `materialized_view.staleness` climbs for views | Nothing — it catches up when it can. | Reads are stale meanwhile. Treat staleness as an SLI, not an error. |
 | An async projection host errors | `113205`; individual event errors as `113204` | The host logs and continues; checkpoints are saved as `113203`. | A checkpoint that stops advancing while events arrive means the host is stuck, not slow. |
+| Another writer advanced a projection first | `113209` *(Warning)*; `excalibur.projection.contention.count` rises. Deliberately **not** on `excalibur.projection.error.count`, and projection health is **not** marked. | The losing fold is discarded, the checkpoint is not advanced, and the batch is redelivered and refolded from the current state. Nothing is lost; no operator action resolves it. | Nothing, at a low rate — this is the positioned write doing its job when more than one host advances the same projection. A **sustained** rate means more hosts are running a background projection cursor than you intend: leave `EnableProjectionProcessing` in the host meant to poll and switch the others to `AddProjectionProcessor`, which stands their cursor down. |
 | A rebuild is requested while one is already running | `113108` | The second request is **rejected**, not queued. | Wait for the first. `GetStatusAsync` reports progress. |
 | An event errors during a rebuild | `113105` | Recorded; the rebuild continues. | Review before trusting the rebuilt view. |
 | A rebuild finds no store to persist into | `113107` | The rebuild produces nothing durable. | Register a projection store. |

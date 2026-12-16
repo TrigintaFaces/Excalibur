@@ -13,6 +13,10 @@ public sealed partial class SqlServerOutboxStore
     object? IServiceProvider.GetService(Type serviceType)
     {
         ArgumentNullException.ThrowIfNull(serviceType);
+        if (serviceType == typeof(IOutboxSchemaProbe))
+        {
+            return _schemaProbe;
+        }
         if (serviceType == typeof(IOutboxPreparer))
         {
             return _legacyJsonOptions is null ? new OrdinaryPreparation(this) : null;

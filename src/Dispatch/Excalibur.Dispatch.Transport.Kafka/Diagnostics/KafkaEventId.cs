@@ -400,6 +400,12 @@ internal static class KafkaEventId
 	/// <summary>DLQ consumer subscribed to a topic.</summary>
 	public const int DlqTopicSubscribed = 22615;
 
+	/// <summary>Private DLQ producer disposal failed; unrelated service cleanup continues.</summary>
+	public const int DlqProducerDisposeFailed = 22616;
+
+	/// <summary>A private dead-letter reader failed a native cleanup step.</summary>
+	public const int DlqConsumerCleanupFailed = 22617;
+
 	// ========================================
 	// 22700-22799: ITransportSender (was ICloudMessagePublisher)
 	// ========================================
@@ -634,4 +640,10 @@ internal static class KafkaEventId
 
 	/// <summary>A handler ran past its poll-interval budget, so its record was not committed and is redelivered.</summary>
 	public const int TransportSubscriberHandlerBudgetExceeded = 22955;
+
+	/// <summary>A receive shutdown cancellation callback failed; entered operations are still drained.</summary>
+	public const int ReceiveCancellationFailed = 22956;
+
+	/// <summary>Closing or disposing the owned consumer failed; remaining container cleanup continues.</summary>
+	public const int SharedConsumerCloseFailed = 22957;
 }

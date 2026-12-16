@@ -37,7 +37,7 @@ namespace Excalibur.Integration.Tests.Data.Inbox;
 public sealed class InboxAndOutboxCommitTogetherShould : IAsyncLifetime
 {
 	private const string DatabaseName = "inbox_outbox_atomic";
-	private const string HandlerType = "Excalibur.Integration.Tests.Data.Inbox.InboxAndOutboxCommitTogetherShould+Probe";
+	private const string HandlerType = "Excalibur.Integration.Tests.Data.Inbox.InboxAndOutboxCommitTogetherShould.Probe";
 
 	private readonly SqlServerInboxStoreContainerFixture _fixture;
 	private string _connectionString = string.Empty;
@@ -106,7 +106,11 @@ public sealed class InboxAndOutboxCommitTogetherShould : IAsyncLifetime
 			"precondition: the registered SQL Server outbox must offer transactional preparation");
 		var inbox = new InboxMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true }),
-			Inbox(provider), deduplicator: null, NullLogger<InboxMiddleware>.Instance);
+			Inbox(provider),
+			deduplicator: null,
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 		var staging = new OutboxStagingMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new OutboxStagingOptions { Enabled = true }),
 			outbox, new DispatchJsonSerializer(), NullLogger<OutboxStagingMiddleware>.Instance);
@@ -163,6 +167,7 @@ public sealed class InboxAndOutboxCommitTogetherShould : IAsyncLifetime
 		return (int)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
 	}
 
+	[MessageName(HandlerType)]
 	internal sealed class Probe : IDispatchMessage;
 
 	internal sealed record Emitted(string Value) : IIntegrationEvent;

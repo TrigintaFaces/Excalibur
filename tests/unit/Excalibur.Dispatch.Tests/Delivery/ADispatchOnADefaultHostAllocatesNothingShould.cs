@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch.Delivery;
 using Excalibur.Dispatch.Messaging;
+using Excalibur.Dispatch.Tests.Helpers;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -168,11 +169,19 @@ public sealed class ADispatchOnADefaultHostAllocatesNothingShould(ITestOutputHel
 		_ = services.AddActionHandler<AllocationCommand, AllocationCommandHandler>(ServiceLifetime.Singleton);
 		_ = services.AddActionHandler<AllocationQuery, int, AllocationQueryHandler>(ServiceLifetime.Singleton);
 		_ = services.AddActionHandler<CountedCommand, CountingCommandHandler>(ServiceLifetime.Singleton);
+		var subjectContracts = new List<Type>
+		{
+			typeof(IActionHandler<AllocationCommand>),
+			typeof(IActionHandler<AllocationQuery, int>),
+			typeof(IActionHandler<CountedCommand>),
+		};
 		if (withAccessor)
 		{
 			WithAccessor(services);
+			subjectContracts.Add(typeof(IActionHandler<AccessorProbe>));
 		}
 
+		HandlerCompositionIsolation.RetainHandlerContracts(services, [.. subjectContracts]);
 		return services.BuildServiceProvider();
 	}
 

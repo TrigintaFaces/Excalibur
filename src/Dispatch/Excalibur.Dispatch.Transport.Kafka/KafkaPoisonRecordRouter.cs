@@ -28,16 +28,15 @@ namespace Excalibur.Dispatch.Transport.Kafka;
 /// </para>
 /// <para>
 /// <see cref="RouteAsync"/> returning means the caller may settle the offset. When it throws, the
-/// dead-letter write did not happen and the caller must NOT settle: the record has to be redelivered and
+/// dead-letter write was not confirmed and the caller must NOT settle: the record has to be redelivered and
 /// routed again. With no dead-letter queue configured the record is discarded, logged as an Error and
 /// counted, because nothing else can hold it.
 /// </para>
 /// <para>
-/// A dead-letter write that can never succeed — a body above the dead-letter producer's size ceiling, a
-/// missing topic on a cluster that does not create them, a denied ACL — does NOT keep the record owed.
-/// Retrying it forever would stall the partition permanently and silently on a record that is already
-/// unprocessable. A body-less tombstone naming the position is written instead, so the drop is recorded
-/// rather than invisible.
+/// A permanent size refusal of the body triggers a body-less tombstone naming its position.
+/// Only a permanent size refusal of that tombstone permits deliberate discard. Missing topics, denied
+/// ACLs, cancellation and unconfirmed delivery keep the record owed; an unconfirmed copy may already
+/// exist, so a retry can create a duplicate.
 /// </para>
 /// <para>
 /// The copy is faithful in its body but not in its headers: Kafka header values are decoded as UTF-8
@@ -196,11 +195,7 @@ internal sealed partial class KafkaPoisonRecordRouter
 				// speed -- thousands of refused produces a second, an Error line for each, against a fault
 				// that is usually seconds from fixing itself. The wait happens here because here is the only
 				// place that knows the attempt failed AND that the caller is about to try again.
-				LogDeadLetterFailed(_source, record.Partition.Value, record.Offset.Value, ex);
-
-				var attempt = _consecutiveFailures.AddOrUpdate(record.TopicPartition, 1, static (_, count) => count + 1);
-				await Task.Delay(RetryPacing.CalculateDelay(attempt), _timeProvider, cancellationToken)
-					.ConfigureAwait(false);
+				await PaceRetryableFailureAsync(record, ex, cancellationToken).ConfigureAwait(false);
 
 				throw;
 			}
@@ -225,9 +220,8 @@ internal sealed partial class KafkaPoisonRecordRouter
 	/// Records the position of a poison record whose body could not be written, so it is not dropped silently.
 	/// </summary>
 	/// <remarks>
-	/// Last resort. If the tombstone cannot be written either, the record is discarded with an Error and a
-	/// metric rather than stalling the partition: at that point nothing this consumer can do preserves it,
-	/// and refusing to move would trade a lost record for a stopped partition AND a lost record.
+	/// Only the tombstone's own permanent size refusal permits discard with an Error and a metric.
+	/// Other failures leave the source owed, even though an unconfirmed destination copy may exist.
 	/// </remarks>
 	private async Task WriteTombstoneAsync(
 		global::Confluent.Kafka.ConsumeResult<string, byte[]> record,
@@ -242,8 +236,8 @@ internal sealed partial class KafkaPoisonRecordRouter
 			// BUILT, never copied. Deriving the tombstone from the record would carry the record's headers
 			// with it, and a record can be over the producer's ceiling BECAUSE of its headers -- so a copied
 			// tombstone is refused for the same reason the body was, in exactly the case this path exists to
-			// handle. Every field below is bounded by construction: the position is fixed-width, the key and
-			// the driver's message are capped, and nothing else is carried.
+			// handle. The fields below cap the key and driver's message. The DLQ writer can still add the
+			// original exception message and stack trace, so this is not a total wire-size bound.
 			var tombstone = new TransportMessage
 			{
 				Id = string.Create(
@@ -265,6 +259,12 @@ internal sealed partial class KafkaPoisonRecordRouter
 		}
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
+			if (!IsPermanent(ex))
+			{
+				await PaceRetryableFailureAsync(record, ex, cancellationToken).ConfigureAwait(false);
+				throw;
+			}
+
 			LogDiscardedAfterRefusal(_source, record.Partition.Value, record.Offset.Value, ex);
 			_discarded?.Add(1, tags);
 			return;
@@ -273,6 +273,24 @@ internal sealed partial class KafkaPoisonRecordRouter
 		_ = _consecutiveFailures.TryRemove(record.TopicPartition, out _);
 		LogTombstoned(_source, record.Partition.Value, record.Offset.Value, record.Message?.Value?.Length ?? 0);
 		_deadLettered?.Add(1, tags);
+	}
+
+	private async Task PaceRetryableFailureAsync(
+		global::Confluent.Kafka.ConsumeResult<string, byte[]> record,
+		Exception exception,
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			LogDeadLetterFailed(_source, record.Partition.Value, record.Offset.Value, exception);
+		}
+		catch (Exception)
+		{
+			// A diagnostic must not replace the producer failure or change its retry classification.
+		}
+
+		var attempt = _consecutiveFailures.AddOrUpdate(record.TopicPartition, 1, static (_, count) => count + 1);
+		await Task.Delay(RetryPacing.CalculateDelay(attempt), _timeProvider, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <summary>
@@ -302,7 +320,7 @@ internal sealed partial class KafkaPoisonRecordRouter
 			or ErrorCode.RecordListTooLarge;
 
 	/// <summary>
-	/// Caps a value carried onto a tombstone, so the tombstone's size is bounded by construction.
+	/// Caps an individual value carried onto a tombstone; this does not bound every DLQ header.
 	/// </summary>
 	private static string Truncate(string value, int maxChars) =>
 		value.Length <= maxChars ? value : value[..maxChars];

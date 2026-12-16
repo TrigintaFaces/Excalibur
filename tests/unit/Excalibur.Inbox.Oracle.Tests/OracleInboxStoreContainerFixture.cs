@@ -112,6 +112,8 @@ public sealed class OracleInboxStoreContainerFixture : ContainerFixtureBase
 				LastError          VARCHAR2(4000),
 				RetryCount         NUMBER(10)     DEFAULT 0        NOT NULL,
 				LastAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
+				LeaseToken VARCHAR2(32) NULL,
+				RecoveryDisposition NUMBER(10) DEFAULT 0 NOT NULL,
 				NextAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
 				LeaseExpiresAtUtc  TIMESTAMP(7) WITH TIME ZONE,
 				CorrelationId      VARCHAR2(255),
@@ -179,6 +181,8 @@ public sealed class OracleInboxStoreContainerFixture : ContainerFixtureBase
 				LastError          VARCHAR2(4000),
 				RetryCount         NUMBER(10)     DEFAULT 0        NOT NULL,
 				LastAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
+				LeaseToken VARCHAR2(32) NULL,
+				RecoveryDisposition NUMBER(10) DEFAULT 0 NOT NULL,
 				NextAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
 				LeaseExpiresAtUtc  TIMESTAMP(7) WITH TIME ZONE,
 				CorrelationId      VARCHAR2(255),
@@ -233,7 +237,7 @@ public sealed class OracleInboxStoreContainerFixture : ContainerFixtureBase
 	}
 
 	// ODP.NET surfaces TIMESTAMP WITH TIME ZONE as DateTime via IDataReader.GetValue; map both DateTime
-	// (assumed UTC — the store stores UTC via SYS_EXTRACT_UTC and DateTimeOffset.UtcNow) and DateTimeOffset
+	// (assumed UTC — the store stores UTC via SYSTIMESTAMP AT TIME ZONE 'UTC' and DateTimeOffset.UtcNow) and DateTimeOffset
 	// into DateTimeOffset so the store's row properties bind. On write, ODP.NET accepts DateTimeOffset for
 	// a TSTZ bind directly.
 	private sealed class DateTimeOffsetTypeHandler : SqlMapper.TypeHandler<DateTimeOffset>

@@ -103,7 +103,10 @@ public record OrderCancelled(Guid OrderId, string Reason) : DomainEvent;
 ### 2. Create an Aggregate
 
 ```csharp
-[MessageName("Order")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -143,7 +146,7 @@ public class Order : AggregateRoot<Guid>
     }
 
     // Event application - uses pattern matching, no reflection
-    protected override bool ApplyEventInternal(IDomainEvent @event) => @event switch
+    protected override bool ApplyEventInternal(Excalibur.Dispatch.IDomainEvent @event) => @event switch
     {
         OrderCreated e => Apply(e),
         OrderShipped e => Apply(e),
@@ -173,6 +176,17 @@ public class Order : AggregateRoot<Guid>
         return true;
     }
 }
+
+public enum OrderStatus { Created, Shipped, Cancelled }
+
+[MessageName("Contoso.Orders.OrderCreated")]
+public sealed record OrderCreated(Guid OrderId, string CustomerId, decimal TotalAmount) : Excalibur.Dispatch.DomainEvent;
+
+[MessageName("Contoso.Orders.OrderShipped")]
+public sealed record OrderShipped(Guid OrderId, string TrackingNumber, DateTime ShippedAt) : Excalibur.Dispatch.DomainEvent;
+
+[MessageName("Contoso.Orders.OrderCancelled")]
+public sealed record OrderCancelled(Guid OrderId, string Reason) : Excalibur.Dispatch.DomainEvent;
 ```
 
 ### 3. Configure Event Sourcing
@@ -278,6 +292,8 @@ flowchart TB
 Events represent facts that have happened. They are immutable and named in past tense.
 
 ```csharp
+using Excalibur.Dispatch;
+
 // Base interface
 public interface IDomainEvent : IDispatchEvent
 {

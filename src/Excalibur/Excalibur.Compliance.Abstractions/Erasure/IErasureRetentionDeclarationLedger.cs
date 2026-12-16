@@ -117,11 +117,22 @@ public enum RetentionWithdrawalOutcome
 /// uniqueness, and the presence of a key does not remove an operation's obligation to address its owner.
 /// </para>
 /// <para>
-/// <b>Cost, stated rather than assumed.</b> Both operations are cold. The advance runs once per process at
-/// startup, over a set the registry's own reasoning describes as small, known at startup and fully
-/// enumerable. The read runs once per erasure, which is a rare, already-durable, already-multi-round-trip
-/// operation. <b>Nothing here executes on a per-message, per-event or per-dispatch path, so no benchmark is
-/// owed</b> — and if a later change puts either call on such a path, that change owes one.
+/// <b>Cost, stated rather than assumed.</b> Both operations are cold. A SUCCESSFUL advance happens once
+/// per process, over a set the registry's own reasoning describes as small, known at startup and fully
+/// enumerable — but it is ATTEMPTED on every polling cycle until one succeeds, because the latch guarding
+/// it closes only on success. So an implementation must treat a repeated advance as expected and be
+/// IDEMPOTENT: after a failure the same set is offered again, and after success the caller returns on a
+/// volatile read without reaching the store at all. The read runs once per erasure, which is a rare,
+/// already-durable, already-multi-round-trip operation. <b>Nothing here executes on a per-message,
+/// per-event or per-dispatch path, so no benchmark is owed</b> — and if a later change puts either call on
+/// such a path, that change owes one.
+/// </para>
+/// <para>
+/// <b>SUPERSEDED DOCUMENTATION, quoted so a reader who inherited it recognises it.</b> This paragraph
+/// previously said "The advance runs once per process at startup." The cost conclusion was right and the
+/// cadence was wrong twice: the first advance happens on the scheduler's first polling iteration rather
+/// than at host start, and a failed advance is retried on every later cycle — which "once per process"
+/// invites an implementer to assume away, exactly when a half-written record is most likely.
 /// </para>
 /// <para>
 /// <b>A volatile store does not implement this.</b> An in-memory deployment is one process, so no other
@@ -217,9 +228,35 @@ public interface IErasureRetentionDeclarationLedger
 	/// <remarks>
 	/// <para>
 	/// <b>CALLED ON THE ERASURE PATH, AND IT IS READ-ONLY.</b> The caller compares this against its own
-	/// registry and refuses THIS erasure when the record holds a declaration it does not hold. That takes
-	/// the write off the irreversible path entirely: advances happen at startup, never concurrently with a
-	/// destruction.
+	/// registry and refuses THIS erasure when the record holds a declaration it does not hold. No write
+	/// happens on the irreversible path: this member only reads.
+	/// </para>
+	/// <para>
+	/// <b>AN ADVANCE RUNS ON EVERY POLLING CYCLE, NOT AT STARTUP, SO AN IMPLEMENTATION MUST BE SAFE UNDER
+	/// CONCURRENT READERS IN OTHER PROCESSES.</b> The recording pass is one arm of a polling loop, three
+	/// passes above the destruction arms in that same loop. Within a single instance the arms are awaited
+	/// in sequence, so an advance never interleaves with THAT instance's own destruction. Across instances
+	/// it plainly can: one instance's advance may run while another is destroying keys, and coordinating
+	/// exactly those instances is the only reason this ledger exists.
+	/// </para>
+	/// <para>
+	/// <b>WHY THAT OVERLAP IS SAFE, which is the argument an implementation must preserve rather than a
+	/// reassurance it may assume.</b> The write is write-only, idempotent and insert-if-absent, and a read
+	/// is sound against any PREFIX of it: a partially filled record never produces a false refusal and
+	/// never makes the comparison unsound with respect to what IS recorded. The overlap is therefore not
+	/// the hazard. The hazard is a write reported as COMPLETE when it is not -- an unrecorded pair is
+	/// invisible to every instance, so for that pair no stale instance can detect its own staleness, and
+	/// the record then holds fewer declarations than the deployment has made, which is the one direction
+	/// that silently WEAKENS the refusal. Hence the contract below: never report a partial advance as
+	/// done. Completion is safety-bearing precisely for the pairs that did not land.
+	/// </para>
+	/// <para>
+	/// <b>SUPERSEDED DOCUMENTATION, quoted so a reader who inherited it recognises it.</b> This contract
+	/// previously concluded the paragraph above with "That takes the write off the irreversible path
+	/// entirely: advances happen at startup, never concurrently with a destruction." The conclusion was
+	/// sound and the stated reason was false in the direction that excuses an implementer from
+	/// concurrency safety: advances are not confined to startup, and the cross-instance case the sentence
+	/// denied is the case this member is for.
 	/// </para>
 	/// <para>
 	/// <b>FILTERED TO THE REQUESTING TENANT, deliberately, and the unfiltered version over-refuses.</b> It

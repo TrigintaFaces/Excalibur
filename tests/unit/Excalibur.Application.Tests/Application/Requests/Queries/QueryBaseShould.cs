@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Transactions;
 
 using Excalibur.Application.Requests;
 using Excalibur.Application.Requests.Queries;
@@ -173,39 +172,8 @@ public sealed class QueryBaseShould : UnitTestBase
 
 	#endregion
 
-	#region Transaction Properties Tests
-
-	[Fact]
-	public void TransactionBehavior_DefaultsToRequired()
-	{
-		// Arrange
-		var query = new TestQuery(Guid.NewGuid());
-
-		// Act & Assert
-		query.TransactionBehavior.ShouldBe(TransactionScopeOption.Required);
-	}
-
-	[Fact]
-	public void TransactionIsolation_DefaultsToReadCommitted()
-	{
-		// Arrange
-		var query = new TestQuery(Guid.NewGuid());
-
-		// Act & Assert
-		query.TransactionIsolation.ShouldBe(IsolationLevel.ReadCommitted);
-	}
-
-	[Fact]
-	public void TransactionTimeout_DefaultsToTwoMinutes()
-	{
-		// Arrange
-		var query = new TestQuery(Guid.NewGuid());
-
-		// Act & Assert
-		query.TransactionTimeout.ShouldBe(TimeSpan.FromMinutes(2));
-	}
-
-	#endregion
+	// REMOVED: three arms asserting QueryBase transaction-property defaults. Nothing in the framework
+	// read those properties; the capability lives on [Transaction] instead.
 
 	#region IQuery Interface Tests
 

@@ -20,11 +20,10 @@ namespace Excalibur.Data.Persistence;
 /// public class LoggingPersistenceProvider(IPersistenceProvider inner, ILogger logger)
 ///     : DelegatingPersistenceProvider(inner)
 /// {
-///     public override async Task InitializeAsync(
-///         IPersistenceOptions options, CancellationToken cancellationToken)
+///     public override async Task InitializeAsync(CancellationToken cancellationToken)
 ///     {
 ///         logger.LogDebug("Initializing {Provider}", Name);
-///         await base.InitializeAsync(options, cancellationToken);
+///         await base.InitializeAsync(cancellationToken);
 ///     }
 /// }
 /// </code>
@@ -57,8 +56,8 @@ public abstract class DelegatingPersistenceProvider : IPersistenceProvider
 	public virtual string ProviderType => Inner.ProviderType;
 
 	/// <inheritdoc />
-	public virtual Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
-		=> Inner.InitializeAsync(options, cancellationToken);
+	public virtual Task InitializeAsync(CancellationToken cancellationToken)
+		=> Inner.InitializeAsync(cancellationToken);
 
 	/// <inheritdoc />
 	/// <remarks>

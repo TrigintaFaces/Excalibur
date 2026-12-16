@@ -121,14 +121,37 @@ public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 	/// <inheritdoc/>
 	/// <remarks>
 	/// The checkpoint never moves backwards. A resume token whose <c>_data</c> sorts before the stored one
-	/// is not written, and this overload returns normally, because the stored position is already later; the
-	/// <see cref="ICdcStateStore"/> overload reports that case as <see cref="CdcPositionSaveOutcome.RefusedAsStale"/>.
+	/// is not written, and this overload reports that as <see cref="CdcPositionSaveOutcome.RefusedAsStale"/>
+	/// rather than returning as if it had been.
 	/// </remarks>
-	public async Task SavePositionAsync(
+	public async Task<CdcPositionSaveOutcome> SavePositionAsync(
 		string processorId,
 		MongoDbCdcPosition position,
-		CancellationToken cancellationToken) =>
-		_ = await SaveMonotonicAsync(processorId, position, cancellationToken).ConfigureAwait(false);
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			return await SaveMonotonicAsync(processorId, position, cancellationToken).ConfigureAwait(false);
+		}
+		catch (MongoWriteException write)
+			when (IsConcurrentWriteConflict(write.WriteError?.Code))
+		{
+			// CONTENTION, NOT A CALLER ERROR, and it reaches here only because this store creates
+			// (ProcessorId, Namespace) as a UNIQUE index. Under that index two processors upserting the
+			// same key concurrently can surface a duplicate-key error instead of one of them winning
+			// silently. Nothing was decided and the position did not move, which is exactly Contended.
+			//
+			// Returning it rather than throwing is the contract: SavePositionAsync answers with
+			// CdcPositionSaveOutcome, so a consumer who had to catch MongoWriteException to handle a
+			// declined checkpoint would need a reference to the driver to use this store at all --
+			// and no two providers threw the same type, so there was no portable catch to write.
+			//
+			// WriteConflict (112) is deliberately NOT mapped: a single-document upsert is atomic and this
+			// store never opens a session, so it cannot arise here. Mapping an error that cannot happen
+			// would be a guess dressed as a guarantee.
+			return CdcPositionSaveOutcome.Contended;
+		}
+	}
 
 	/// <summary>
 	/// Writes the checkpoint only if it does not sort before the stored one, deciding that in the server's
@@ -296,28 +319,7 @@ public sealed class MongoDbCdcStateStore : IMongoDbCdcStateStore
 		ArgumentNullException.ThrowIfNull(position);
 		var mongoPosition = MongoDbCdcPosition.FromChangePosition(position);
 
-		try
-		{
-			return await SaveMonotonicAsync(consumerId, mongoPosition, cancellationToken).ConfigureAwait(false);
-		}
-		catch (MongoWriteException write)
-			when (IsConcurrentWriteConflict(write.WriteError?.Code))
-		{
-			// CONTENTION, NOT A CALLER ERROR, and it reaches here only because this store creates
-			// (ProcessorId, Namespace) as a UNIQUE index. Under that index two processors upserting the
-			// same key concurrently can surface a duplicate-key error instead of one of them winning
-			// silently. Nothing was decided and the position did not move, which is exactly Contended.
-			//
-			// Returning it rather than throwing is the contract: ICdcStateStore.SavePositionAsync answers
-			// with CdcPositionSaveOutcome, so a consumer who had to catch MongoWriteException to handle a
-			// declined checkpoint would need a reference to the driver to use this interface at all --
-			// and no two providers threw the same type, so there was no portable catch to write.
-			//
-			// WriteConflict (112) is deliberately NOT mapped: a single-document upsert is atomic and this
-			// store never opens a session, so it cannot arise here. Mapping an error that cannot happen
-			// would be a guess dressed as a guarantee.
-			return CdcPositionSaveOutcome.Contended;
-		}
+		return await SavePositionAsync(consumerId, mongoPosition, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>

@@ -3,8 +3,12 @@
 
 #pragma warning disable CA1506 // Excessive class coupling -- integration-style tests for BackgroundService require many DI types
 
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
+
 using Excalibur.Dispatch;
 using Excalibur.EventSourcing.DependencyInjection;
+using Excalibur.EventSourcing.Diagnostics;
 using Excalibur.EventSourcing.Projections;
 using Excalibur.EventSourcing.Queries;
 using Excalibur.EventSourcing.Subscriptions;
@@ -41,7 +45,8 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 	private AsyncProjectionProcessingHost CreateHost(
 		IServiceProvider? sp = null,
 		IEventSerializer? serializer = null,
-		GlobalStreamProjectionOptions? options = null)
+		GlobalStreamProjectionOptions? options = null,
+		ILogger<AsyncProjectionProcessingHost>? logger = null)
 	{
 		serializer ??= A.Fake<IEventSerializer>();
 		options ??= new GlobalStreamProjectionOptions { SubscriptionScope = "unit-test" };
@@ -57,7 +62,7 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 			_checkpointStore,
 			Options.Create(options),
 			sp,
-			NullLogger<AsyncProjectionProcessingHost>.Instance);
+			logger ?? NullLogger<AsyncProjectionProcessingHost>.Instance);
 	}
 
 	[Fact]
@@ -982,6 +987,125 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 		persisted.ShouldBeEmpty();
 	}
 
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task HaltOnContentionWithoutCallingItAFault(bool contention)
+	{
+		using var meterFactory = new OwnedMeterFactory();
+		using var listener = new MeterListener();
+		var measurements = new ConcurrentQueue<(string Name, long Value, KeyValuePair<string, object?>[] Tags)>();
+		listener.InstrumentPublished = (instrument, owner) =>
+		{
+			if (meterFactory.Owns(instrument.Meter)) { owner.EnableMeasurementEvents(instrument); }
+		};
+		listener.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+			measurements.Enqueue((instrument.Name, value, tags.ToArray())));
+		listener.Start();
+		var logger = new ProjectionHostLogger();
+		_ = _services.AddSingleton(new ProjectionObservability(meterFactory));
+
+		// ONE THEORY, TWO ARMS, because the property under test is a DISTINCTION and a single arm cannot
+		// express one. Both arms drive the identical fixture and differ only in the exception the apply
+		// throws. What must be IDENTICAL between them is the halt: the checkpoint is not advanced and the
+		// batch is redelivered, whether the write was refused by a competing writer or by a real fault.
+		// What must DIFFER is everything an operator reads.
+		//
+		// The false arm is the non-vacuity control and it is not optional. "Health was not marked" passes
+		// trivially against a host that never marks health at all -- a regression that would make the
+		// true arm green while destroying the signal for genuine faults. The control proves the health
+		// write still happens, so the true arm's silence means the type was classified rather than the
+		// mechanism being dead.
+		var healthState = new ProjectionHealthState();
+		var fakeQuery = A.Fake<IGlobalStreamQuery>();
+
+		// Re-serve the same event while the cursor has not passed it, so a continuously re-applied e1 is
+		// direct evidence the checkpoint was never advanced past the refusal.
+		A.CallTo(() => fakeQuery.ReadAllAsync(
+				A<GlobalStreamPosition>._, A<int>._, A<CancellationToken>._))
+			.ReturnsLazily((GlobalStreamPosition pos, int batchSize, CancellationToken ct) =>
+				new ValueTask<IReadOnlyList<PositionedEvent>>((
+					pos.Position < 1
+						? new List<StoredEvent>
+						{
+							new("e1", "order-1", "Order", "OrderCreated", Array.Empty<byte>(), null, 1, DateTimeOffset.UtcNow) { GlobalPosition = 1 },
+						}
+						: (IReadOnlyList<StoredEvent>)Array.Empty<StoredEvent>()).AtTheirPositions()));
+
+		var fakeSerializer = A.Fake<IEventSerializer>();
+		A.CallTo(() => fakeSerializer.ResolveType(A<string>._)).Returns(typeof(TestOrderPlaced));
+		A.CallTo(() => fakeSerializer.DeserializeEvent(A<byte[]>._, A<Type>._)).Returns(new TestOrderPlaced());
+
+		var applyCount = 0;
+		_registry.Register(new ProjectionRegistration(
+			typeof(OrderSummary),
+			ProjectionMode.Async,
+			new MultiStreamProjection<OrderSummary>(),
+			inlineApply: (events, ctx, sp, ct) =>
+			{
+				_ = Interlocked.Increment(ref applyCount);
+				throw contention
+					? new ProjectionContentionException(
+						"The projection store refused to advance projection 'order-1' to position 1.")
+					: new InvalidOperationException("Permanent projection failure");
+			}));
+
+		_ = _services.AddSingleton(fakeQuery);
+		_ = _services.AddSingleton(healthState);
+		using var sp = _services.BuildServiceProvider();
+
+		using var cts = new CancellationTokenSource(TestTimeouts.Scale(TimeSpan.FromSeconds(30)));
+		using var host = CreateHost(sp, fakeSerializer, new GlobalStreamProjectionOptions
+		{
+			SubscriptionScope = "unit-test",
+			IdlePollingInterval = TimeSpan.FromMilliseconds(50),
+
+			// Would persist a checkpoint after a SINGLE event IF the host advanced past the refusal.
+			CheckpointInterval = 1,
+		}, logger);
+
+		await ((BackgroundService)host).StartAsync(cts.Token).ConfigureAwait(false);
+		await WaitHelpers.WaitUntilAsync(
+			() => Volatile.Read(ref applyCount) >= 2,
+			TestTimeouts.Scale(TimeSpan.FromSeconds(20)),
+			TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
+		await ((BackgroundService)host).StopAsync(CancellationToken.None).ConfigureAwait(false);
+
+		// SAFETY, asserted in BOTH arms -- contention must halt exactly as hard as a fault. If this ever
+		// diverges, contention has become a silent skip, which is the data-loss shape the typed exception
+		// must never introduce.
+		applyCount.ShouldBeGreaterThanOrEqualTo(2);
+		var persisted = await _checkpointStore.EnumerateCheckpointsAsync(CancellationToken.None).ConfigureAwait(false);
+		persisted.ShouldBeEmpty();
+
+		// CLASSIFICATION -- the half that regressed a consumer's health signal. A supported multi-host
+		// deployment contends routinely, and reporting that as an unhealthy projection makes the only
+		// instrument an operator alerts on permanently wrong.
+		if (contention)
+		{
+			healthState.LastInlineError.ShouldBeNull(
+				"contention is a designed, self-healing outcome and must not mark the projection unhealthy");
+			healthState.LastErrorProjectionType.ShouldBeNull();
+			measurements.ShouldContain(entry => entry.Name == "excalibur.projection.contention.count" && entry.Value > 0);
+			measurements.ShouldNotContain(entry => entry.Name == "excalibur.projection.error.count");
+			logger.Entries.ShouldContain(entry => entry.EventId == 113209 && entry.Level == LogLevel.Warning && entry.Exception == null);
+			logger.Entries.ShouldNotContain(entry => entry.Level == LogLevel.Error);
+		}
+		else
+		{
+			healthState.LastInlineError.ShouldNotBeNull(
+				"a genuine apply fault must still reach projection health -- if this arm ever goes green, "
+				+ "the contention arm above proves nothing");
+			healthState.LastErrorProjectionType.ShouldBe(nameof(OrderSummary));
+			measurements.ShouldContain(entry => entry.Name == "excalibur.projection.error.count" && entry.Value > 0);
+			measurements.ShouldNotContain(entry => entry.Name == "excalibur.projection.contention.count");
+			logger.Entries.ShouldContain(entry => entry.Level == LogLevel.Error && entry.Exception is InvalidOperationException);
+			logger.Entries.ShouldNotContain(entry => entry.EventId == 113209);
+		}
+		measurements.ShouldAllBe(entry => entry.Tags.Any(tag =>
+			tag.Key == "projection.type" && Equals(tag.Value, nameof(OrderSummary))));
+	}
+
 	[Fact]
 	public void ImplementIHostedService()
 	{
@@ -1137,6 +1261,11 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
 		public Task EnsureVisibleAsync(IServiceProvider services, CancellationToken cancellationToken) =>
 			Task.CompletedTask;
 
+		// This fake exists to exercise a DESTINATION fault, so it reports a barrier present and keeps the
+		// visibility axis out of the arm. Answered explicitly rather than inherited from a default,
+		// because a default would answer this question for every future implementor silently.
+		public bool HasVisibilityBarrier(IServiceProvider services) => true;
+
 		public string? GetDestinationIdentity(IServiceProvider services) => "unreachable-destination";
 
 		// Not a connection refusal on purpose: the measured incident faulted while PARSING a response from
@@ -1163,5 +1292,35 @@ public sealed class AsyncProjectionProcessingHostShould : IDisposable
             [new SubscriptionMember(key, SubscriptionKeys.DefinitionFingerprint("unit-test", "1",
                 type.Assembly.GetName().Name!, key, string.Empty), string.Empty)], CancellationToken.None);
     }
+
+	private sealed class OwnedMeterFactory : IMeterFactory
+	{
+		private readonly ConcurrentDictionary<Meter, byte> _meters = new();
+
+		public Meter Create(MeterOptions options)
+		{
+			var meter = new Meter(options);
+			_meters[meter] = 0;
+			return meter;
+		}
+
+		public bool Owns(Meter meter) => _meters.ContainsKey(meter);
+
+		public void Dispose()
+		{
+			foreach (var meter in _meters.Keys) { meter.Dispose(); }
+		}
+	}
+
+	private sealed class ProjectionHostLogger : ILogger<AsyncProjectionProcessingHost>
+	{
+		public ConcurrentQueue<(LogLevel Level, int EventId, Exception? Exception)> Entries { get; } = new();
+
+		public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+		public bool IsEnabled(LogLevel logLevel) => true;
+
+		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+			Func<TState, Exception?, string> formatter) => Entries.Enqueue((logLevel, eventId.Id, exception));
+	}
 
 }

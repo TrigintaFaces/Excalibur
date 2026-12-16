@@ -91,11 +91,6 @@ public sealed class CachingCoverageTargetedShould : UnitTestBase
 
 		// Assert -- reading each property covers the getter with default initializer
 		options.CircuitBreaker.Enabled.ShouldBeTrue();
-		options.CircuitBreaker.FailureThreshold.ShouldBe(5);
-		options.CircuitBreaker.FailureWindow.ShouldBe(TimeSpan.FromMinutes(1));
-		options.CircuitBreaker.BreakDuration.ShouldBe(TimeSpan.FromSeconds(30));
-		options.CircuitBreaker.HalfOpenTestLimit.ShouldBe(3);
-		options.CircuitBreaker.HalfOpenSuccessThreshold.ShouldBe(2);
 		options.TypeNameCache.MaxCacheSize.ShouldBe(10_000);
 		options.TypeNameCache.CacheTtl.ShouldBe(TimeSpan.FromHours(1));
 		options.EnableFallback.ShouldBeTrue();
@@ -110,11 +105,6 @@ public sealed class CachingCoverageTargetedShould : UnitTestBase
 
 		// Act
 		options.CircuitBreaker.Enabled = false;
-		options.CircuitBreaker.FailureThreshold = 10;
-		options.CircuitBreaker.FailureWindow = TimeSpan.FromMinutes(5);
-		options.CircuitBreaker.BreakDuration = TimeSpan.FromSeconds(60);
-		options.CircuitBreaker.HalfOpenTestLimit = 5;
-		options.CircuitBreaker.HalfOpenSuccessThreshold = 4;
 		options.TypeNameCache.MaxCacheSize = 50_000;
 		options.TypeNameCache.CacheTtl = TimeSpan.FromHours(2);
 		options.EnableFallback = false;
@@ -122,11 +112,6 @@ public sealed class CachingCoverageTargetedShould : UnitTestBase
 
 		// Assert
 		options.CircuitBreaker.Enabled.ShouldBeFalse();
-		options.CircuitBreaker.FailureThreshold.ShouldBe(10);
-		options.CircuitBreaker.FailureWindow.ShouldBe(TimeSpan.FromMinutes(5));
-		options.CircuitBreaker.BreakDuration.ShouldBe(TimeSpan.FromSeconds(60));
-		options.CircuitBreaker.HalfOpenTestLimit.ShouldBe(5);
-		options.CircuitBreaker.HalfOpenSuccessThreshold.ShouldBe(4);
 		options.TypeNameCache.MaxCacheSize.ShouldBe(50_000);
 		options.TypeNameCache.CacheTtl.ShouldBe(TimeSpan.FromHours(2));
 		options.EnableFallback.ShouldBeFalse();

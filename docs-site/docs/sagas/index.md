@@ -316,6 +316,15 @@ public sealed partial class ShipmentBookingSaga(
         var outcome = await RunStepsAsync(cancellationToken).ConfigureAwait(false);
 
         State.Outcome = outcome.ToString();
+
+        // Unresumable is neither a finish nor a rollback: a step that may already have run owes no undo,
+        // so the saga needs an operator. Ask whether completing it is honest yet rather than catching the
+        // refusal, which is indistinguishable from any other invalid operation.
+        if (outcome == SagaStepsOutcome.Unresumable && !CanMarkCompleted)
+        {
+            return SagaEventOutcome.Declined;
+        }
+
         MarkCompleted();
         return SagaEventOutcome.Handled;
     }
@@ -353,10 +362,23 @@ SagaRegistry.Register<ShipmentBookingSaga, ShipmentBookingState>(info => info.St
   written. A step's name is `StepName`, or the method name without its `Async` suffix.
 - After a step returns, records it in `State.DeclaredStepsCompleted`, and records its compensation as owed
   in `State.PendingCompensations` when it has one. A step recorded as completed is not run again.
-- When a step throws and at least one compensation is owed, runs the owed compensations, most recent step
-  first, and returns `SagaStepsOutcome.Compensated`. The step's exception is logged as a warning.
+- When a step throws, records the throwing step's own compensation as owed too, then runs the owed
+  compensations, most recent step first, and returns `SagaStepsOutcome.Compensated`. The step's exception
+  is logged as a warning. A thrown exception says the step's code failed; it does not say the step's
+  external work never happened, and nothing in the framework can establish that it did not — so the undo
+  runs.
+- When a step declares `FailureEffect = SagaStepFailureEffect.None`, a throw from it owes no compensation
+  of its own and the stored record is withdrawn. Whether it is then retried depends on what else the saga
+  owes: with nothing owed the exception propagates, the delivery is offered again and the step runs again;
+  if an earlier step owes an undo, the saga compensates as usual and this step is not retried. Declare it
+  only for a step whose failure is observed before anything outside the saga is committed.
 - When every step returns, returns `SagaStepsOutcome.Completed`. No compensation runs.
-- When a step throws and nothing is owed, lets the exception propagate, exactly as a throwing handler does.
+- When a step throws and nothing at all is owed, lets the exception propagate, exactly as a throwing
+  handler does.
+- When a run stopped with a step in flight and that step declares no compensation while nothing else is
+  owed, returns `SagaStepsOutcome.Unresumable`: there is nothing to undo and nothing safe to re-run, so
+  the saga stops at that step, records its name in `State.UnresumableStep`, logs at `Error` and increments
+  `dispatch.saga.unresumable_total`. Every later call returns the same thing without running anything.
 - When a compensation throws, attempts the others, then throws an `AggregateException`. The compensations
   that did not succeed stay owed and the coordinator saves the state before the failure propagates, so the
   redelivery runs only those.
@@ -371,17 +393,23 @@ ignores its token is not interrupted.
   step in flight, the next run cannot know whether the step did its work, so it compensates the step
   along with the ones before it and does not run it again. Your compensation is called either way.
   Write it so that undoing something that was never done succeeds.
-- **Idempotent steps.** A step that throws when nothing is owed is tried again on redelivery, and it may
-  have done part of its work before it threw.
+- **Idempotent steps.** A step that throws when nothing at all is owed is tried again on redelivery, and
+  it may have done part of its work before it threw.
 - **One store round trip per step.** The state is saved before each step, when compensation starts, and
   when the handler ends.
-- **A decision about what the saga does next.** `RunStepsAsync` does not complete the saga. The example
-  above calls `MarkCompleted()` for both outcomes.
+- **A decision about what the saga does next.** `RunStepsAsync` does not complete the saga. Call
+  `MarkCompleted()` for `Completed` and `Compensated`; for `Unresumable` check `CanMarkCompleted` first —
+  the saga has reached neither end, and `MarkCompleted` refuses it, because a completed saga is never
+  loaded again and completing one here would retire an unresolved step in silence. The coordinator
+  declines deliveries to such a saga until an operator calls
+  `RecordStepEffectEstablished(stepName, establishedBy)`, which records on the saga state who established
+  what the step did. That grants completion, not resumption: the steps after the stopped one never ran.
 - **A source-generated `JsonSerializerContext` for your state type** when you publish for Native AOT.
 
 ### What is guaranteed
 
-- A compensation never runs for a step that did not complete.
+- A compensation never runs for a step the state does not record as started, and never for a step that
+  declares `FailureEffect = SagaStepFailureEffect.None` and threw in the running process.
 - The saga state, with `State.CompensationStarted` set to `true` and every compensation still owed, is
   saved before the first compensation runs. If that save is refused, no compensation has run.
 - Once that is stored, no later call to `RunStepsAsync` runs a forward step, in this process or in

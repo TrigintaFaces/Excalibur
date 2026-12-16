@@ -113,7 +113,15 @@ builder.Services.AddExcalibur(excalibur =>
             .Async()
             .WhenHandledBy<OrderCreated, OrderProjection>()
             .WhenHandledBy<OrderShipped, OrderProjection>());
-        // Runs the projection host. Without it nothing applies the events to the read model.
+        // Runs the projection host. This template is a single process, so this host both serves
+        // requests and advances the subscription, which is what you want here.
+        //
+        // WHEN YOU ADD A SECOND PROCESS, this call is how you choose which one polls. Every host that
+        // registers the same projections otherwise advances the same rows: safe, because the
+        // positioned write admits one fold per position, but duplicated work and a contention warning
+        // in whichever host loses. Leave EnableProjectionProcessing in the host meant to poll, and
+        // switch the other to AddProjectionProcessor, which stands its cursor down and drives
+        // projections from its own saves.
         //
         // Keep the subscription name stable when adding projections. Each projection generation
         // owns its own checkpoint; adding one does not reset its siblings.

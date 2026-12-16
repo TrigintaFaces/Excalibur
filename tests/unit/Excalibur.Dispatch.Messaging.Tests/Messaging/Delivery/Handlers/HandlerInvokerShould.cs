@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
-using System.Reflection;
-
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery.Handlers;
 
@@ -11,7 +9,7 @@ using MessageResult = Excalibur.Dispatch.MessageResult;
 namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 
 /// <summary>
-/// Tests for <see cref="HandlerInvoker"/> - the default handler invoker using expression compilation.
+/// Tests for <see cref="HandlerInvoker"/> - the default handler invoker using compiled registrations.
 /// </summary>
 /// <remarks>
 /// Sprint 413 - Task T413.2: HandlerInvoker tests (81.3% → 95%).
@@ -20,9 +18,25 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, TestComponents.Core)]
 [Trait("Priority", "0")]
+[Trait("Pattern", "Handler")]
 public sealed class HandlerInvokerShould : IDisposable
 {
 	private readonly HandlerInvoker _invoker = new();
+
+	public HandlerInvokerShould()
+	{
+		HandlerInvokerRegistry.RegisterInvoker<TaskOnlyHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<TaskResultHandler, TestMessage, int>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<TaskStringHandler, TestMessage, string>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<TaskBoolTrueHandler, TestMessage, bool>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<TaskBoolFalseHandler, TestMessage, bool>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<ValueTaskOnlyHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<ValueTaskResultHandler, TestMessage, int>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<ValueTaskBoolHandler, TestMessage, bool>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<BatchResultHandler, TestMessage, IReadOnlyList<IMessageResult>>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<ThrowingHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<CancellationAwareHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+	}
 
 	public void Dispose()
 	{
@@ -208,11 +222,11 @@ public sealed class HandlerInvokerShould : IDisposable
 		var handler = new TaskResultHandler();
 		var message = new TestMessage();
 
-		// First call builds the invoker
+		// First call selects the registered plan
 		var result1 = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result1.ShouldBe(42);
 
-		// Second call should use cached invoker (we verify behavior works the same)
+		// Repeated selection must preserve the registered behavior
 		var result2 = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 		result2.ShouldBe(42);
 	}
@@ -235,7 +249,7 @@ public sealed class HandlerInvokerShould : IDisposable
 	public async Task Prefer_Precompiled_Generated_Invoker_When_Available()
 	{
 		// Register a synthetic invoker via the public HandlerInvokerRegistry API
-		// (the same path source-generated [ModuleInitializer] code uses).
+		// (generated module initializers now use the complete generated bridge).
 		HandlerInvoker.ClearCache();
 		HandlerInvokerRegistry.ClearCache();
 		_ = Interlocked.Exchange(ref s_syntheticPrecompiledInvocations, 0);
@@ -253,7 +267,7 @@ public sealed class HandlerInvokerShould : IDisposable
 		var result = await _invoker.InvokeAsync(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
 
 		// The registered invoker (returns 777) should be preferred over
-		// the expression-compiled invoker (which would return 13).
+		// the handler method (which would return 13).
 		result.ShouldBe(777);
 		Volatile.Read(ref s_syntheticPrecompiledInvocations).ShouldBe(1);
 	}

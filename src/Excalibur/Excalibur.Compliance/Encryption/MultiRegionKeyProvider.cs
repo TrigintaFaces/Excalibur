@@ -1008,7 +1008,6 @@ public sealed partial class MultiRegionKeyProvider : IMultiRegionKeyProvider, IK
 
 		var sourceTypeName = source.GetType().Name;
 		var targetTypeName = target.GetType().Name;
-		var isPartialSync = specificKeyId != null;
 
 		LogSyncingKeys(sourceTypeName, targetTypeName, specificKeyId ?? "all");
 

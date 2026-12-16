@@ -7,6 +7,7 @@ using System.Text;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery.Registry;
 using Excalibur.Dispatch.Serialization;
+using Excalibur.Dispatch.TypeResolution;
 
 using FakeItEasy;
 
@@ -561,13 +562,17 @@ public sealed class SpanEventSerializerShould
 	[Fact]
 	public void ResolveType_RejectsScannableUnregisteredType_SecureByDefault()
 	{
-		// wpynky security lock (author!=impl): a real, loaded, scannable type (typeof(string)) that is
-		// NOT registered MUST be rejected — SpanEventSerializer never falls back to an assembly scan.
-		// Non-vacuous: if a scan/Type.GetType fallback were reintroduced this name would resolve -> RED.
+		// A real, loaded, scannable type (typeof(string)) that is NOT registered MUST be rejected --
+		// SpanEventSerializer never falls back to an assembly scan. Non-vacuous: if a scan/Type.GetType
+		// fallback were reintroduced this name would resolve -> RED.
+		//
+		// The resolver registration is what makes this the rejection path rather than the empty-registry
+		// path: with no resolver at all every name is refused, so the arm would pass without proving the
+		// allow-list refused anything.
 		var serializer = new SpanEventSerializer(_serializer);
 
-		Should.Throw<UnknownEventTypeException>(
-			() => serializer.ResolveType(typeof(string).AssemblyQualifiedName!));
+		WithBuiltInResolver(() => Should.Throw<UnknownEventTypeException>(
+			() => serializer.ResolveType(typeof(string).AssemblyQualifiedName!)));
 	}
 
 	[Fact]
@@ -576,10 +581,81 @@ public sealed class SpanEventSerializerShould
 		// Arrange
 		var serializer = new SpanEventSerializer(_serializer);
 
-		// Act & Assert — wpynky: registry miss now throws UnknownEventTypeException (was SerializationException).
-		var ex = Should.Throw<UnknownEventTypeException>(() =>
-			serializer.ResolveType("NonExistent.Type.Name, FakeAssembly"));
-		ex.Message.ShouldContain("not registered");
+		// Act & Assert
+		WithBuiltInResolver(() =>
+		{
+			var ex = Should.Throw<UnknownEventTypeException>(() =>
+				serializer.ResolveType("NonExistent.Type.Name, FakeAssembly"));
+			ex.Message.ShouldContain("not registered");
+		});
+	}
+
+	[Fact]
+	public void ResolveType_NamesTheMissingRegistration_WhenNoResolverIsRegistered()
+	{
+		// A consumer who constructs this serializer without configuring the framework gets one that names
+		// types correctly on write and refuses every name on read. Reporting that as an unknown event type
+		// points at the type, which is fine -- the missing registration is the fault.
+		var serializer = new SpanEventSerializer(_serializer);
+
+		TypeResolverRegistry.Clear();
+		try
+		{
+			var ex = Should.Throw<UnknownEventTypeException>(() =>
+				serializer.ResolveType("Test.SpanEventSerializer.TestDomainEvent"));
+
+			ex.Message.ShouldContain(
+				"no type resolver has been registered",
+				Case.Insensitive,
+				"the failure must name the empty registry, not the event type, as the cause");
+			ex.Message.ShouldContain(
+				"AddDispatch",
+				Case.Insensitive,
+				"naming the cause is only actionable if it also names what registers a resolver");
+		}
+		finally
+		{
+			TypeResolverRegistry.Clear();
+		}
+	}
+
+	[Fact]
+	public void ResolveType_BlamesTheTypeNotTheRegistry_WhenAResolverIsRegistered()
+	{
+		// The liveness half of the arm above: the empty-registry message must NOT be what a genuinely
+		// unregistered type reports, or the discriminator is inert and both faults read the same again.
+		var serializer = new SpanEventSerializer(_serializer);
+
+		WithBuiltInResolver(() =>
+		{
+			var ex = Should.Throw<UnknownEventTypeException>(() =>
+				serializer.ResolveType("Test.SpanEventSerializer.NeverRegistered"));
+
+			ex.Message.ShouldNotContain("no type resolver has been registered", Case.Insensitive);
+			ex.Message.ShouldContain("Test.SpanEventSerializer.NeverRegistered");
+		});
+	}
+
+	/// <summary>
+	/// Runs <paramref name="assert"/> against a registry holding the built-in resolver, then empties it.
+	/// </summary>
+	/// <remarks>
+	/// The registry is process-wide static state, so an arm that leaves a registration behind changes what
+	/// its neighbours measure. Classes that mutate it share a test collection to keep them serialised; this
+	/// restores the empty state the arms here assume on entry.
+	/// </remarks>
+	private static void WithBuiltInResolver(Action assert)
+	{
+		TypeResolverRegistry.Clear();
+		TypeResolverRegistry.Register(MessageTypeResolver.Instance);
+		try
+		{
+			assert();
+		}
+		finally
+		{
+			TypeResolverRegistry.Clear();
+		}
 	}
 
 	#endregion

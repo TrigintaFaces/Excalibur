@@ -240,6 +240,12 @@ Dispatch is built for low allocation and predictable latency on the local dispat
 figures below are measurements taken on one machine under stated conditions. They are not
 guarantees, and the only number that matters for your service is the one you measure in it.
 
+Each figure names the runtime it was taken on, and none is described as current. That is because the two
+axes decay differently, and we have measured it: MediatR 12.5.0, the same pinned version running unchanged
+code, moved by **up to 35% in latency** between .NET 10.0.12 and 10.0.15 while its allocation stayed
+**byte-identical**. So **allocation figures are durable across runtime patches**, and **latency figures are
+bound to the runtime named beside them** — comparable only to figures from that same runtime.
+
 ### Native AOT size and cold start — November 24, 2026
 
 The [HelloAot sample](samples/10-aot/HelloAot/) (one event, one handler, generated registration), published

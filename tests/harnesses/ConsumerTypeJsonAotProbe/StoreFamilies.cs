@@ -56,7 +56,9 @@ internal static partial class Probe
 		await StepAsync("inbox create", async () =>
 			_ = await store.CreateEntryAsync("mone", Handler, "OrderPlaced", payload, new Dictionary<string, object>(StringComparer.Ordinal) { ["origin"] = "billing", ["attempt"] = 3 }, CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
 		var created = await ByIdTokenAsync(http, index, "mone").ConfigureAwait(false);
-		Classify("inbox entry (create)", created, "messageId", "handlerType", "messageType", "payloadBase64", "metadata", "receivedAt", "status");
+		Classify("inbox entry (create)", created, "messageId", "handlerType", "messageType", "payloadBase64", "metadata", "receivedAt", "status", "tenantId");
+		Soft(created is { } staged && staged.GetProperty("tenantId").GetString() == KeyedTenantPartition.Untenanted.TenantId,
+			"inbox staging stamps the canonical untenanted partition");
 		Soft(
 			created is { } c && c.TryGetProperty("metadata", out var metadata) && metadata.ValueKind == JsonValueKind.Object
 				&& metadata.TryGetProperty("origin", out var origin) && origin.GetString() == "billing" && metadata.TryGetProperty("attempt", out var attempt) && attempt.GetInt32() == 3,
@@ -65,7 +67,8 @@ internal static partial class Probe
 		{
 			var entry = await store.GetEntryAsync("mone", Handler, CancellationToken.None).ConfigureAwait(false);
 			Soft(
-				entry is not null && entry.MessageId == "mone" && entry.MessageType == "OrderPlaced" && entry.Payload.AsSpan().SequenceEqual(payload) && entry.Metadata.ContainsKey("origin"),
+				entry is not null && entry.MessageId == "mone" && entry.MessageType == "OrderPlaced" && entry.Payload.AsSpan().SequenceEqual(payload)
+					&& entry.Metadata.ContainsKey("origin") && entry.TenantId == KeyedTenantPartition.Untenanted.TenantId,
 				$"the framework's read returns the entry with its fields: id={entry?.MessageId} type={entry?.MessageType} payload={entry?.Payload.Length} metadata={entry?.Metadata.Count}");
 		}).ConfigureAwait(false);
 
@@ -84,7 +87,9 @@ internal static partial class Probe
 			Soft(!await store.TryMarkAsProcessedAsync("mtwo", Handler, CancellationToken.None).ConfigureAwait(false), "the second processed mark is a duplicate");
 			Soft(await store.IsProcessedAsync("mtwo", Handler, CancellationToken.None).ConfigureAwait(false), "a first-writer processed mark reads back as processed");
 		}).ConfigureAwait(false);
-		Classify("inbox entry (try mark processed)", await ByIdTokenAsync(http, index, "mtwo").ConfigureAwait(false), "messageId", "handlerType", "messageType", "status", "processedAt", "receivedAt");
+		Classify("inbox entry (try mark processed)", await ByIdTokenAsync(http, index, "mtwo").ConfigureAwait(false), "messageId", "handlerType", "messageType", "status", "processedAt", "receivedAt", "tenantId");
+		Soft((await store.GetEntryAsync("mtwo", Handler, CancellationToken.None).ConfigureAwait(false))?.TenantId == KeyedTenantPartition.Untenanted.TenantId,
+			"first-writer processed creation stamps the canonical untenanted partition");
 
 		// 4. A claim, and its release.
 		await StepAsync("inbox claim", async () =>
@@ -92,7 +97,9 @@ internal static partial class Probe
 			Soft(await store.TryClaimAsync("mthree", Handler, CancellationToken.None).ConfigureAwait(false), "the first claim wins");
 			Soft(!await store.TryClaimAsync("mthree", Handler, CancellationToken.None).ConfigureAwait(false), "the second claim is refused");
 		}).ConfigureAwait(false);
-		Classify("inbox entry (claim)", await ByIdTokenAsync(http, index, "mthree").ConfigureAwait(false), "messageId", "handlerType", "messageType", "status", "receivedAt");
+		Classify("inbox entry (claim)", await ByIdTokenAsync(http, index, "mthree").ConfigureAwait(false), "messageId", "handlerType", "messageType", "status", "receivedAt", "tenantId");
+		Soft((await store.GetEntryAsync("mthree", Handler, CancellationToken.None).ConfigureAwait(false))?.TenantId == KeyedTenantPartition.Untenanted.TenantId,
+			"claim creation stamps the canonical untenanted partition");
 		await StepAsync("inbox release", async () =>
 		{
 			var before = await CountOrZeroAsync(http, index).ConfigureAwait(false);
@@ -110,7 +117,9 @@ internal static partial class Probe
 			Soft(lease is not null, "a lease is acquired on a new entry");
 			Soft(await store.TryAcquireLeaseAsync("mfour", Handler, TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false) is null, "a live lease refuses a second holder");
 		}).ConfigureAwait(false);
-		Classify("inbox entry (lease upsert)", await ByIdTokenAsync(http, index, "mfour").ConfigureAwait(false), "messageId", "handlerType", "messageType", "status", "receivedAt", "leaseExpiresAt", "leaseToken");
+		Classify("inbox entry (lease upsert)", await ByIdTokenAsync(http, index, "mfour").ConfigureAwait(false), "messageId", "handlerType", "messageType", "status", "receivedAt", "leaseExpiresAt", "leaseToken", "tenantId");
+		Soft((await store.GetEntryAsync("mfour", Handler, CancellationToken.None).ConfigureAwait(false))?.TenantId == KeyedTenantPartition.Untenanted.TenantId,
+			"missing-entry lease creation stamps the canonical untenanted partition");
 		await StepAsync("inbox lease complete", async () =>
 		{
 			Soft(lease is { } held && await store.CompleteAsync("mfour", Handler, held, CancellationToken.None).ConfigureAwait(false), "the lease holder completes the entry");
@@ -130,7 +139,9 @@ internal static partial class Probe
 		await StepAsync("inbox failed read", async () =>
 		{
 			var failed = (await store.GetAllTenantsFailedEntriesAsync(5, null, 10, CancellationToken.None).ConfigureAwait(false)).ToList();
-			Soft(failed.Count == 1 && failed[0].MessageId == "mfive" && failed[0].LastError == "boom" && failed[0].Payload.AsSpan().SequenceEqual(payload), "the failed-entry read returns the failed entry with its fields, found " + failed.Count);
+			Soft(failed.Count == 1 && failed[0].MessageId == "mfive" && failed[0].LastError == "boom"
+				&& failed[0].Payload.AsSpan().SequenceEqual(payload) && failed[0].TenantId == KeyedTenantPartition.Untenanted.TenantId,
+				"the failed-entry read returns the failed entry with its fields and partition, found " + failed.Count);
 		}).ConfigureAwait(false);
 		await StepAsync("inbox all read", async () =>
 		{
@@ -194,6 +205,66 @@ internal static partial class Probe
 				await store.IsProcessedAsync("mseven", Handler, CancellationToken.None).ConfigureAwait(false),
 				"an entry marked processed between a processing mark's read and its write stays processed");
 		}).ConfigureAwait(false);
+
+		// 11. A named tenant must survive staging and estate-wide inventory before any lease is acquired.
+		await StepAsync("inbox staged tenant survives retry admission", async () =>
+		{
+			const string Tenant = "native-inbox-tenant";
+			var tenantStore = new ElasticsearchInboxStore(client, options, new ConsoleLog<ElasticsearchInboxStore>(),
+				new InboxProbeTenantContext(Tenant));
+			var entry = await tenantStore.CreateEntryAsync("mtenant", Handler, "OrderPlaced", payload,
+				new Dictionary<string, object>(StringComparer.Ordinal) { ["origin"] = "tenant-billing" }, CancellationToken.None).ConfigureAwait(false);
+			Soft(entry.TenantId == Tenant, "the returned staged entry carries the named tenant");
+			Soft(await tenantStore.MarkFailedAsync("mtenant", Handler, "before lease", CancellationToken.None).ConfigureAwait(false)
+				== InboxMarkFailedOutcome.Applied, "the staged tenant entry can fail before leasing");
+			var failed = (await store.GetAllTenantsFailedEntriesAsync(5, null, 100, CancellationToken.None).ConfigureAwait(false))
+				.SingleOrDefault(candidate => candidate.MessageId == "mtenant");
+			Soft(failed is not null && failed.TenantId == Tenant && failed.Payload.AsSpan().SequenceEqual(payload),
+				"estate-wide retry inventory preserves the originating tenant and message");
+			Soft(await store.GetEntryAsync("mtenant", Handler, CancellationToken.None).ConfigureAwait(false) is null,
+				"the named tenant entry does not occupy the untenanted key");
+			var term = await tenantStore.TryAcquireLeaseAsync("mtenant", Handler, TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false);
+			Soft(term is not null, "a failed named tenant entry is readmitted");
+			var readmitted = await tenantStore.GetEntryAsync("mtenant", Handler, CancellationToken.None).ConfigureAwait(false);
+			Soft(readmitted is not null && readmitted.TenantId == Tenant && readmitted.Payload.AsSpan().SequenceEqual(payload),
+				"lease readmission preserves the staged tenant and payload");
+			var absentTerm = await tenantStore.TryAcquireLeaseAsync("mtenantlease", Handler, TimeSpan.FromMinutes(5), CancellationToken.None).ConfigureAwait(false);
+			var absentEntry = await tenantStore.GetEntryAsync("mtenantlease", Handler, CancellationToken.None).ConfigureAwait(false);
+			Soft(absentTerm is not null && absentEntry?.TenantId == Tenant, "missing-entry lease upsert stamps the named tenant");
+		}).ConfigureAwait(false);
+
+		// 12. Identity-only creations carry the same tenant identity as staged payload-bearing entries.
+		await StepAsync("inbox identity-only creations retain tenant", async () =>
+		{
+			const string Tenant = "native-inbox-identity-tenant";
+			var tenantStore = new ElasticsearchInboxStore(client, options, new ConsoleLog<ElasticsearchInboxStore>(),
+				new InboxProbeTenantContext(Tenant));
+			Soft(await tenantStore.TryClaimAsync("mtenantclaim", Handler, CancellationToken.None).ConfigureAwait(false),
+				"the named tenant identity-only claim wins");
+			Soft(!await tenantStore.TryClaimAsync("mtenantclaim", Handler, CancellationToken.None).ConfigureAwait(false),
+				"the named tenant duplicate claim is refused");
+			Soft((await tenantStore.GetEntryAsync("mtenantclaim", Handler, CancellationToken.None).ConfigureAwait(false))?.TenantId == Tenant,
+				"identity-only claim creation stamps the named tenant");
+			Soft(await tenantStore.MarkFailedAsync("mtenantclaim", Handler, "claim failed", CancellationToken.None).ConfigureAwait(false)
+				== InboxMarkFailedOutcome.Applied, "the named tenant claim transitions to failed");
+			var failed = (await store.GetAllTenantsFailedEntriesAsync(5, null, 100, CancellationToken.None).ConfigureAwait(false))
+				.SingleOrDefault(candidate => candidate.MessageId == "mtenantclaim");
+			Soft(failed?.TenantId == Tenant, "estate-wide failed-claim inventory preserves the originating tenant");
+			Soft(await tenantStore.TryMarkAsProcessedAsync("mtenantprocessed", Handler, CancellationToken.None).ConfigureAwait(false),
+				"the named tenant first-writer processed creation wins");
+			Soft(!await tenantStore.TryMarkAsProcessedAsync("mtenantprocessed", Handler, CancellationToken.None).ConfigureAwait(false),
+				"the named tenant duplicate processed creation is refused");
+			var processed = (await store.GetAllTenantsEntriesAsync(CancellationToken.None).ConfigureAwait(false))
+				.SingleOrDefault(candidate => candidate.MessageId == "mtenantprocessed");
+			Soft(processed?.TenantId == Tenant && processed.Status == InboxStatus.Processed,
+				"estate-wide processed inventory preserves the originating tenant");
+		}).ConfigureAwait(false);
+	}
+
+	private sealed class InboxProbeTenantContext(string tenantId) : ITenantContext
+	{
+		public string TenantId => tenantId;
+		public bool HasTenant => true;
 	}
 
 	// A client that runs the other writer to completion immediately before its first request that writes a document

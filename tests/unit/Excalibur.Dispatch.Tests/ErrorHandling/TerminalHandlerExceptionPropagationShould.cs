@@ -48,6 +48,14 @@ namespace Excalibur.Dispatch.Tests.ErrorHandling;
 [Trait("Component", "ErrorHandling")]
 public sealed class TerminalHandlerExceptionPropagationShould
 {
+	public TerminalHandlerExceptionPropagationShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, PermanentlyFailingHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<ProbeEvent, ThrowingEventHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<ProbeEvent, QuietEventHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterEventHandler<ProbeEvent, OtherFailingEventHandler>();
+	}
+
 	private const string MappedProblemType = "urn:test:mapped-by-the-consumers-mapper";
 	private const string HandlerErrorProblemType = "urn:dispatch:error:handler-error";
 	private const string RecoveredMarker = "recovered-by-the-consumers-typed-handler";
@@ -426,7 +434,7 @@ public sealed class TerminalHandlerExceptionPropagationShould
 		_ = services.AddLogging();
 		_ = services.AddSingleton(new InvocationCounter());
 		_ = services.AddMessageBus("local", isRemote: false, _ => new ThrowingTransportBus());
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddTransient<IActionHandler<ProbeAction>, PermanentlyFailingHandler>();
 		await using var provider = services.BuildServiceProvider();
 

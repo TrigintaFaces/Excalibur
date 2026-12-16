@@ -73,7 +73,8 @@ The generators run automatically during compilation - no additional configuratio
 
 ### HandlerRegistrySourceGenerator
 
-Discovers all handler implementations at compile time and generates registration code.
+Discovers supported accessible handler implementations at compile time and generates registration code,
+including closed record classes and inherited handler interfaces.
 
 **Discovers:**
 - `IActionHandler<TMessage>` implementations
@@ -90,9 +91,9 @@ PrecompiledDirectDispatchRegistry.RegisterActionHandler<global::MyApp.GetOrderQu
 PrecompiledDirectDispatchRegistry.RegisterEventHandler<global::MyApp.OrderCreated, global::MyApp.SendConfirmation>();
 ```
 
-Each call registers one closed, typed invoker for a (message, handler) pair. The dispatcher builds that
-handler's plan from it under JIT and Native AOT alike, so a discovered handler never falls back to the
-untyped invoker and needs no runtime code generation.
+Each call publishes a complete invocation record for a (message, handler) pair, including the declared
+result contract and an optional closed typed plan. Managed and Native AOT execution use the same record.
+Equivalent generated repeats are idempotent; explicit manual registration remains authoritative.
 
 The generator also emits a `GeneratedHandlerRegistrationExtensions` class with an `AddDiscoveredHandlers()` extension method on `IDispatchBuilder`. This is the **preferred AOT-safe registration path** — zero reflection, zero assembly scanning:
 
@@ -100,7 +101,9 @@ The generator also emits a `GeneratedHandlerRegistrationExtensions` class with a
 services.AddDispatch(dispatch => dispatch.AddDiscoveredHandlers());
 ```
 
-`AddDiscoveredHandlers()` replaces the reflection-based `AddHandlersFromAssembly()` for AOT scenarios. The reflection fallback remains available for JIT-compiled applications. See [Native AOT](./native-aot.md) for details.
+`AddDiscoveredHandlers()` replaces the reflection-based `AddHandlersFromAssembly()` for AOT scenarios.
+Assembly scanning remains available for managed DI registration; the selected handlers still need
+compiled invocation metadata. See [Native AOT](./native-aot.md) for details.
 
 `AddDiscoveredHandlers()` is generated `internal` in each assembly that declares handlers, because a generated public member would change that assembly's public API without its author declaring it. When handlers live in a library, expose your own registration from that library and call the generated method inside it:
 
@@ -111,9 +114,13 @@ public static class OrderingRegistration
 }
 ```
 
-Each discovered handler is also given a typed invoker at module load, independent of how it is registered, so the dispatcher runs the same typed plan for it under JIT and Native AOT. Messages may be declared in a third assembly that does not reference the generator.
+Each supported, unambiguous handler pair also receives its compiled invocation at module load,
+independent of DI registration, so the dispatcher uses the same plan under JIT and Native AOT.
+Messages may be declared in a third assembly that does not reference the generator.
 
-**Diagnostic:** `HND001` - Reports handler discovery count during compilation.
+**Diagnostics:** `HND001` reports discovery count. `HND002` reports omitted ambiguous invocation pairs;
+`HND003` reports an omitted response-less action handler whose message declares a response. Both omission
+diagnostics explain the explicit invocation/DI composition remedy. Missing plans fail framework preflight.
 
 ---
 
@@ -153,14 +160,27 @@ internal static class TypedDispatchExtensions_MyAssembly
 
 ### HandlerInvokerSourceGenerator
 
-Emits module-initializer registrations through `HandlerInvokerRegistry.RegisterInvoker<THandler, TMessage>`.
-Registrations are keyed by the exact handler and runtime message type, so one handler can implement
-multiple message contracts, including explicit interface implementations. Register all pairs before
-freezing the registry. `HandlerInvokerAot` refuses an unregistered pair; it does not fall back to
-reflection or a handler-only registration for another message type. Inaccessible/file-local and open
+Emits complete generated-origin registrations through `PrecompiledDirectDispatchRegistry` bridges.
+Registrations are keyed by the handler and declared message contract, so one handler can implement
+multiple message contracts, including explicit interface implementations. Ambiguous generated contracts
+sharing the same pair are omitted from module initialization with a diagnostic naming the contracts.
+Explicitly register the chosen invocation and its closed DI contract. Automatic discovery retains its
+existing descriptor-selection policy; preflight validates the surviving entry against the invocation
+record. Publishing a different response contract for an existing invocation pair fails before precedence.
+Equivalent repeats do not replace manual registrations.
+
+Register pairs during composition. Local dispatch uses the selected handler-registry contract. Direct
+`HandlerInvoker`/`HandlerInvokerAot` calls use exact handler identity, then the exact message contract or a
+unique most-specific assignable contract; incomparable choices are errors. Neither invoker constructs
+code at runtime. Inaccessible/file-local and open
 generic handler shapes cannot be emitted from a separate generated file. Make handler and message
 types accessible or register an explicit accessible invoker; a successful build alone does not prove
 that every runtime pair has a registration.
+
+Framework action/event interfaces generate `ValueTask`/`ValueTask<T>` adapters and document interfaces
+generate `Task` adapters. Explicit `HandlerInvokerRegistry.RegisterInvoker` also supports `Task<T>`;
+the generator does not discover arbitrary task-returning methods. Regenerate consumers when updating
+the framework: older generated calls through the manual API retain manual-origin precedence.
 
 ---
 
@@ -333,42 +353,33 @@ Configure the serializer to use the resulting application `JsonSerializerContext
 
 ### MessageResultExtractorGenerator
 
-Generates AOT-safe result creation code that replaces the reflection-based `ResultFactoryCache` (which uses `MakeGenericMethod()` and `MethodInfo.Invoke()`).
+Generates closed result-factory registrations for discovered response types. The generated module initializer calls `ResultFactoryRegistry.RegisterFactory<TResult>()`, so result creation does not require runtime generic factory construction.
 
 **Discovers:**
-- Concrete result types from `IDispatchAction<TResult>` implementations
+- Closed response types from `IDispatchAction<TResult>` implementations
 - Return types from `IActionHandler<TAction, TResult>` implementations
 
 **Generated Output:**
 
 ```csharp
-// ResultFactoryRegistry.g.cs
-public static partial class ResultFactoryRegistry
-{
-    // Factory dictionary keyed by result Type
-    internal static Func<object?, RoutingDecision?, object?, IAuthorizationResult?, bool, IMessageResult>?
-        GetFactory(Type resultType)
-    {
-        return _factories.TryGetValue(resultType, out var factory) ? factory : null;
-    }
+using System.Runtime.CompilerServices;
+using Excalibur.Dispatch.Delivery.Handlers;
 
-    // AOT-safe return value extraction
-    public static object? ExtractReturnValue(IMessageResult result)
+// ResultFactoryRegistry.g.cs (representative output)
+internal static class GeneratedResultFactoryRegistrations
+{
+    [ModuleInitializer]
+    public static void Initialize()
     {
-        return result switch
-        {
-            global::Excalibur.Dispatch.IMessageResult<Guid> r => r.ReturnValue,
-            global::Excalibur.Dispatch.IMessageResult<OrderDto> r => r.ReturnValue,
-            _ => null
-        };
+        ResultFactoryRegistry.RegisterFactory<Guid>();
+        ResultFactoryRegistry.RegisterFactory<OrderDto>();
     }
 }
+
+public sealed record OrderDto(Guid Id);
 ```
 
-`FinalDispatchHandler.CreateTypedResult()` branches on `RuntimeFeature.IsDynamicCodeSupported`.
-Inspect the configured generated factory and fallback paths when verifying the published application.
-
-**Generated code uses `IMessageResult<T>` interface matching** — return value extraction uses pattern matching on the `Excalibur.Dispatch.IMessageResult<T>` interface, accessing `ReturnValue` directly.
+This result-only registry supplies declared-response factories for custom and remote execution paths. Local handler execution uses the result contract in the invocation record captured before handler effects. Neither path discovers a factory from the returned object's runtime type.
 
 ---
 
@@ -383,18 +394,19 @@ Generates DI registration code for types marked with `[AutoRegister]` attribute.
 ```csharp
 using Excalibur.Dispatch;
 
-// 1. Mark services for auto-registration
+// Mark services for auto-registration
 [AutoRegister]
 public sealed class OrderHandler : IActionHandler<CreateOrderCommand>
 {
-    // IActionHandler<T> returns Task (void) - framework handles result wrapping
+    // IActionHandler<T> returns ValueTask; the framework handles result wrapping.
     public ValueTask HandleAsync(CreateOrderCommand message, IMessageContext context, CancellationToken ct)
         => ValueTask.CompletedTask;
 }
 
-// 2. Call the generated extension
-builder.Services.AddGeneratedServices();
+public sealed record CreateOrderCommand(Guid Id) : IDispatchAction;
 ```
+
+Call `builder.Services.AddGeneratedServices()` in the application startup code to use the generated registration.
 
 **The `[AutoRegister]` Attribute:**
 

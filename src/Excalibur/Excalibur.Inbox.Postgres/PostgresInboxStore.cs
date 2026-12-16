@@ -1,9 +1,8 @@
-﻿// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
+// SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using System.Data;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Text.Json;
 
 using Dapper;
@@ -33,7 +32,7 @@ namespace Excalibur.Inbox.Postgres;
 /// using Postgres's INSERT ... ON CONFLICT DO NOTHING for proper isolation.
 /// </para>
 /// </remarks>
-public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, ITransactionalInboxStore, IScopedTransactionalInboxStore, IInboxStoreCapabilities, IInboxSchemaValidator
+public sealed partial class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxStore, IClaimableInboxStore, ILeasedInboxStore, IInboxStoreAdmin, ITransactionalInboxStore, IScopedTransactionalInboxStore, IInboxStoreCapabilities, IInboxSchemaValidator
 {
 	/// <inheritdoc/>
 	public async ValueTask ValidateSchemaAsync(CancellationToken cancellationToken)
@@ -277,6 +276,32 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		_hasTenantColumn = InboxSchemaContract.Verify(
 			_options.QualifiedTableName, _requireTenant, primaryKeyColumns, tenantIdIsNullable,
 			"message_id", "handler_type", "tenant_id");
+		var hasLeaseToken = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+			"""
+			SELECT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_schema = @Schema AND table_name = @Table AND column_name = 'lease_token'
+			  AND data_type = 'character varying' AND character_maximum_length = 32 AND is_nullable = 'YES')
+			""",
+			new { Schema = _options.SchemaName, Table = _options.TableName },
+			commandTimeout: _options.CommandTimeoutSeconds,
+			cancellationToken: cancellationToken)).ConfigureAwait(false);
+		if (!hasLeaseToken)
+		{
+			throw new InvalidOperationException($"Inbox table {_options.QualifiedTableName} requires lease_token VARCHAR(32) NULL. Apply Scripts/002_AddLeaseToken.sql before processing messages.");
+		}
+		var recoveryColumns = await connection.ExecuteScalarAsync<int>(new CommandDefinition(
+			"""
+			SELECT COUNT(*) FROM information_schema.columns
+			WHERE table_schema = @Schema AND table_name = @Table AND column_name = 'recovery_disposition'
+			  AND data_type = 'integer' AND is_nullable = 'NO'
+			""",
+			new { Schema = _options.SchemaName, Table = _options.TableName },
+			commandTimeout: _options.CommandTimeoutSeconds,
+			cancellationToken: cancellationToken)).ConfigureAwait(false);
+		if (recoveryColumns != 1)
+		{
+			throw new InvalidOperationException($"Inbox table {_options.QualifiedTableName} requires recovery_disposition INTEGER NOT NULL. Apply Scripts/003_AddRecoveryDisposition.sql before processing messages.");
+		}
 		_schemaContractVerified = true;
 		return _hasTenantColumn;
 	}
@@ -318,9 +343,9 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 
 		var sql = $"""
 		           INSERT INTO {_options.QualifiedTableName}
-		           	(message_id, handler_type, message_type, payload, metadata, received_at, status, retry_count, correlation_id, source{tenantColumn})
+		               (message_id, handler_type, message_type, payload, metadata, received_at, status, recovery_disposition, retry_count, correlation_id, source{tenantColumn})
 		           VALUES
-		           	(@MessageId, @HandlerType, @MessageType, @Payload, @Metadata::jsonb, @ReceivedAt, @Status, @RetryCount, @CorrelationId, @Source{tenantValue})
+		               (@MessageId, @HandlerType, @MessageType, @Payload, @Metadata::jsonb, @ReceivedAt, @Status, 0, @RetryCount, @CorrelationId, @Source{tenantValue})
 		           """;
 
 		await using var connection = await OpenConnectionAsync(tenant, cancellationToken).ConfigureAwait(false);
@@ -375,7 +400,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var tenantPredicate = hasTenantColumn ? " AND tenant_id = @TenantId" : string.Empty;
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
-		           SET status = @ProcessedStatus, processed_at = @ProcessedAt, last_attempt_at = @ProcessedAt, last_error = NULL
+		           SET status = @ProcessedStatus, recovery_disposition = 0, processed_at = @ProcessedAt, last_attempt_at = @ProcessedAt, last_error = NULL
 		           WHERE message_id = @MessageId AND handler_type = @HandlerType AND status != @ProcessedStatus{tenantPredicate}
 		           """;
 
@@ -453,9 +478,9 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 			_ = await connection.ExecuteAsync(new CommandDefinition(
 				$$"""
 				  INSERT INTO {{_options.QualifiedTableName}}
-				  	(message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, retry_count{{insertTenantCol}})
+				      (message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, recovery_disposition, retry_count{{insertTenantCol}})
 				  VALUES
-				  	(@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, @Now, NULL, @ProcessingStatus, 0{{insertTenantVal}})
+				      (@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, @Now, NULL, @ProcessingStatus, 0, 0{{insertTenantVal}})
 				  ON CONFLICT {{conflictTarget}} DO NOTHING
 				  """,
 				new { MessageId = messageId, HandlerType = handlerType, ProcessingStatus = (int)InboxStatus.Processing, Now = now, TenantId = tenant.Term },
@@ -485,7 +510,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 
 			// Mark processed on the SAME transaction — atomic with the handler's writes.
 			_ = await connection.ExecuteAsync(new CommandDefinition(
-				$"UPDATE {_options.QualifiedTableName} SET status = @ProcessedStatus, processed_at = @Now, last_attempt_at = @Now, last_error = NULL WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}",
+				$"UPDATE {_options.QualifiedTableName} SET status = @ProcessedStatus, recovery_disposition = 0, processed_at = @Now, last_attempt_at = @Now, last_error = NULL WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}",
 				new { MessageId = messageId, HandlerType = handlerType, ProcessedStatus = (int)InboxStatus.Processed, Now = now, TenantId = tenant.Term },
 				transaction: transaction,
 				commandTimeout: _options.CommandTimeoutSeconds,
@@ -549,6 +574,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET status = CASE WHEN status = @ProcessedStatus THEN status ELSE @ProcessingStatus END,
+		               recovery_disposition = CASE WHEN status = @ProcessedStatus THEN recovery_disposition ELSE 0 END,
 		               last_attempt_at = CASE WHEN status = @ProcessedStatus THEN last_attempt_at ELSE @LastAttemptAt END
 		           WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}
 		           """;
@@ -600,9 +626,9 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var conflictTarget = hasTenantColumn ? "(message_id, handler_type, tenant_id)" : "(message_id, handler_type)";
 		var sql = $$"""
 		            INSERT INTO {{_options.QualifiedTableName}}
-		            	(message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, retry_count{{insertTenantCol}})
+		                (message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, recovery_disposition, retry_count{{insertTenantCol}})
 		            VALUES
-		            	(@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, @Now, @Now, @ProcessedStatus, 0{{insertTenantVal}})
+		                (@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, @Now, @Now, @ProcessedStatus, 0, 0{{insertTenantVal}})
 		            ON CONFLICT {{conflictTarget}} DO NOTHING
 		            """;
 
@@ -657,9 +683,9 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var conflictTarget = hasTenantColumn ? "(message_id, handler_type, tenant_id)" : "(message_id, handler_type)";
 		var sql = $$"""
 		            INSERT INTO {{_options.QualifiedTableName}}
-		            	(message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, retry_count{{insertTenantCol}})
+		                (message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, recovery_disposition, retry_count{{insertTenantCol}})
 		            VALUES
-		            	(@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, @Now, NULL, @ProcessingStatus, 0{{insertTenantVal}})
+		                (@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, @Now, NULL, @ProcessingStatus, 0, 0{{insertTenantVal}})
 		            ON CONFLICT {{conflictTarget}} DO NOTHING
 		            """;
 
@@ -699,6 +725,29 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		string handlerType,
 		TimeSpan leaseDuration,
 		CancellationToken cancellationToken)
+		=> (await AcquireLeaseAsync(messageId, handlerType, leaseDuration, null, default, false, cancellationToken).ConfigureAwait(false))?.Token;
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxAttempts, 0);
+		return AcquireLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, false, cancellationToken);
+	}
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		bool recovery,
+		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
@@ -721,20 +770,25 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var insertTenantCol = hasTenantColumn ? ", tenant_id" : string.Empty;
 		var insertTenantVal = hasTenantColumn ? ", @TenantId" : string.Empty;
 		var conflictTarget = hasTenantColumn ? "(message_id, handler_type, tenant_id)" : "(message_id, handler_type)";
-		var sql = $$"""
+		var tenantPredicate = hasTenantColumn ? " AND tenant_id = @TenantId" : string.Empty;
+		var assignments = "status = @ProcessingStatus, recovery_disposition = 0, lease_expires_at = now() + @Lease, lease_token = @LeaseToken, last_attempt_at = now()";
+		var eligibility = $"({_options.QualifiedTableName}.status = @FailedStatus OR ({_options.QualifiedTableName}.status = @ProcessingStatus AND {_options.QualifiedTableName}.lease_expires_at < now()))";
+		var countPredicate = recovery ? "recovery_disposition = 0" : "retry_count < @MaxAttempts";
+		var sql = (maxAttempts.HasValue || recovery) ? $"""
+		            UPDATE {_options.QualifiedTableName} SET {assignments}
+		            WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}
+		                AND {eligibility} AND {countPredicate}
+		                AND (last_attempt_at IS NULL OR last_attempt_at < @LastAttemptBefore)
+		            RETURNING lease_token AS "Token", retry_count AS "RetryCount"
+		            """ : $$"""
 		            INSERT INTO {{_options.QualifiedTableName}}
-		            	(message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, retry_count, lease_expires_at{{insertTenantCol}})
+		                (message_id, handler_type, message_type, payload, metadata, received_at, processed_at, status, recovery_disposition, retry_count, lease_expires_at, lease_token{{insertTenantCol}})
 		            VALUES
-		            	(@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, now(), NULL, @ProcessingStatus, 0, now() + @Lease{{insertTenantVal}})
+		                (@MessageId, @HandlerType, '', ''::bytea, '{}'::jsonb, now(), NULL, @ProcessingStatus, 0, 0, now() + @Lease, @LeaseToken{{insertTenantVal}})
 		            ON CONFLICT {{conflictTarget}} DO UPDATE
-		            	SET status = @ProcessingStatus,
-		            		lease_expires_at = now() + @Lease,
-		            		last_attempt_at = now()
-		            	WHERE {{_options.QualifiedTableName}}.status = @ReceivedStatus
-		            		OR {{_options.QualifiedTableName}}.status = @FailedStatus
-		            		OR ({{_options.QualifiedTableName}}.status = @ProcessingStatus
-		            			AND {{_options.QualifiedTableName}}.lease_expires_at < now())
-		            RETURNING lease_expires_at
+		                SET {{assignments}}
+		                WHERE {{_options.QualifiedTableName}}.status = @ReceivedStatus OR {{eligibility}}
+		            RETURNING lease_token AS "Token", retry_count AS "RetryCount"
 		            """;
 
 		await using var connection = await OpenConnectionAsync(tenant, cancellationToken).ConfigureAwait(false);
@@ -746,6 +800,9 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 				MessageId = messageId,
 				HandlerType = handlerType,
 				Lease = leaseDuration,
+				LeaseToken = Guid.NewGuid().ToString("N"),
+				MaxAttempts = maxAttempts,
+				LastAttemptBefore = lastAttemptBefore.ToUniversalTime(),
 				ProcessingStatus = (int)InboxStatus.Processing,
 				ReceivedStatus = (int)InboxStatus.Received,
 				FailedStatus = (int)InboxStatus.Failed,
@@ -754,11 +811,9 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 			commandTimeout: _options.CommandTimeoutSeconds,
 			cancellationToken: cancellationToken);
 
-		// The term is the expiry the SERVER resolved inside this statement (now() + @Lease), read back via
-		// RETURNING — never recomputed app-side, so it is byte-identical to what CompleteAsync/FailAsync must
-		// later match.
-		var leaseExpiresAt = await connection.QuerySingleOrDefaultAsync<DateTimeOffset?>(command).ConfigureAwait(false);
-		var lease = leaseExpiresAt is { } expiresAt ? ToLeaseToken(expiresAt) : (LeaseToken?)null;
+		// Identity and authoritative count come from the same mutation, never a subsequent read.
+		var row = await connection.QuerySingleOrDefaultAsync<LeaseAcquireRow>(command).ConfigureAwait(false);
+		var lease = row is null ? (InboxRetryLease?)null : new InboxRetryLease(new LeaseToken(row.Token), row.RetryCount);
 
 		if (lease is not null)
 		{
@@ -797,7 +852,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		           UPDATE {_options.QualifiedTableName}
 		           SET processed_at = CASE WHEN status = @ProcessedStatus THEN processed_at ELSE @ProcessedAt END,
 		           	last_attempt_at = CASE WHEN status = @ProcessedStatus THEN last_attempt_at ELSE @ProcessedAt END,
-		           	status = @ProcessedStatus, last_error = NULL, lease_expires_at = NULL
+		               status = @ProcessedStatus, recovery_disposition = 0, last_error = NULL, lease_expires_at = NULL, lease_token = NULL
 		           WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}
 		           """;
 
@@ -837,6 +892,32 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		LeaseToken lease,
 		string errorMessage,
 		CancellationToken cancellationToken)
+		=> await FailLeaseAsync(messageId, handlerType, lease, null, errorMessage, cancellationToken).ConfigureAwait(false);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+	{
+		if (nextAttemptAt.HasValue)
+		{
+			throw new NotSupportedException("PostgreSQL inbox retries use the last-attempt floor and do not persist a next-attempt schedule.");
+		}
+
+		return FailLeaseAsync(messageId, handlerType, lease.Token, lease.RetryCount, errorMessage, cancellationToken);
+	}
+
+	private async ValueTask<bool> FailLeaseAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		int? expectedRetryCount,
+		string errorMessage,
+		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
@@ -850,13 +931,14 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var tenant = ResolveTenantTerm();
 		var hasTenantColumn = await EnsureSchemaAsync(tenant, cancellationToken).ConfigureAwait(false);
 		var tenantPredicate = hasTenantColumn ? " AND tenant_id = @TenantId" : string.Empty;
+		var retryPredicate = expectedRetryCount.HasValue ? " AND status = @ProcessingStatus AND retry_count = @ExpectedRetryCount" : string.Empty;
 		// Clears the term on success: a failed entry has no holder, so it must not keep a term a later
 		// comparison could match. Processed is absorbing: the predicate refuses the transition rather than
 		// demoting a finalized entry to Failed, which would make it re-admittable and run the handler again.
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
-		           SET status = @FailedStatus, last_error = @LastError, retry_count = retry_count + 1, last_attempt_at = @LastAttemptAt, lease_expires_at = NULL
-		           WHERE message_id = @MessageId AND handler_type = @HandlerType AND lease_expires_at = @Lease{tenantPredicate} AND status <> @ProcessedStatus
+		           SET status = @FailedStatus, recovery_disposition = 0, last_error = @LastError, retry_count = retry_count + 1, last_attempt_at = @LastAttemptAt, lease_expires_at = NULL, lease_token = NULL
+		           WHERE message_id = @MessageId AND handler_type = @HandlerType AND lease_token = @Lease{tenantPredicate} AND status <> @ProcessedStatus{retryPredicate}
 		           """;
 
 		await using var connection = await OpenConnectionAsync(tenant, cancellationToken).ConfigureAwait(false);
@@ -871,7 +953,9 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 				ProcessedStatus = (int)InboxStatus.Processed,
 				LastError = errorMessage,
 				LastAttemptAt = DateTimeOffset.UtcNow,
-				Lease = FromLeaseToken(lease),
+				Lease = lease.Value,
+				ProcessingStatus = (int)InboxStatus.Processing,
+				ExpectedRetryCount = expectedRetryCount,
 				TenantId = tenant.Term
 			},
 			commandTimeout: _options.CommandTimeoutSeconds,
@@ -977,7 +1061,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var tenantSelectColumn = hasTenantColumn ? ", tenant_id" : string.Empty;
 		var sql = $"""
 		           SELECT message_id, handler_type, message_type, payload, metadata, received_at, processed_at,
-		           	   status, last_error, retry_count, last_attempt_at, correlation_id, source{tenantSelectColumn}
+		                  status, recovery_disposition, last_error, retry_count, last_attempt_at, correlation_id, source{tenantSelectColumn}
 		           FROM {_options.QualifiedTableName}
 		           WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}
 		           """;
@@ -1032,10 +1116,12 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET status = CASE WHEN status = @ProcessedStatus THEN status ELSE @FailedStatus END,
+		               recovery_disposition = CASE WHEN status = @ProcessedStatus THEN recovery_disposition ELSE 0 END,
 		           	last_error = CASE WHEN status = @ProcessedStatus THEN last_error ELSE @LastError END,
 		           	retry_count = CASE WHEN status = @ProcessedStatus THEN retry_count ELSE retry_count + 1 END,
 		           	last_attempt_at = CASE WHEN status = @ProcessedStatus THEN last_attempt_at ELSE @LastAttemptAt END,
-		           	lease_expires_at = CASE WHEN status = @ProcessedStatus THEN lease_expires_at ELSE NULL END
+		               lease_expires_at = CASE WHEN status = @ProcessedStatus THEN lease_expires_at ELSE NULL END,
+		               lease_token = CASE WHEN status = @ProcessedStatus THEN lease_token ELSE NULL END
 		           WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}
 		           RETURNING status
 		           """;
@@ -1120,10 +1206,12 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var sql = $"""
 		           UPDATE {_options.QualifiedTableName}
 		           SET status = CASE WHEN status = @ProcessedStatus THEN status ELSE @FailedStatus END,
+		               recovery_disposition = CASE WHEN status = @ProcessedStatus THEN recovery_disposition ELSE 0 END,
 		           	last_error = CASE WHEN status = @ProcessedStatus THEN last_error ELSE @LastError END,
 		           	retry_count = CASE WHEN status = @ProcessedStatus THEN retry_count ELSE @RetryCount END,
 		           	last_attempt_at = CASE WHEN status = @ProcessedStatus THEN last_attempt_at ELSE @LastAttemptAt END,
-		           	lease_expires_at = CASE WHEN status = @ProcessedStatus THEN lease_expires_at ELSE NULL END
+		               lease_expires_at = CASE WHEN status = @ProcessedStatus THEN lease_expires_at ELSE NULL END,
+		               lease_token = CASE WHEN status = @ProcessedStatus THEN lease_token ELSE NULL END
 		           WHERE message_id = @MessageId AND handler_type = @HandlerType{tenantPredicate}
 		           RETURNING status
 		           """;
@@ -1175,7 +1263,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var tenantSelectColumn = hasTenantColumn ? ", tenant_id" : string.Empty;
 		var sql = $"""
 		           SELECT message_id, handler_type, message_type, payload, metadata, received_at, processed_at,
-		           	   status, last_error, retry_count, last_attempt_at, correlation_id, source{tenantSelectColumn}
+		                  status, recovery_disposition, last_error, retry_count, last_attempt_at, correlation_id, source{tenantSelectColumn}
 		           FROM {_options.QualifiedTableName}
 		           WHERE (status = @FailedStatus
 		           		OR (status = @ProcessingStatus AND lease_expires_at IS NOT NULL AND lease_expires_at < NOW()))
@@ -1204,7 +1292,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		var tenantSelectColumn = hasTenantColumn ? ", tenant_id" : string.Empty;
 		var sql = $"""
 		           SELECT message_id, handler_type, message_type, payload, metadata, received_at, processed_at,
-		           	   status, last_error, retry_count, last_attempt_at, correlation_id, source{tenantSelectColumn}
+		                  status, recovery_disposition, last_error, retry_count, last_attempt_at, correlation_id, source{tenantSelectColumn}
 		           FROM {_options.QualifiedTableName}
 		           ORDER BY received_at DESC
 		           """;
@@ -1290,17 +1378,6 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		return JsonSerializer.Serialize(metadata, _jsonOptions);
 	}
 
-	// Round-trip the lease term through the exact "O" (round-trip) format. lease_expires_at is TIMESTAMPTZ,
-	// which Postgres stores at MICROSECOND resolution (6 fractional digits); Npgsql populates the resulting
-	// DateTimeOffset's Ticks as an exact multiple of 10, so the 7th ("O"-format) fractional digit is always
-	// 0 and round-trips losslessly through ParseExact back to the identical DateTimeOffset — the value
-	// re-sent to Postgres on CompleteAsync/FailAsync is byte-identical to the one the server wrote.
-	private static LeaseToken ToLeaseToken(DateTimeOffset leaseExpiresAt)
-		=> new(leaseExpiresAt.ToString("O", CultureInfo.InvariantCulture));
-
-	private static DateTimeOffset FromLeaseToken(LeaseToken lease)
-		=> DateTimeOffset.ParseExact(lease.Value, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-
 	private InboxEntry MapRowToEntry(InboxEntryRow row)
 	{
 		return new InboxEntry
@@ -1309,9 +1386,11 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 			HandlerType = row.HandlerType,
 			MessageType = row.MessageType,
 			Payload = row.Payload,
+			Metadata = PostgresInboxMetadataJson.Deserialize(row.Metadata),
 			ReceivedAt = row.ReceivedAt,
 			ProcessedAt = row.ProcessedAt,
 			Status = (InboxStatus)row.Status,
+			RecoveryDisposition = (InboxRecoveryDisposition)row.RecoveryDisposition,
 			LastError = row.LastError,
 			RetryCount = row.RetryCount,
 			LastAttemptAt = row.LastAttemptAt,
@@ -1325,6 +1404,12 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 
 	#region Row Types
 
+	private sealed class LeaseAcquireRow
+	{
+		public string Token { get; set; } = string.Empty;
+		public int RetryCount { get; set; }
+	}
+
 	private sealed class InboxEntryRow
 	{
 		// ReSharper disable InconsistentNaming - Column names use snake_case
@@ -1337,6 +1422,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		public DateTimeOffset received_at { get; set; }
 		public DateTimeOffset? processed_at { get; set; }
 		public int status { get; set; }
+		public int recovery_disposition { get; set; }
 		public string? last_error { get; set; }
 		public int retry_count { get; set; }
 		public DateTimeOffset? last_attempt_at { get; set; }
@@ -1355,6 +1441,7 @@ public sealed class PostgresInboxStore : IInboxStore, IProcessingTrackingInboxSt
 		public DateTimeOffset ReceivedAt => received_at;
 		public DateTimeOffset? ProcessedAt => processed_at;
 		public int Status => status;
+		public int RecoveryDisposition => recovery_disposition;
 		public string? LastError => last_error;
 		public int RetryCount => retry_count;
 		public DateTimeOffset? LastAttemptAt => last_attempt_at;

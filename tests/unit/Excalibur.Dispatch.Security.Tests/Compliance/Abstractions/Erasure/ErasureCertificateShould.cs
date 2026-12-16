@@ -128,6 +128,10 @@ public sealed class ErasureCertificateShould
         var combined = VerificationMethod.AuditLog | VerificationMethod.KeyManagementSystem;
         combined.HasFlag(VerificationMethod.AuditLog).ShouldBeTrue();
         combined.HasFlag(VerificationMethod.KeyManagementSystem).ShouldBeTrue();
-        combined.HasFlag(VerificationMethod.HsmAttestation).ShouldBeFalse();
+        combined.HasFlag(VerificationMethod.DecryptionFailure).ShouldBeFalse();
+
+        // Bit 4 was HsmAttestation and is no longer defined, because nothing performed it. Checked as a
+        // raw bit since there is no longer a member to name.
+        (((int)combined & 4) == 0).ShouldBeTrue("bit 4 is not a defined verification method");
     }
 }

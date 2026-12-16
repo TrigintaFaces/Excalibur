@@ -137,6 +137,36 @@ public abstract class EventStoreConformanceTestBase : IAsyncLifetime
 		result.NextExpectedVersion.ShouldBe(2); // 0, 1, 2 = 3 events, next expected is 2 (0-based)
 	}
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AppendAsync_DuplicateEventIdentities_RejectWholeBatch(bool sameObject)
+    {
+        var aggregateId = Guid.NewGuid().ToString();
+        var first = new EventData("event-1", "OrderPlaced", DateTimeOffset.UnixEpoch, new byte[] { 1 }, null);
+        var second = sameObject ? first
+            : new EventData("event-1", "OrderPlaced", DateTimeOffset.UnixEpoch, new byte[] { 2 }, null);
+
+        var exception = await Should.ThrowAsync<ArgumentException>(() =>
+            Store.AppendAsync(aggregateId, TestAggregateType, new[] { first, second }, -1,
+                CancellationToken.None).AsTask()).ConfigureAwait(false);
+        exception.ParamName.ShouldBe("events");
+        (await Store.LoadAsync(aggregateId, TestAggregateType, CancellationToken.None).ConfigureAwait(false))
+            .ShouldBeEmpty();
+
+        // Identity comparison is ordinal: a case-distinct identity is a different event.
+        var distinct = new EventData("EVENT-1", "OrderPlaced", DateTimeOffset.UnixEpoch, new byte[] { 2 }, null);
+        var appended = await Store.AppendAsync(aggregateId, TestAggregateType, new[] { first, distinct }, -1,
+            CancellationToken.None).ConfigureAwait(false);
+        appended.Success.ShouldBeTrue(appended.ErrorMessage);
+        appended.NextExpectedVersion.ShouldBe(1);
+        var persisted = await Store.LoadAsync(aggregateId, TestAggregateType, CancellationToken.None).ConfigureAwait(false);
+        persisted.Select(static e => e.EventId).ShouldBe(new[] { first.EventId, distinct.EventId });
+        persisted.Select(static e => e.Version).ShouldBe(new long[] { 0, 1 });
+        persisted[0].EventData.ShouldBe(new byte[] { 1 });
+        persisted[1].EventData.ShouldBe(new byte[] { 2 });
+    }
+
 	[Fact]
 	public async Task AppendAsync_EmptyEvents_NoOp()
 	{

@@ -291,6 +291,7 @@ internal sealed class ScheduleWorkerTestHost : IAsyncDisposable
 		_ = services.AddMessageContextAccessor();
 		services.AddSingleton<DispatchJsonSerializer>();
 		services.AddSingleton(Handler);
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<ScheduleWorkerTestDocument, ScheduleWorkerTestHandler>();
 		services.AddSingleton<IDocumentHandler<ScheduleWorkerTestDocument>>(Handler);
 		if (borrowed) { services.AddSingleton<IScheduleStore>(Store); }
 		else { services.AddSingleton<IScheduleStore>(_ => Store); }

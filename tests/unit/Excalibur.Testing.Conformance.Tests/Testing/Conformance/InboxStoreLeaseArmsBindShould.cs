@@ -4,10 +4,13 @@
 using System.Collections.Concurrent;
 
 using Excalibur.Dispatch;
+using Excalibur.Inbox.InMemory;
 
 using Excalibur.Testing;
 using Excalibur.Testing.Conformance;
 
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
 using Shouldly;
@@ -57,8 +60,36 @@ namespace Excalibur.Tests.Testing.Conformance;
 /// </remarks>
 [Trait("Category", "Unit")]
 [Trait("Component", "Core")]
+[Trait("Pattern", "Store")]
 public sealed class InboxStoreLeaseArmsBindShould
 {
+	[Fact]
+	public async Task PassThePreservationArmAgainstAnUnmodifiedStore()
+	{
+		using var store = new PreservationStore(PreservationFault.None);
+		await new ArmProbe(store).RunPreservationArmAsync();
+		store.CreateCalls.ShouldBe(1);
+		store.AcquireCalls.ShouldBe(2);
+		store.FailCalls.ShouldBe(1);
+	}
+
+	[Theory]
+	[InlineData((int)PreservationFault.CreatedPayload, "initial persisted", 0, 0)]
+	[InlineData((int)PreservationFault.CreatedMetadata, "initial persisted", 0, 0)]
+	[InlineData((int)PreservationFault.FirstClaimPayload, "first acquisition", 1, 0)]
+	[InlineData((int)PreservationFault.FailureMetadata, "failure", 1, 1)]
+	[InlineData((int)PreservationFault.FailureRetryCount, "failure", 1, 1)]
+	[InlineData((int)PreservationFault.ReadmissionReceiptTime, "re-admission", 2, 1)]
+	public async Task RefuseCorruptionAtItsActualTransition(int fault, string expectedTransition, int acquireCalls, int failCalls)
+	{
+		using var store = new PreservationStore((PreservationFault)fault);
+		var error = await Should.ThrowAsync<TestFixtureAssertionException>(new ArmProbe(store).RunPreservationArmAsync);
+		error.Message.ShouldContain(expectedTransition);
+		store.CreateCalls.ShouldBe(1);
+		store.AcquireCalls.ShouldBe(acquireCalls);
+		store.FailCalls.ShouldBe(failCalls);
+	}
+
 	#region Correct store
 
 	/// <summary>
@@ -250,6 +281,127 @@ public sealed class InboxStoreLeaseArmsBindShould
 	#region Harness
 
 	/// <summary>The single decision each fake varies: what makes a Processing entry reclaimable.</summary>
+	private enum PreservationFault
+	{
+		None,
+		CreatedPayload,
+		CreatedMetadata,
+		FirstClaimPayload,
+		FailureMetadata,
+		FailureRetryCount,
+		ReadmissionReceiptTime,
+	}
+
+	/// <summary>
+	/// Runs real InMemory transitions, then introduces one content fault without changing the
+	/// transition's result. The existing reclaim fake remains limited to the decisions it models.
+	/// </summary>
+	private sealed class PreservationStore(PreservationFault fault) : IInboxStore, ILeasedInboxStore, IDisposable
+	{
+		public ValueTask<InboxRetryLease?> TryAcquireRecoveryLeaseAsync(string messageId, string handlerType,
+			TimeSpan leaseDuration, DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+			_inner.TryAcquireRecoveryLeaseAsync(messageId, handlerType, leaseDuration, lastAttemptBefore, cancellationToken);
+
+		public ValueTask<bool> RecordRecoveryDispositionAsync(string messageId, string handlerType, InboxRetryLease lease,
+			InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken) =>
+			_inner.RecordRecoveryDispositionAsync(messageId, handlerType, lease, disposition, recordFailure, errorMessage, cancellationToken);
+
+		public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(string messageId, string handlerType,
+			TimeSpan leaseDuration, int maxAttempts, DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+			_inner.TryAcquireRetryLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken);
+
+		public ValueTask<bool> FailRetryAsync(string messageId, string handlerType, InboxRetryLease lease,
+			string errorMessage, DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken) =>
+			_inner.FailRetryAsync(messageId, handlerType, lease, errorMessage, nextAttemptAt, cancellationToken);
+
+		private readonly InMemoryInboxStore _inner = new(
+			Options.Create(new Excalibur.Inbox.InMemory.InMemoryInboxOptions { EnableAutomaticCleanup = false }),
+			NullLogger<InMemoryInboxStore>.Instance, new ConformanceAmbientTenantContext());
+
+		public int CreateCalls { get; private set; }
+		public int AcquireCalls { get; private set; }
+		public int FailCalls { get; private set; }
+
+		public ValueTask<InboxEntry> CreateEntryAsync(string messageId, string handlerType, string messageType,
+			byte[] payload, IDictionary<string, object> metadata, CancellationToken cancellationToken)
+		{
+			CreateCalls++;
+			if (fault == PreservationFault.CreatedPayload)
+			{
+				payload[0] ^= 0xff;
+			}
+			else if (fault == PreservationFault.CreatedMetadata)
+			{
+				metadata.Clear();
+			}
+
+			return _inner.CreateEntryAsync(messageId, handlerType, messageType, payload, metadata, cancellationToken);
+		}
+
+		public async ValueTask<LeaseToken?> TryAcquireLeaseAsync(string messageId, string handlerType,
+			TimeSpan leaseDuration, CancellationToken cancellationToken)
+		{
+			AcquireCalls++;
+			var term = await _inner.TryAcquireLeaseAsync(messageId, handlerType, leaseDuration, cancellationToken);
+			if (term is not null)
+			{
+				var entry = (await _inner.GetEntryAsync(messageId, handlerType, cancellationToken)).ShouldNotBeNull();
+				if (fault == PreservationFault.FirstClaimPayload && AcquireCalls == 1)
+				{
+					if (entry.Payload.Length > 0)
+					{
+						entry.Payload[0] ^= 0xff;
+					}
+					else
+					{
+						entry.Payload = [255];
+					}
+				}
+				else if (fault == PreservationFault.ReadmissionReceiptTime && AcquireCalls == 2)
+				{
+					entry.ReceivedAt = entry.ReceivedAt.AddTicks(1);
+				}
+			}
+
+			return term;
+		}
+
+		public async ValueTask<bool> FailAsync(string messageId, string handlerType, LeaseToken lease,
+			string errorMessage, CancellationToken cancellationToken)
+		{
+			FailCalls++;
+			var recorded = await _inner.FailAsync(messageId, handlerType, lease, errorMessage, cancellationToken);
+			if (recorded)
+			{
+				var entry = (await _inner.GetEntryAsync(messageId, handlerType, cancellationToken)).ShouldNotBeNull();
+				if (fault == PreservationFault.FailureMetadata)
+				{
+					entry.Metadata["PreservationKey"] = "corrupted";
+				}
+				else if (fault == PreservationFault.FailureRetryCount)
+				{
+					entry.RetryCount--;
+				}
+			}
+
+			return recorded;
+		}
+
+		public ValueTask<InboxEntry?> GetEntryAsync(string messageId, string handlerType, CancellationToken cancellationToken) =>
+			_inner.GetEntryAsync(messageId, handlerType, cancellationToken);
+		public ValueTask MarkProcessedAsync(string messageId, string handlerType, CancellationToken cancellationToken) =>
+			_inner.MarkProcessedAsync(messageId, handlerType, cancellationToken);
+		public ValueTask<bool> TryMarkAsProcessedAsync(string messageId, string handlerType, CancellationToken cancellationToken) =>
+			_inner.TryMarkAsProcessedAsync(messageId, handlerType, cancellationToken);
+		public ValueTask<bool> IsProcessedAsync(string messageId, string handlerType, CancellationToken cancellationToken) =>
+			_inner.IsProcessedAsync(messageId, handlerType, cancellationToken);
+		public ValueTask<InboxMarkFailedOutcome> MarkFailedAsync(string messageId, string handlerType, string errorMessage, CancellationToken cancellationToken) =>
+			_inner.MarkFailedAsync(messageId, handlerType, errorMessage, cancellationToken);
+		public ValueTask<bool> CompleteAsync(string messageId, string handlerType, LeaseToken lease, CancellationToken cancellationToken) =>
+			_inner.CompleteAsync(messageId, handlerType, lease, cancellationToken);
+		public void Dispose() => _inner.Dispose();
+	}
+
 	private enum FakeMode
 	{
 		/// <summary>A real expiry, actually in the past. The conformant shape.</summary>
@@ -316,6 +468,8 @@ public sealed class InboxStoreLeaseArmsBindShould
 		public Task RunLiveLeaseArmAsync() => LiveLease_MustNotBeReclaimableByAnotherProcessor();
 
 		public Task RunLeaselessClaimArmAsync() => LeaselessClaim_MustNotBeReclaimableByTheLeasePath();
+
+		public Task RunPreservationArmAsync() => FailedEntry_MustBeReAdmittedByTheLeasePath();
 	}
 
 	/// <summary>
@@ -329,6 +483,22 @@ public sealed class InboxStoreLeaseArmsBindShould
 	private sealed class FakeLeaseInboxStore(FakeMode mode, TimeProvider clock)
 		: IInboxStore, IClaimableInboxStore, ILeasedInboxStore
 	{
+		public ValueTask<InboxRetryLease?> TryAcquireRecoveryLeaseAsync(string messageId, string handlerType,
+			TimeSpan leaseDuration, DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+			throw new NotSupportedException("This fixture tests ordinary admission, not background recovery.");
+
+		public ValueTask<bool> RecordRecoveryDispositionAsync(string messageId, string handlerType, InboxRetryLease lease,
+			InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken) =>
+			throw new NotSupportedException("This fixture tests ordinary admission, not background recovery.");
+
+		public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(string messageId, string handlerType,
+			TimeSpan leaseDuration, int maxAttempts, DateTimeOffset lastAttemptBefore, CancellationToken cancellationToken) =>
+			throw new NotSupportedException("This fixture models ordinary lease operations only; retry arms must use a retry-capable fixture.");
+
+		public ValueTask<bool> FailRetryAsync(string messageId, string handlerType, InboxRetryLease lease,
+			string errorMessage, DateTimeOffset? nextAttemptAt, CancellationToken cancellationToken) =>
+			throw new NotSupportedException("This fixture models ordinary lease operations only; retry arms must use a retry-capable fixture.");
+
 		private readonly ConcurrentDictionary<string, InboxStatus> _state = new(StringComparer.Ordinal);
 
 		/// <summary>

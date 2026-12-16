@@ -190,7 +190,7 @@ public sealed class SharedCloudEventJsonMediaTypeShould
 
     private static TransportReceivedMessage Message(ReadOnlyMemory<byte> body) => new()
     {
-        Id = "broker-receipt",
+        DeliveryId = "broker-receipt",
         ContentType = "application/cloudevents+json",
         Body = body,
     };

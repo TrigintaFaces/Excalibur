@@ -49,7 +49,8 @@ internal static class NativeSqlPathsSmoke
                 DataTaskId uniqueidentifier PRIMARY KEY, CreatedAt datetimeoffset NOT NULL,
                 RecordType nvarchar(256) NOT NULL, Attempts int NOT NULL DEFAULT 0,
                 MaxAttempts int NOT NULL, CompletedCount bigint NOT NULL DEFAULT 0,
-                FetchCursor nvarchar(max) NULL, ProcessedCursor nvarchar(max) NULL);
+                FetchCursor nvarchar(max) NULL, ProcessedCursor nvarchar(max) NULL,
+                BackfillOperationId uniqueidentifier NULL, BackfillCutoffUtc datetimeoffset NULL, BackfillFromUtc datetimeoffset NULL);
             CREATE TABLE [{schema}].[Source](Id int PRIMARY KEY, Payload nvarchar(64) NULL);
             """, token);
         await VerifyStateAsync(text, schema, token);

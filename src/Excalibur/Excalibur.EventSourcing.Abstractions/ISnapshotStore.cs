@@ -30,10 +30,41 @@ namespace Excalibur.EventSourcing;
 /// package's own <c>ARCHITECTURE.md</c> states the falsifiable guarantee and how it is verified. A store
 /// presenting no marker is not confined by the framework.
 /// </para>
+/// <para>
+/// <b>A persistent provider requires a provisioned schema.</b> A provider backed by a relational store
+/// requires a snapshot table carrying every column the statements it emits bind, and when one is absent it
+/// throws a provider-specific exception this interface does not declare. Apply the provider's schema scripts
+/// before the first save, or enable its automatic migration; a host that would rather refuse to start than
+/// serve against a schema it cannot use calls <c>AddSnapshotStoreSchemaValidation()</c>.
+/// </para>
 /// </remarks>
 [TenantOwned]
-public interface ISnapshotStore
+public interface ISnapshotStore : IServiceProvider
 {
+	/// <summary>
+	/// Resolves an optional snapshot-store capability, or <see langword="null"/> when it is unavailable.
+	/// </summary>
+	/// <param name="serviceType">The capability interface to resolve.</param>
+	/// <returns>
+	/// An instance assignable to <paramref name="serviceType"/> when this store provides the capability;
+	/// otherwise <see langword="null"/>.
+	/// </returns>
+	/// <remarks>
+	/// Resolve capabilities through this method rather than testing the store's type. A store is commonly
+	/// reached through a decorator — telemetry, tenant scoping, encryption — whose interface list is fixed
+	/// when it is compiled, while the capabilities of the store it wraps are known only at run time. A type
+	/// test therefore reports the decorator's own list and hides every capability beneath it. The default
+	/// implementation answers for any capability this instance itself implements, so a store that implements
+	/// one directly need not override it; decorators override it to answer for the store they wrap.
+	/// </remarks>
+	/// <exception cref="ArgumentNullException"><paramref name="serviceType"/> is <see langword="null"/>.</exception>
+	object? IServiceProvider.GetService(Type serviceType)
+	{
+		ArgumentNullException.ThrowIfNull(serviceType);
+
+		return serviceType.IsInstanceOfType(this) ? this : null;
+	}
+
 	/// <summary>
 	/// Gets the latest snapshot for an aggregate.
 	/// </summary>

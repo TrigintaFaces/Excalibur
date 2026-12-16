@@ -307,7 +307,7 @@ public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection,
         }
     }
     /// <inheritdoc />
-    public Task UpdateHealthAsync(bool isHealthy, IDictionary<string, string>? metadata, CancellationToken cancellationToken)
+    public Task<HealthUpdateOutcome> UpdateHealthAsync(bool isHealthy, IReadOnlyDictionary<string, string>? metadata, CancellationToken cancellationToken)
     {
         // A DISPOSED ELECTION THROWS, and the check must come BEFORE the producer gate below, because
         // disposal is exactly what seals that gate -- so a disposed instance would otherwise return
@@ -321,9 +321,14 @@ public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection,
         // exit arm against this provider, so it spins after disposal while their test passes. The test
         // they wrote to protect themselves is the one that could not fail.
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!_producers.TryEnter(out var operation)) { return Task.CompletedTask; }
+
+        // The three refusals below all report NotParticipating rather than completing silently. This
+        // provider cannot tell never-started from stopped from disposed -- `_state == 0 || _disposed` is
+        // one branch -- which is precisely why the contract folds them into a single member instead of
+        // asking each provider to guess which one applied.
+        if (!_producers.TryEnter(out var operation)) { return Task.FromResult(HealthUpdateOutcome.NotParticipating); }
         using var healthOperation = operation;
-        if (_state == 0 || _disposed) { return Task.CompletedTask; }
+        if (_state == 0 || _disposed) { return Task.FromResult(HealthUpdateOutcome.NotParticipating); }
         var combinedMetadata = new Dictionary<string, string>(
             _options.CandidateMetadata ?? new Dictionary<string, string>(StringComparer.Ordinal), StringComparer.Ordinal);
         if (metadata is not null)
@@ -333,7 +338,7 @@ public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection,
         var now = _timeProvider.GetUtcNow();
         lock (_sharedState.CandidateGate)
         {
-            if (_state == 0 || !TryGetLeasedCandidates(out var members)) { return Task.CompletedTask; }
+            if (_state == 0 || !TryGetLeasedCandidates(out var members)) { return Task.FromResult(HealthUpdateOutcome.NotParticipating); }
             members[CandidateId] = _lastCandidateHealth = new CandidateHealth
             {
                 CandidateId = CandidateId,
@@ -354,7 +359,10 @@ public sealed partial class InMemoryLeaderElection : IHealthBasedLeaderElection,
                 _notifications.EnqueueDiagnostic(LogSteppedDownUnhealthy);
             }
         }
-        return Task.CompletedTask;
+        // Applied: the record is in the shared candidate map and GetCandidateHealthAsync will return it.
+        // Reported even when an unhealthy report just surrendered leadership -- the health WAS published,
+        // which is what the caller asked about, and the step-down is a consequence rather than a refusal.
+        return Task.FromResult(HealthUpdateOutcome.Applied);
     }
     /// <inheritdoc />
     public async Task<IEnumerable<CandidateHealth>> GetCandidateHealthAsync(CancellationToken cancellationToken)

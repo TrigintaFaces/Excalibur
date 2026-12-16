@@ -14,6 +14,16 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 [Trait("Pattern", "Regression")]
 public sealed class LateContextSetterDispatchShould
 {
+	public LateContextSetterDispatchShould()
+	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<SetterCommand, CommandHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<SetterQuery, QueryHandler, int>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<SetterEvent, EventHandlerA>();
+		PrecompiledDirectDispatchRegistry.RegisterEventHandler<SetterEvent, EventHandlerB>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<RetainedCommand, RetainedHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ScopedSetterQuery, ScopedSetterHandler, int>();
+	}
+
 	[Fact]
 	public async Task PreserveCallerContextAfterCachedCommandQueryAndEventPlansAreWarmed()
 	{
@@ -39,14 +49,28 @@ public sealed class LateContextSetterDispatchShould
 		var command = new SetterCommand();
 		var query = new SetterQuery();
 		var evt = new SetterEvent();
-		async Task Invoke(IMessageContext context)
+		async Task Invoke(IMessageContext context, int expectedVersion)
 		{
 			(await dispatcher.DispatchAsync(command, context, CancellationToken.None)).Succeeded.ShouldBeTrue();
+			queryHandler.Observed = null;
+			queryHandler.Version = 0;
 			(await dispatcher.DispatchAsync<SetterQuery, int>(query, context, CancellationToken.None)).ReturnValue.ShouldBe(42);
+			if (expectedVersion > 0)
+			{
+				queryHandler.Observed.ShouldBeSameAs(context);
+				queryHandler.Version.ShouldBe(expectedVersion);
+			}
+			queryHandler.Observed = null;
+			queryHandler.Version = 0;
 			(await dispatcher.DispatchAsync((IDispatchMessage)query, context, CancellationToken.None)).Succeeded.ShouldBeTrue();
+			if (expectedVersion > 0)
+			{
+				queryHandler.Observed.ShouldBeSameAs(context);
+				queryHandler.Version.ShouldBe(expectedVersion);
+			}
 			(await dispatcher.DispatchAsync(evt, context, CancellationToken.None)).Succeeded.ShouldBeTrue();
 		}
-		await Invoke(new MessageContext(command, provider));
+		await Invoke(new MessageContext(command, provider), expectedVersion: 0);
 		provider.GetRequiredService<CommandHandler>().Observed.ShouldBeNull();
 		for (var version = 1; version <= 2; version++)
 		{
@@ -56,7 +80,7 @@ public sealed class LateContextSetterDispatchShould
 			HandlerActivatorRegistry.RegisterContextSetter<EventHandlerA>((h, c) => h.Set(c, currentVersion));
 			HandlerActivatorRegistry.RegisterContextSetter<EventHandlerB>((h, c) => h.Set(c, currentVersion));
 			var context = new MessageContext(command, provider);
-			await Invoke(context);
+			await Invoke(context, version);
 			foreach (var handler in new ObservedHandler[] { provider.GetRequiredService<CommandHandler>(), provider.GetRequiredService<QueryHandler>(), provider.GetRequiredService<EventHandlerA>(), provider.GetRequiredService<EventHandlerB>() })
 			{
 				handler.Observed.ShouldBeSameAs(context);

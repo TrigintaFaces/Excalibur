@@ -14,6 +14,34 @@ namespace Excalibur.Dispatch;
 /// new version would change the identity of data already written and make it unreadable.
 /// </para>
 /// <para>
+/// <b>Required of which messages: those whose identity is written down outside the process.</b> That is
+/// the discriminator, and it is narrower than "every message type":
+/// </para>
+/// <list type="bullet">
+/// <item><description><b>Persisted</b> — an event appended to a store. The name is the stored
+/// discriminator, so renaming the type without declaring a name orphans every event already
+/// written.</description></item>
+/// <item><description><b>Published across a transport</b> — the name is the wire contract a different
+/// process reads, possibly one we did not write. Renaming it breaks that consumer.</description></item>
+/// <item><description><b>In-process only</b> — a command or query dispatched to a handler in the same
+/// process <b>does not need one</b>. Its identity is the CLR type, resolved at compile time and never
+/// written anywhere, so a declared name would be unused.</description></item>
+/// </list>
+/// <para>
+/// A message that carries its own identity at run time must <b>not</b> declare one here. A static name
+/// on such a type asserts a single identity for every instance and masks the real one, which is worse
+/// than declaring nothing.
+/// </para>
+/// <para>
+/// You are not asked to get this right by reading. Where the requirement is knowable at compile time it
+/// is a compiler diagnostic: a concrete domain event carrying no name is reported in any project whose
+/// compilation can see an event store — gated that way precisely so an ordinary in-process command is
+/// never asked for a name it will not use. Everywhere else the seam itself refuses: resolving a name for
+/// a type that declares none throws and names the type, at the store or transport boundary where the
+/// name was actually needed. Nothing fails silently, and nothing demands a name from a message that
+/// does not need one.
+/// </para>
+/// <para>
 /// The name is chosen once and is permanent. Give it a publisher prefix and a bounded context --
 /// <c>"Contoso.Sales.CustomerCreated"</c> -- so it is unique across every package a consumer might
 /// combine, and says who defines the event's meaning. It owes nothing to the code layout, so the type

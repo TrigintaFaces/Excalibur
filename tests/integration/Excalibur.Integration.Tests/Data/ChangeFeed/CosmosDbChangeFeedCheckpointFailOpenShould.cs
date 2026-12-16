@@ -82,7 +82,7 @@ public sealed class CosmosDbChangeFeedCheckpointFailOpenShould : IClassFixture<C
 		// itself already has a real-infra-free unit lock (ChangeFeedCheckpointFailureTrackerShould).
 		var options = new ChangeFeedOptions
 		{
-			StartPosition = ChangeFeedStartPosition.Beginning,
+			Position = ChangeFeedPosition.Beginning,
 			PollingInterval = TimeSpan.FromMilliseconds(200),
 			MaxConsecutiveCheckpointFailures = 1,
 		};
@@ -184,7 +184,7 @@ public sealed class CosmosDbChangeFeedCheckpointFailOpenShould : IClassFixture<C
 
 		var options = new ChangeFeedOptions
 		{
-			StartPosition = ChangeFeedStartPosition.Beginning,
+			Position = ChangeFeedPosition.Beginning,
 			PollingInterval = TimeSpan.FromMilliseconds(200),
 		};
 

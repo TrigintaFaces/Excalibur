@@ -25,6 +25,7 @@ namespace Excalibur.Data.Tests.ElasticSearch.Projections;
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait(TraitNames.Component, "Data")]
 [Trait(TraitNames.Feature, TestFeatures.Projections)]
+[Trait("Pattern", "Unit")]
 public sealed class ShardedProjectionIndexIdentityShould
 {
 	/// <summary>
@@ -62,6 +63,7 @@ public sealed class ShardedProjectionIndexIdentityShould
 		{
 			NodeUri = "http://registered:9200",
 			RequestTimeoutSeconds = 77,
+			ReadOnly = true,
 			Auth = { ApiKey = "an-api-key" },
 			Index =
 			{
@@ -75,6 +77,7 @@ public sealed class ShardedProjectionIndexIdentityShould
 		var perShard = registered.CloneForShard("http://shard-a:9200", "shard1");
 
 		perShard.RequestTimeoutSeconds.ShouldBe(77);
+		perShard.ReadOnly.ShouldBeTrue();
 		perShard.Auth.ApiKey.ShouldBe("an-api-key");
 		perShard.Index.NumberOfReplicas.ShouldBe(3);
 		perShard.Index.RefreshInterval.ShouldBe("30s");

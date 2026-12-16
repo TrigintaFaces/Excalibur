@@ -63,7 +63,20 @@ public static class ProjectionGenerationServiceCollectionExtensions
         services.AddScoped(provider =>
         {
             var binding = provider.GetRequiredService<ProjectionGenerationBinding<TProjection>>();
-            return new ProjectionGenerationReader<TProjection>(binding.Checkpoints,
+
+            // The conversion lives HERE, at the composition root, rather than inside the reader. The
+            // reader requires a generation-routing store and now says so in its signature; the binding
+            // carries the wider checkpoint contract because other consumers of it need the wider type
+            // (see the IProjectionDestinationScope probe below). Casting at the one place that knows the
+            // binding's concrete shape keeps the reader's declared requirement equal to its real one,
+            // instead of declaring the wider contract and enforcing the narrower one at run time.
+            var generations = binding.Checkpoints as IProjectionGenerationStore
+                ?? throw new InvalidOperationException(
+                    $"The checkpoint store bound for '{typeof(TProjection).Name}' does not provide atomic "
+                    + "generation routing, so a generation reader cannot be built over it. Bind a "
+                    + "checkpoint store that implements IProjectionGenerationStore.");
+
+            return new ProjectionGenerationReader<TProjection>(generations,
                 provider.GetRequiredService<IProjectionStore<TProjection>>(), binding.SubscriptionName, binding.ReaderName, keys)
             {
                 Capacity = provider.GetRequiredService<ProjectionCapacity>(),

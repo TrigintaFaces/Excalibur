@@ -427,6 +427,7 @@ const sidebars: SidebarsConfig = {
             { type: 'doc', id: 'migration/identity-binding-is-a-reservation' },
             { type: 'doc', id: 'migration/decryption-requires-the-callers-tenant' },
             { type: 'doc', id: 'migration/dead-letter-mark-states-its-outcome' },
+            { type: 'doc', id: 'migration/sqs-channel-types-removed' },
             { type: 'doc', id: 'migration/cached-and-streaming-discovery-is-declared' },
             { type: 'doc', id: 'migration/message-failure-kind-uncertain' },
             { type: 'doc', id: 'migration/data-task-timeout-bounds-silence' },

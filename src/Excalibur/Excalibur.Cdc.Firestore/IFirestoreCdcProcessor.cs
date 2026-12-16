@@ -13,11 +13,13 @@ namespace Excalibur.Cdc.Firestore;
 /// are inherited from the base interfaces.
 /// </para>
 /// <para>
-/// <b>Important:</b> Due to Firestore Realtime Listener semantics,
-/// <see cref="ICdcProcessor{TEvent}.ProcessBatchAsync"/> can only reliably detect
-/// Modified events. Added and Removed events may not be captured when using batch
-/// processing mode. Use <see cref="ICdcStreamProcessor{TEvent, TPosition}.StartAsync"/>
-/// for full change type support.
+/// Manual batches are unsupported. <see cref="ICdcProcessor{TEvent}.ProcessBatchAsync"/>
+/// throws <see cref="NotSupportedException"/> before reading documents, invoking the handler,
+/// or accessing the checkpoint store. Use <see cref="ICdcStreamProcessor{TEvent, TPosition}.StartAsync"/>
+/// for the continuous snapshot listener. Its Added, Modified, and Removed categories describe observed
+/// snapshot changes; an initial Added can represent an existing document. The listener does not guarantee
+/// every deletion or intermediate version, and reattachment supplies current state rather than the
+/// missing change history.
 /// </para>
 /// </remarks>
 public interface IFirestoreCdcProcessor : ICdcStreamProcessor<FirestoreDataChangeEvent, FirestoreCdcPosition>;

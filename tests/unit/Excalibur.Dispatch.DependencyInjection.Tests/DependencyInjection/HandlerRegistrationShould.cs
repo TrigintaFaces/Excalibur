@@ -536,17 +536,29 @@ public sealed class HandlerRegistrationShould : UnitTestBase
 	#region Test Fixtures
 
 	// Test message types
-	private sealed class TestCommand : IDispatchAction
+	internal sealed class TestCommand : IDispatchAction
 	{ }
 
-	private sealed class AnotherCommand : IDispatchAction
+	internal sealed class AnotherCommand : IDispatchAction
 	{ }
 
-	private sealed class TestQuery : IDispatchAction<TestQueryResult>
+	// internal, not private, and EVERY handler and message fixture in this file is the same.
+	//
+	// A compiled invoker can only exist for a type the registering code can NAME, and the handler invoker
+	// source generator emits a TOP-LEVEL file -- so a `private` nested type is nameable nowhere it could
+	// matter and is skipped. The message bus validates the WHOLE registry when it is constructed, so one
+	// un-named handler prevents any service provider in this assembly from being built.
+	//
+	// An earlier version of this comment claimed only this trio needed widening "because nothing
+	// dispatches to the siblings". That was wrong, and the way it was wrong is worth keeping: the bus
+	// throws on the FIRST handler it finds without an invoker, so the error message is a worklist of
+	// exactly one. Counting the population from it undercounts by construction -- it named one handler,
+	// then the next, then the next. The population comes from the source, not from the failure.
+	internal sealed class TestQuery : IDispatchAction<TestQueryResult>
 	{ }
 
 	[MessageName("Test.HandlerRegistration.TestEvent")]
-	private sealed class TestEvent : IDomainEvent
+	internal sealed class TestEvent : IDomainEvent
 	{
 		public string EventId { get; init; } = Guid.NewGuid().ToString();
 		public string AggregateId { get; init; } = Guid.NewGuid().ToString();
@@ -556,35 +568,35 @@ public sealed class HandlerRegistrationShould : UnitTestBase
 	}
 
 	// Test result type
-	private sealed class TestQueryResult
+	internal sealed class TestQueryResult
 	{ }
 
 	// Test handler implementations
-	private sealed class TestCommandHandler : IActionHandler<TestCommand>
+	internal sealed class TestCommandHandler : IActionHandler<TestCommand>
 	{
 		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) =>
 			ValueTask.CompletedTask;
 	}
 
-	private sealed class AlternateCommandHandler : IActionHandler<TestCommand>
+	internal sealed class AlternateCommandHandler : IActionHandler<TestCommand>
 	{
 		public ValueTask HandleAsync(TestCommand action, IMessageContext context, CancellationToken cancellationToken) =>
 			ValueTask.CompletedTask;
 	}
 
-	private sealed class AnotherCommandHandler : IActionHandler<AnotherCommand>
+	internal sealed class AnotherCommandHandler : IActionHandler<AnotherCommand>
 	{
 		public ValueTask HandleAsync(AnotherCommand action, IMessageContext context, CancellationToken cancellationToken) =>
 			ValueTask.CompletedTask;
 	}
 
-	private sealed class TestQueryHandler : IActionHandler<TestQuery, TestQueryResult>
+	internal sealed class TestQueryHandler : IActionHandler<TestQuery, TestQueryResult>
 	{
 		public ValueTask<TestQueryResult> HandleAsync(TestQuery action, IMessageContext context, CancellationToken cancellationToken) =>
 			ValueTask.FromResult(new TestQueryResult());
 	}
 
-	private sealed class TestEventHandler : IEventHandler<TestEvent>
+	internal sealed class TestEventHandler : IEventHandler<TestEvent>
 	{
 		public ValueTask HandleAsync(TestEvent @event, IMessageContext context, CancellationToken cancellationToken) =>
 			ValueTask.CompletedTask;

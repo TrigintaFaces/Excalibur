@@ -10,7 +10,7 @@ namespace Excalibur.Cdc.SqlServer;
 /// The caller must keep the input stable while capture runs. Delegate identity is preserved;
 /// mutable state captured by a callback is still owned by the caller.
 /// </remarks>
-internal sealed class DatabaseOptionsSnapshot : IDatabaseOptions
+internal sealed class DatabaseOptionsSnapshot : IDatabaseOptions, ISqlServerCdcCutoverOptions
 {
 	private DatabaseOptionsSnapshot(IDatabaseOptions source)
 	{
@@ -22,6 +22,12 @@ internal sealed class DatabaseOptionsSnapshot : IDatabaseOptions
 		ProducerBatchSize = source.ProducerBatchSize;
 		ConsumerBatchSize = source.ConsumerBatchSize;
 		CaptureInstances = (string[])source.CaptureInstances.Clone();
+        Cutover = (source as ISqlServerCdcCutoverOptions)?.GetCutover();
+        Cutover?.Validate(this);
+        if (Cutover is null && DatabaseConnectionIdentifier.StartsWith("backfill/", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("The backfill/ checkpoint namespace is reserved for coordinated operations.", nameof(source));
+        }
 		var sourceMap = source.CaptureInstanceToTableNameMap;
 		var effectiveMap = new Dictionary<string, string>(StringComparer.Ordinal);
 		foreach (var instance in CaptureInstances)
@@ -34,7 +40,7 @@ internal sealed class DatabaseOptionsSnapshot : IDatabaseOptions
 		var recovery = source.RecoveryOptions;
 		RecoveryOptions = recovery is null ? null : new CdcRecoveryOptions
 		{
-			RecoveryStrategy = recovery.RecoveryStrategy,
+			RecoveryStrategy = Cutover is null ? recovery.RecoveryStrategy : StalePositionRecoveryStrategy.Throw,
 			OnPositionReset = recovery.OnPositionReset,
 			MaxRecoveryAttempts = recovery.MaxRecoveryAttempts,
 			RecoveryAttemptDelay = recovery.RecoveryAttemptDelay,
@@ -51,6 +57,8 @@ internal sealed class DatabaseOptionsSnapshot : IDatabaseOptions
 	public int ProducerBatchSize { get; }
 	public int ConsumerBatchSize { get; }
 	public CdcRecoveryOptions? RecoveryOptions { get; }
+    public SqlServerCdcCutover? Cutover { get; }
+    public SqlServerCdcCutover? GetCutover() => Cutover;
 	public IReadOnlyDictionary<string, string> CaptureInstanceToTableNameMap { get; }
 
 	internal static DatabaseOptionsSnapshot Capture(IDatabaseOptions source)

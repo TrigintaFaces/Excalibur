@@ -140,7 +140,7 @@ public sealed class PubSubMetadataRoundTripShould : IAsyncDisposable
         var received = messages[0];
 
         // Server-assigned MessageId takes precedence over attribute "message-id"
-        received.Id.ShouldBe("server-msg-001");
+        received.DeliveryId.ShouldBe("server-msg-001");
         received.ContentType.ShouldBe("application/json");
         received.MessageType.ShouldBe("OrderCreated");
         received.CorrelationId.ShouldBe("corr-123");
@@ -193,7 +193,7 @@ public sealed class PubSubMetadataRoundTripShould : IAsyncDisposable
         messages.Count.ShouldBe(1);
         var received = messages[0];
 
-        received.Id.ShouldBe("msg-minimal");
+        received.DeliveryId.ShouldBe("msg-minimal");
         received.ContentType.ShouldBeNull();
         received.CorrelationId.ShouldBeNull();
         received.Subject.ShouldBeNull();

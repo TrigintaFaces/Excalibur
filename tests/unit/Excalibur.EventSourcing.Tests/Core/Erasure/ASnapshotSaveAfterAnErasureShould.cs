@@ -316,7 +316,7 @@ public sealed class ASnapshotSaveAfterAnErasureShould : IDisposable
 		}
 	}
 
-	[MessageName("ErasureSubjectAggregate")]
+	[StreamName("ErasureSubjectAggregate")]
 	internal sealed class ErasureSubjectAggregate : AggregateRoot
 	{
 		public ErasureSubjectAggregate()

@@ -15,6 +15,7 @@ internal sealed class PostgresEventStoreCapabilities
 	private readonly EventStoreSourceIdentity _sourceIdentity;
 	private readonly PostgresArchiveEventReader _archiveReader;
 	private readonly PostgresArchiveScanner _archiveScanner;
+	private readonly PostgresStoreSchemaProbe _schemaProbe;
 
 	internal PostgresEventStoreCapabilities(NpgsqlDataSource dataSource, string schema, string table,
 		ITenantContext tenantContext)
@@ -31,6 +32,16 @@ internal sealed class PostgresEventStoreCapabilities
 		_archiveReader = new PostgresArchiveEventReader(dataSource, schema, table);
 		_archiveScanner = new PostgresArchiveScanner(dataSource, schema, table);
 		_reader = PostgresAuthoritativeEventReader.CreateConfined(dataSource, schema, table, tenantContext);
+
+		// Built here, from the same data source and the same qualified name the store's statements use, so
+		// the capability cannot be advertised for a store that was wired against another table.
+		_schemaProbe = new PostgresStoreSchemaProbe(
+			dataSource,
+			new StoreSchemaRequirement(
+				"event store",
+				Requests.PgTableName.Format(schema, table),
+				PostgresEventStoreSchema.EventColumns,
+				PostgresEventStoreSchema.Script));
 	}
 
 	internal TimeProvider ArchiveTimeProvider
@@ -43,5 +54,6 @@ internal sealed class PostgresEventStoreCapabilities
 		? _sourceIdentity : serviceType == typeof(IEventStoreAuthoritativeReader) ? _reader
 		: serviceType == typeof(IEventStoreStreamReader) ? _reader
 		: serviceType == typeof(IEventStoreArchiveReader) ? _archiveReader
-		: serviceType == typeof(IEventStoreArchiveScanner) ? _archiveScanner : null;
+		: serviceType == typeof(IEventStoreArchiveScanner) ? _archiveScanner
+		: serviceType == typeof(IStoreSchemaProbe) ? _schemaProbe : null;
 }

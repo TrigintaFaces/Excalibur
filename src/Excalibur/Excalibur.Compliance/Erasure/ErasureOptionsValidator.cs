@@ -13,6 +13,20 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// </summary>
 internal sealed class ErasureOptionsValidator : IValidateOptions<ErasureOptions>
 {
+	/// <summary>
+	/// Every bit <see cref="VerificationMethod"/> declares AND something in this framework performs.
+	/// </summary>
+	/// <remarks>
+	/// Those two conditions have to stay the same set, which is the whole point of naming it here. A bit
+	/// that is declared but performed by nothing is worse than an undeclared one: it passes validation,
+	/// runs no check, and leaves a certificate free to name it. Adding a member to the enum without a
+	/// code path that performs it must therefore NOT add it here.
+	/// </remarks>
+	private const VerificationMethod AllDefinedVerificationMethods =
+		VerificationMethod.AuditLog
+		| VerificationMethod.KeyManagementSystem
+		| VerificationMethod.DecryptionFailure;
+
 	/// <inheritdoc />
 	public ValidateOptionsResult Validate(string? name, ErasureOptions options)
 	{
@@ -66,6 +80,25 @@ internal sealed class ErasureOptionsValidator : IValidateOptions<ErasureOptions>
 		if (options.Execution.MaxRetryAttempts < 0)
 		{
 			failures.Add($"{nameof(ErasureExecutionOptions.MaxRetryAttempts)} must be >= 0 (was {options.Execution.MaxRetryAttempts}).");
+		}
+
+		// A verification method this framework does not define is refused at start-up rather than ignored
+		// at run time. Silently dropping an unknown bit is the defect this check exists to prevent: the
+		// consumer asked for a check, no check ran, and the certificate they hand an auditor would name
+		// what it verified without the omission ever being reported to anyone.
+		//
+		// Bit 4 is the live case. It was HsmAttestation, and it is refused here rather than accepted
+		// because nothing could perform it -- a consumer whose configuration still carries it must learn
+		// that, not have it quietly discarded.
+		if ((options.VerificationMethods & ~AllDefinedVerificationMethods) != 0)
+		{
+			failures.Add(
+				$"{nameof(ErasureOptions.VerificationMethods)} is {(int)options.VerificationMethods}, which "
+				+ "carries a bit this framework does not define, so a verification the consumer asked for "
+				+ "would never run and nothing would say so. Defined methods are "
+				+ $"{nameof(VerificationMethod.AuditLog)} (1), {nameof(VerificationMethod.KeyManagementSystem)} "
+				+ $"(2) and {nameof(VerificationMethod.DecryptionFailure)} (8). Bit 4 was HSM attestation and "
+				+ "is no longer defined: this framework has no HSM abstraction and could never perform it.");
 		}
 
 		return failures.Count > 0

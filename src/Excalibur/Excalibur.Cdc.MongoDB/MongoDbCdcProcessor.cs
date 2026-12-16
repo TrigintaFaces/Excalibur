@@ -246,11 +246,8 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 						// and the caller's confirm carries it across.
 						if (count == 0)
 						{
-							await _stateStore
-								.SavePositionAsync(_options.ProcessorId, _currentPosition, cancellationToken)
+							_ = await TryPublishCheckpointAsync(_currentPosition, cancellationToken)
 								.ConfigureAwait(false);
-
-							_confirmedPosition = _currentPosition;
 						}
 
 						invalidated = true;
@@ -303,13 +300,40 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
 
-		await _stateStore
+		if (await TryPublishCheckpointAsync(position, cancellationToken).ConfigureAwait(false))
+		{
+			LogConfirmed(position.TokenString ?? "<unknown>");
+		}
+	}
+
+	/// <summary>
+	/// Publishes <paramref name="position"/> as this processor's confirmed checkpoint, but only when the store
+	/// reports that it actually took it.
+	/// </summary>
+	/// <remarks>
+	/// <see cref="CdcPositionSaveOutcome.Advanced"/> is tested BY NAME, never as "not a refusal": the confirmed
+	/// position means the store holds exactly this one, so <see cref="CdcPositionSaveOutcome.Unknown"/> -- the
+	/// value a <c>default</c> or an unset result produces -- and any outcome added later must both leave it
+	/// alone. Being wrong that way costs a redelivery the handler must already tolerate; being wrong the other
+	/// way publishes a checkpoint nothing ever wrote.
+	/// </remarks>
+	/// <returns><see langword="true"/> when the confirmed position was advanced to <paramref name="position"/>.</returns>
+	private async Task<bool> TryPublishCheckpointAsync(
+		MongoDbCdcPosition position,
+		CancellationToken cancellationToken)
+	{
+		var outcome = await _stateStore
 			.SavePositionAsync(_options.ProcessorId, position, cancellationToken)
 			.ConfigureAwait(false);
 
-		_confirmedPosition = position;
+		if (outcome != CdcPositionSaveOutcome.Advanced)
+		{
+			LogCheckpointNotAdvanced(position.TokenString ?? "<unknown>", outcome.ToString());
+			return false;
+		}
 
-		LogConfirmed(position.TokenString ?? "<unknown>");
+		_confirmedPosition = position;
+		return true;
 	}
 
 	/// <inheritdoc/>
@@ -646,11 +670,12 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 							change.ResumeToken,
 							MongoDbChangeStreamResumeMode.StartAfter);
 
-						await _stateStore
-							.SavePositionAsync(_options.ProcessorId, _currentPosition, cancellationToken)
+						_ = await TryPublishCheckpointAsync(_currentPosition, cancellationToken)
 							.ConfigureAwait(false);
 
-						_confirmedPosition = _currentPosition;
+						// The backoff is reset either way: the stream DID make progress and was invalidated,
+						// which is what this counter measures. Whether the checkpoint moved is a separate fact,
+						// recorded by the helper above.
 						_backoff?.RecordProgress();
 
 						return true;
@@ -672,10 +697,8 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 						// change, instead of replaying everything since the last invalidate. Only reached on
 						// handler success; a fault unwinds before this, leaving the checkpoint un-advanced.
 						_currentPosition = new MongoDbCdcPosition(change.ResumeToken);
-						await _stateStore
-							.SavePositionAsync(_options.ProcessorId, _currentPosition, cancellationToken)
+						_ = await TryPublishCheckpointAsync(_currentPosition, cancellationToken)
 							.ConfigureAwait(false);
-						_confirmedPosition = _currentPosition;
 						_backoff?.RecordProgress();
 					}
 				}
@@ -725,6 +748,11 @@ public sealed partial class MongoDbCdcProcessor : IMongoDbCdcProcessor
 
 	[LoggerMessage(DataMongoDbEventId.CdcPositionConfirmed, LogLevel.Debug, "Confirmed position {Token}")]
 	private partial void LogConfirmed(string token);
+
+	[LoggerMessage(DataMongoDbEventId.CdcCheckpointNotAdvanced, LogLevel.Warning,
+		"The checkpoint store did not advance to position {Token} (outcome {Outcome}), so the confirmed "
+		+ "position was left where it was and these changes will be redelivered.")]
+	private partial void LogCheckpointNotAdvanced(string token, string outcome);
 
 	[LoggerMessage(DataMongoDbEventId.CdcStreamInvalidated, LogLevel.Warning, "Received invalidate event, restarting change stream")]
 	private partial void LogInvalidate();

@@ -15,6 +15,7 @@ namespace Excalibur.Dispatch.SourceGenerators.Tests.Messaging;
 /// </summary>
 [Trait("Category", "Unit")]
 [Trait("Component", "SourceGenerators")]
+[Trait("Pattern", "Regression")]
 public sealed class DispatchActionExtensionGeneratorShould
 {
 	#region Structural Tests
@@ -194,6 +195,67 @@ public sealed class DispatchActionExtensionGeneratorShould
 	#endregion
 
 	#region Exclusion Tests
+
+	[Fact]
+	public void CompileAccessibleExtensionsWithoutNamingInaccessibleOrOpenContainingTypes()
+	{
+		const string source = """
+			using Excalibur.Dispatch;
+			namespace Consumer;
+			public class Host
+			{
+			    private sealed class PrivateAction : IDispatchAction<int>;
+			    protected sealed class ProtectedAction : IDispatchAction<int>;
+			    private protected sealed class PrivateProtectedAction : IDispatchAction<int>;
+			    private class PrivateContainer { public sealed class HiddenNestedAction : IDispatchAction<int>; }
+			    public sealed class PublicAction : IDispatchAction<int>;
+			    internal sealed class InternalAction : IDispatchAction<int>;
+			    protected internal sealed class ProtectedInternalAction : IDispatchAction<int>;
+			}
+			public class OpenContainer<T> { public sealed class OpenNestedAction : IDispatchAction<int>; }
+			file sealed class FileAction : IDispatchAction<int>;
+			file class FileContainer { public sealed class FileNestedAction : IDispatchAction<int>; }
+			""";
+		var generated = CompileGeneratedExtensions(CreateCompilation(source));
+		generated.ShouldContain("global::Consumer.Host.PublicAction");
+		generated.ShouldContain("global::Consumer.Host.InternalAction");
+		generated.ShouldContain("global::Consumer.Host.ProtectedInternalAction");
+		generated.ShouldNotContain("PrivateAction");
+		generated.ShouldNotContain("ProtectedAction");
+		generated.ShouldNotContain("PrivateProtectedAction");
+		generated.ShouldNotContain("HiddenNestedAction");
+		generated.ShouldNotContain("OpenNestedAction");
+		generated.ShouldNotContain("FileAction");
+		generated.ShouldNotContain("FileNestedAction");
+	}
+
+	[Fact]
+	public void CompileExtensionsWithoutNamingPrivateQueryWithCrossAssemblyInheritedResponse()
+	{
+		const string contracts = """
+			using Excalibur.Dispatch;
+			namespace ReferencedContracts;
+			public interface IResult;
+			public abstract class QueryBase : IDispatchAction<IResult>;
+			""";
+		using var contractImage = new MemoryStream();
+		CreateCompilation(contracts, "ReferencedContracts").Emit(contractImage).Diagnostics
+			.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+		const string consumer = """
+			namespace Consumer;
+			public static class Host
+			{
+			    private sealed class PrivateDerivedQuery : ReferencedContracts.QueryBase;
+			    internal sealed class VisibleDerivedQuery : ReferencedContracts.QueryBase;
+			}
+			""";
+		var compilation = CreateCompilation(consumer, "ConsumerAssembly")
+			.AddReferences(MetadataReference.CreateFromImage(contractImage.ToArray()));
+		var generated = CompileGeneratedExtensions(compilation);
+		generated.ShouldNotContain("PrivateDerivedQuery");
+		generated.ShouldContain("global::Consumer.Host.VisibleDerivedQuery");
+		generated.ShouldContain("global::ReferencedContracts.IResult");
+	}
 
 	[Fact]
 	public void SkipAbstractTypes()
@@ -523,6 +585,20 @@ public sealed class DispatchActionExtensionGeneratorShould
 	#endregion
 
 	#region Helpers
+
+	private static string CompileGeneratedExtensions(CSharpCompilation compilation)
+	{
+		compilation = compilation.AddReferences(MetadataReference.CreateFromFile(
+			typeof(Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerAot).Assembly.Location));
+		compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+		GeneratorDriver driver = CSharpGeneratorDriver.Create(new DispatchActionExtensionGenerator());
+		driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
+		diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+		output.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+		using var image = new MemoryStream();
+		output.Emit(image).Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+		return GetGeneratedText(driver.GetRunResult(), "TypedDispatchExtensions.g.cs");
+	}
 
 	private static CSharpCompilation CreateCompilation(string sourceCode, string assemblyName = "TestAssembly")
 	{

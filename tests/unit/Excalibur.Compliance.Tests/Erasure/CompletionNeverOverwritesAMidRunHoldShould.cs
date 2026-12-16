@@ -112,14 +112,27 @@ public sealed class CompletionNeverOverwritesAMidRunHoldShould
 
 		_ = await store.UpdateStatusAsync(requestId, ErasureRequestStatus.BlockedByLegalHold, expectedStatus: null, "legal hold", identity, CancellationToken.None).ConfigureAwait(false);
 
-		var refusal = await Should.ThrowAsync<KeyNotFoundException>(
-			() => store.RecordCompletionAsync(requestId, 1, 1, Guid.NewGuid(), identity, CancellationToken.None))
+		var refusal = await store.RecordCompletionAsync(
+				requestId, 1, 1, Guid.NewGuid(), identity, CancellationToken.None)
 			.ConfigureAwait(false);
 
-		refusal.Message.ShouldContain(
-			"status changed",
-			customMessage: "the operator has to be able to tell a request that moved from one that was "
-			+ "never there; the two have different remedies and only one of them is a bug");
+		// This arm's intent is unchanged and is now carried by a value rather than by prose. It previously
+		// asserted a KeyNotFoundException whose message contained "status changed", which told an operator
+		// reading a log the right thing and told the CALLER nothing it could branch on -- and a caller is
+		// what decides whether to write a terminal failure over a lawfully held request. The refusal is
+		// now a returned outcome, so the distinction the comment below demands is one the code can act on.
+		refusal.ShouldBe(
+			ErasureWriteOutcome.NoLongerInRun,
+			"the operator has to be able to tell a request that moved from one that was never there; the "
+			+ "two have different remedies and only one of them is a bug");
+
+		// NOT ClaimLost, stated separately because it is the plausible wrong answer rather than an
+		// arbitrary one: ClaimLost promises a successor that will finish the request, and after a hold
+		// there is none, so a caller standing down on it waits forever for an instance that never existed.
+		refusal.ShouldNotBe(
+			ErasureWriteOutcome.ClaimLost,
+			"a hold releases custody as it writes, so reporting the refusal as a lost claim is the error "
+			+ "this outcome exists to prevent: it says another instance holds the request when nobody does");
 	}
 
 	private static async Task<Guid> ScheduleAsync(IErasureStore store)

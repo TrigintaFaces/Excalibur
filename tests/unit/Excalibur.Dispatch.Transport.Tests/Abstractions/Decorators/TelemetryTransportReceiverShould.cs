@@ -185,7 +185,7 @@ public sealed class TelemetryTransportReceiverShould : IDisposable
 	private static TransportReceivedMessage CreateTestMessage() =>
 		new()
 		{
-			Id = $"msg-{Guid.NewGuid():N}",
+			DeliveryId = $"msg-{Guid.NewGuid():N}",
 			Body = "test-body"u8.ToArray(),
 			Source = "test-queue",
 		};

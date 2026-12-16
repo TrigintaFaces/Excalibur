@@ -150,6 +150,12 @@
   <data name="InMemoryMasterKeyBackupService_BackupIntegrityCheckFailed" xml:space="preserve">
     <value>Backup integrity check failed: missing key hash or encrypted data.</value>
   </data>
+  <data name="InMemoryMasterKeyBackupService_BackupKeyHashMismatch" xml:space="preserve">
+    <value>Backup integrity check failed: the unwrapped key material does not match the recorded key hash.</value>
+  </data>
+  <data name="InMemoryMasterKeyBackupService_BackupMaterialUndecryptable" xml:space="preserve">
+    <value>Backup integrity check failed: the encrypted key material could not be unwrapped, so the backup is not recoverable.</value>
+  </data>
   <data name="InMemoryMasterKeyBackupService_CustodianIdsCountMismatch" xml:space="preserve">
     <value>Custodian IDs count must match total shares.</value>
   </data>
@@ -167,6 +173,9 @@
   </data>
   <data name="InMemoryMasterKeyBackupService_KeyHashVerificationFailedAfterReconstruction" xml:space="preserve">
     <value>Key hash verification failed after reconstruction.</value>
+  </data>
+  <data name="InMemoryMasterKeyBackupService_KeyMaterialUnavailable" xml:space="preserve">
+    <value>No key material is held for key '{0}', so a backup of it cannot be produced. Register the key material, restore it from an existing backup, or use a key service that exports key material.</value>
   </data>
   <data name="InMemoryMasterKeyBackupService_KeyNotFound" xml:space="preserve">
     <value>Key '{0}' was not found.</value>

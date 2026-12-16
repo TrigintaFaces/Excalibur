@@ -90,7 +90,7 @@ public sealed class AzureServiceBusCloudEventConformanceTests : CloudEventTransp
 
 			_inbound.Add(ServiceBusModelFactory.ServiceBusReceivedMessage(
 				body: new BinaryData(message.Body.ToArray()),
-				messageId: message.Id,
+				messageId: message.DeliveryId,
 				contentType: message.ContentType,
 				properties: properties,
 				lockTokenGuid: Guid.NewGuid()));
@@ -116,7 +116,7 @@ public sealed class AzureServiceBusCloudEventConformanceTests : CloudEventTransp
 
 		return new TransportReceivedMessage
 		{
-			Id = "servicebus-wire-1",
+			DeliveryId = "servicebus-wire-1",
 			Body = encoded.Body.ToMemory(),
 			// Structured mode is identified by its MEDIA TYPE, which this transport carries on the
 			// message envelope rather than among the application properties. Dropping it here produces a

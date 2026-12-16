@@ -60,6 +60,7 @@ public sealed class DispatchCancellationBeforeFastPathShould
 		});
 
 		_ = services.AddTransient<CancelProbeCommandHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<CancelProbeCommand, CancelProbeCommandHandler>();
 		_ = services.AddTransient<IActionHandler<CancelProbeCommand>, CancelProbeCommandHandler>();
 
 		return services.BuildServiceProvider();

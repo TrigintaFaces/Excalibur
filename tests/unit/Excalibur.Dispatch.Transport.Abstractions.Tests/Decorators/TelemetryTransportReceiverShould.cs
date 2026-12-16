@@ -58,7 +58,7 @@ public sealed class TelemetryTransportReceiverShould : IDisposable
     {
         var inner = A.Fake<ITransportReceiver>();
         A.CallTo(() => inner.Source).Returns("test-queue");
-        var expected = new List<TransportReceivedMessage> { new() { Id = "msg-1" } };
+        var expected = new List<TransportReceivedMessage> { new() { DeliveryId = "msg-1" } };
         A.CallTo(() => inner.ReceiveAsync(10, A<CancellationToken>._)).Returns(expected);
 
         var receiver = new TelemetryTransportReceiver(inner, _meter, _activitySource, "TestTransport");
@@ -72,7 +72,7 @@ public sealed class TelemetryTransportReceiverShould : IDisposable
     {
         var inner = A.Fake<ITransportReceiver>();
         A.CallTo(() => inner.Source).Returns("test-queue");
-        var message = new TransportReceivedMessage { Id = "msg-1" };
+        var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
 
         var receiver = new TelemetryTransportReceiver(inner, _meter, _activitySource, "TestTransport");
         await receiver.AcknowledgeAsync(message, CancellationToken.None);
@@ -85,7 +85,7 @@ public sealed class TelemetryTransportReceiverShould : IDisposable
     {
         var inner = A.Fake<ITransportReceiver>();
         A.CallTo(() => inner.Source).Returns("test-queue");
-        var message = new TransportReceivedMessage { Id = "msg-1" };
+        var message = new TransportReceivedMessage { DeliveryId = "msg-1" };
 
         var receiver = new TelemetryTransportReceiver(inner, _meter, _activitySource, "TestTransport");
         await receiver.RejectAsync(message, "bad", false, CancellationToken.None);

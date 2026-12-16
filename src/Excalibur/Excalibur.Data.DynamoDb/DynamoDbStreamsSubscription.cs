@@ -666,14 +666,49 @@ TDocument>
 		{
 			StreamArn = _streamArn,
 			ShardId = shardId,
-			ShardIteratorType = _options.StartPosition switch
-			{
-				ChangeFeedStartPosition.Beginning => ShardIteratorType.TRIM_HORIZON,
-				ChangeFeedStartPosition.Now => ShardIteratorType.LATEST,
-				_ => ShardIteratorType.LATEST,
-			},
+			ShardIteratorType = ShardIteratorTypeFor(_options.Position),
 		};
 	}
+
+	/// <summary>
+	/// Translates a change-feed position into a DynamoDB Streams shard-iterator type, refusing a position
+	/// the service cannot express.
+	/// </summary>
+	/// <param name="position">The configured position.</param>
+	/// <returns>The iterator type to open a shard at.</returns>
+	/// <exception cref="NotSupportedException">
+	/// <paramref name="position"/> names a start DynamoDB Streams does not offer.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// <see cref="ChangeFeedPositionKind.Timestamp"/> has no DynamoDB Streams equivalent: the service offers
+	/// <c>TRIM_HORIZON</c>, <c>LATEST</c>, <c>AT_SEQUENCE_NUMBER</c> and <c>AFTER_SEQUENCE_NUMBER</c>, and
+	/// none of them takes an instant. There is no safe substitute. <c>TRIM_HORIZON</c> over-delivers by an
+	/// unbounded amount and still under-delivers whatever aged out of the 24-hour window, and <c>LATEST</c>
+	/// skips everything before now. So this refuses and names the position, which is the same choice the
+	/// resume path makes for an expired shard and for the same reason: the consumer asked for something that
+	/// cannot be honoured, and only they can decide what to do instead.
+	/// </para>
+	/// <para>
+	/// <see cref="ChangeFeedPositionKind.Continuation"/> never reaches here — a token resume is handled by
+	/// the caller's resume-position branch above, which opens each shard at its own recorded sequence number.
+	/// </para>
+	/// <para>Cost is per shard open, not per record.</para>
+	/// </remarks>
+	private static ShardIteratorType ShardIteratorTypeFor(ChangeFeedPosition position) => position.Kind switch
+	{
+		ChangeFeedPositionKind.Beginning => ShardIteratorType.TRIM_HORIZON,
+		ChangeFeedPositionKind.Now => ShardIteratorType.LATEST,
+		_ => throw new NotSupportedException(
+			$"{nameof(DynamoDbStreamsSubscription<>)} cannot open a DynamoDB stream shard at position "
+			+ $"'{position}'. DynamoDB Streams offers only the start of the retained window "
+			+ $"({nameof(ChangeFeedPositionKind.Beginning)}), the stream's latest record "
+			+ $"({nameof(ChangeFeedPositionKind.Now)}), and a sequence number "
+			+ $"({nameof(ChangeFeedPositionKind.Continuation)}, used on resume). It has no instant-based "
+			+ "iterator, and no substitute for one is safe: the retained window both over-delivers and, "
+			+ "past 24 hours, under-delivers. Choose a position this stream can express; this subscription "
+			+ "will not open the shard somewhere else instead."),
+	};
 
 	/// <summary>
 	/// Reads the resume positions from the configured continuation token, refusing a token whose shards
@@ -694,15 +729,14 @@ TDocument>
 	/// </remarks>
 	private IReadOnlyDictionary<string, string>? ResolveResumePositions(HashSet<string> liveShardIds)
 	{
-		if (_shardPositions.Count == 0 && (_options.StartPosition != ChangeFeedStartPosition.FromContinuationToken
-			|| string.IsNullOrEmpty(_options.ContinuationToken)))
+		if (_shardPositions.Count == 0 && _options.Position.Kind != ChangeFeedPositionKind.Continuation)
 		{
 			return null;
 		}
 
 		var positions = _shardPositions.Count > 0
 			? _shardPositions
-			: DynamoDbStreamsContinuationToken.Decode(_options.ContinuationToken!);
+			: DynamoDbStreamsContinuationToken.Decode(_options.Position.ContinuationToken!);
 
 		var missing = positions.Keys.Where(shardId => !liveShardIds.Contains(shardId)).ToList();
 		if (missing.Count > 0)

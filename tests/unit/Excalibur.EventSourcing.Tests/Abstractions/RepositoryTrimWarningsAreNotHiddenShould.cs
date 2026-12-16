@@ -52,7 +52,7 @@ public sealed class RepositoryTrimWarningsAreNotHiddenShould
 		strategy.ShouldCreateSnapshot(new Sized(payloadBytes)).ShouldBe(expected);
 	}
 
-	[MessageName("Sized")]
+	[StreamName("Sized")]
 	private sealed class Sized(int bytes) : AggregateRoot<string>("s-1")
 	{
 		public override ISnapshot CreateSnapshot() => Snapshot.Create(Id, Version, new byte[bytes], AggregateType);

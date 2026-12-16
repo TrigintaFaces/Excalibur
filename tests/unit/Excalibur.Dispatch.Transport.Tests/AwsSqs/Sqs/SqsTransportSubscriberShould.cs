@@ -78,7 +78,7 @@ public sealed class SqsTransportSubscriberShould : IAsyncDisposable
 		await _subscriber.SubscribeAsync(
 			(msg, ct) =>
 			{
-				processedIds.Add(msg.Id);
+				processedIds.Add(msg.DeliveryId);
 				return Task.FromResult(MessageAction.Acknowledge);
 			},
 			cts.Token);

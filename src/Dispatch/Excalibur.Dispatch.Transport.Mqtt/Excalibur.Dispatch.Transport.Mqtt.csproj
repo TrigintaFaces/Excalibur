@@ -11,6 +11,10 @@
     <ProjectReference Include="..\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch.Transport.Abstractions\Excalibur.Dispatch.Transport.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <!-- This transport offers UseCloudEvents(). It was the one transport with NO explicit CloudEvents
+         reference of any kind, reaching the SDK transitively through the core messaging package. -->
+    <ProjectReference Include="..\Excalibur.Dispatch.CloudEvents\Excalibur.Dispatch.CloudEvents.csproj" />
+    <PackageReference Include="CloudNative.CloudEvents" />
   </ItemGroup>
   <ItemGroup>
     <!-- MQTT client -->

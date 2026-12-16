@@ -264,4 +264,8 @@
   <ItemGroup>
     <None Include="..\..\..\src\Excalibur\Excalibur.Security.SqlServer\Scripts\*.sql" Link="Scripts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Source project references do not carry the analyzer bundled in the Dispatch package. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
 </Project>

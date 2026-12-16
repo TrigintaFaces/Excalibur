@@ -56,9 +56,13 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 
 	// Multi-recipient envelope: the escrowed DEK is wrapped once per token batch under a KEK derived
 	// from that batch's quorum secret. Recovery requires a reconstructed quorum; the master key alone strips
-	// only the outer layer and can never derive the KEK — closing the lone-holder bypass. v2 is the only wrap
-	// format (greenfield); the version column is retained for future crypto agility.
-	private const int WrapVersion = 2;
+	// only the outer layer and can never derive the KEK — closing the lone-holder bypass.
+	//
+	// v3 adds the outer layer's wrapped data key to the row. Raised rather than left at 2 because the stamp's
+	// only purpose is to let a reader tell the shapes apart, and a row of the new shape stamped 2 makes it
+	// say the opposite. Nothing reads the column yet, so the bump changes no behaviour today; it is what
+	// makes the column truthful for the reader that eventually does.
+	private const int WrapVersion = 3;
 
 	private const int KekSaltBytes = 32;
 
@@ -157,6 +161,19 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		parameters.Add("@AuthTag", encryptedData.AuthTag);
 		parameters.Add("@MasterKeyId", encryptedData.KeyId);
 		parameters.Add("@MasterKeyVersion", encryptedData.KeyVersion);
+
+		// On a key service that only wraps -- a cloud KMS or an HSM -- this is the ONLY surviving copy of
+		// the data key that EncryptedKey is under: the service exports no material a reader can ask for
+		// again. Dropping it writes an escrow that cannot be recovered, and nothing says so until recovery
+		// is attempted. Null when the key service exports material, which is how the two schemes are told
+		// apart from the row rather than from the reader's configuration.
+		// DbType.Binary is REQUIRED, not tidiness. The absent case passes a null byte[], and from a bare null
+		// the parameter type cannot be inferred: it is sent as nvarchar, and the server refuses an implicit
+		// nvarchar-to-varbinary conversion. So without this the EXPORTED-MATERIAL path -- which is what a
+		// development or on-premises deployment uses -- fails at the escrow write.
+		parameters.Add("@WrappedKeyBlob", encryptedData.WrappedKey?.CiphertextBlob, DbType.Binary);
+		parameters.Add("@WrappingKeyId", encryptedData.WrappedKey?.WrappingKeyId);
+		parameters.Add("@WrappingAlgorithm", encryptedData.WrappedKey?.Algorithm);
 		parameters.Add("@State", (int)EscrowState.Active);
 		parameters.Add("@EscrowedAt", escrowedAt);
 		parameters.Add("@ExpiresAt", expiresAt);
@@ -169,10 +186,12 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		var sql = $@"
 			INSERT INTO {_options.FullyQualifiedTableName}
 			(EscrowId, KeyId, EncryptedKey, KeyHash, Algorithm, Iv, AuthTag,
-			 MasterKeyId, MasterKeyVersion, State, EscrowedAt, ExpiresAt, TenantId, Purpose, Metadata)
+			 MasterKeyId, MasterKeyVersion, WrappedKeyBlob, WrappingKeyId, WrappingAlgorithm,
+			 State, EscrowedAt, ExpiresAt, TenantId, Purpose, Metadata)
 			VALUES
 			(@EscrowId, @KeyId, @EncryptedKey, @KeyHash, @Algorithm, @Iv, @AuthTag,
-			 @MasterKeyId, @MasterKeyVersion, @State, @EscrowedAt, @ExpiresAt, @TenantId, @Purpose, @Metadata)";
+			 @MasterKeyId, @MasterKeyVersion, @WrappedKeyBlob, @WrappingKeyId, @WrappingAlgorithm,
+			 @State, @EscrowedAt, @ExpiresAt, @TenantId, @Purpose, @Metadata)";
 
 		await InsertEscrowRowAsync(connection, sql, parameters, keyId, options.AllowOverwrite, escrowedAt, cancellationToken)
 			.ConfigureAwait(false);
@@ -270,7 +289,9 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 				AuthTag = wrap.OuterAuthTag,
 				Algorithm = (EncryptionAlgorithm)wrap.OuterAlgorithm,
 				KeyId = wrap.OuterMasterKeyId,
-				KeyVersion = wrap.OuterMasterKeyVersion
+				KeyVersion = wrap.OuterMasterKeyVersion,
+				WrappedKey = RehydrateWrappedKey(
+					wrap.OuterWrappedKeyBlob, wrap.OuterWrappingKeyId, wrap.OuterWrappingAlgorithm)
 			};
 
 			var context = new EncryptionContext { Purpose = $"key-escrow-envelope:{keyId}", TenantId = wrap.TenantId };
@@ -658,15 +679,25 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		parameters.Add("@OuterAlgorithm", (int)outer.Algorithm);
 		parameters.Add("@OuterMasterKeyId", outer.KeyId);
 		parameters.Add("@OuterMasterKeyVersion", outer.KeyVersion);
+
+		// The outer layer's data key. On a wrapping-only key service this is the only surviving copy, so
+		// without it recovery cannot strip the outer layer however complete the custodian quorum is.
+		// DbType.Binary for the same reason as KeyEscrow.WrappedKeyBlob: a bare null is sent as nvarchar and
+		// the server refuses the conversion, which would break the exported-material path at the batch wrap.
+		parameters.Add("@OuterWrappedKeyBlob", outer.WrappedKey?.CiphertextBlob, DbType.Binary);
+		parameters.Add("@OuterWrappingKeyId", outer.WrappedKey?.WrappingKeyId);
+		parameters.Add("@OuterWrappingAlgorithm", outer.WrappedKey?.Algorithm);
 		parameters.Add("@WrapVersion", WrapVersion);
 
 		var sql = $@"
 			INSERT INTO {_options.FullyQualifiedWrapTableName}
 			(EscrowId, BatchId, SecretCommitment, KekSalt, InnerIv, InnerAuthTag, WrappedInnerKey,
-			 OuterIv, OuterAuthTag, OuterAlgorithm, OuterMasterKeyId, OuterMasterKeyVersion, WrapVersion)
+			 OuterIv, OuterAuthTag, OuterAlgorithm, OuterMasterKeyId, OuterMasterKeyVersion,
+			 OuterWrappedKeyBlob, OuterWrappingKeyId, OuterWrappingAlgorithm, WrapVersion)
 			VALUES
 			(@EscrowId, @BatchId, @SecretCommitment, @KekSalt, @InnerIv, @InnerAuthTag, @WrappedInnerKey,
-			 @OuterIv, @OuterAuthTag, @OuterAlgorithm, @OuterMasterKeyId, @OuterMasterKeyVersion, @WrapVersion)";
+			 @OuterIv, @OuterAuthTag, @OuterAlgorithm, @OuterMasterKeyId, @OuterMasterKeyVersion,
+			 @OuterWrappedKeyBlob, @OuterWrappingKeyId, @OuterWrappingAlgorithm, @WrapVersion)";
 
 		_ = await connection.ExecuteAsync(
 				new CommandDefinition(sql, parameters, transaction,
@@ -687,6 +718,7 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		var sql = $@"
 			SELECT w.BatchId, w.KekSalt, w.InnerIv, w.InnerAuthTag, w.WrappedInnerKey,
 				   w.OuterIv, w.OuterAuthTag, w.OuterAlgorithm, w.OuterMasterKeyId, w.OuterMasterKeyVersion,
+				   w.OuterWrappedKeyBlob, w.OuterWrappingKeyId, w.OuterWrappingAlgorithm,
 				   e.TenantId
 			FROM {_options.FullyQualifiedWrapTableName} w
 			INNER JOIN {_options.FullyQualifiedTableName} e ON e.EscrowId = w.EscrowId
@@ -716,7 +748,8 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 	{
 		var escrow = await connection.QuerySingleOrDefaultAsync<DekSourceRow>(
 				new CommandDefinition(
-					$@"SELECT EncryptedKey, Iv, AuthTag, Algorithm, MasterKeyId, MasterKeyVersion, TenantId
+					$@"SELECT EncryptedKey, Iv, AuthTag, Algorithm, MasterKeyId, MasterKeyVersion,
+							  WrappedKeyBlob, WrappingKeyId, WrappingAlgorithm, TenantId
 					   FROM {_options.FullyQualifiedTableName} WITH (UPDLOCK, HOLDLOCK)
 					   WHERE KeyId = @KeyId AND State = @State",
 					new { KeyId = keyId, State = (int)EscrowState.Active },
@@ -742,7 +775,9 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 					AuthTag = escrow.AuthTag,
 					Algorithm = (EncryptionAlgorithm)escrow.Algorithm,
 					KeyId = escrow.MasterKeyId,
-					KeyVersion = escrow.MasterKeyVersion
+					KeyVersion = escrow.MasterKeyVersion,
+					WrappedKey = RehydrateWrappedKey(
+						escrow.WrappedKeyBlob, escrow.WrappingKeyId, escrow.WrappingAlgorithm)
 				},
 				new EncryptionContext { Purpose = $"key-escrow:{keyId}", TenantId = escrow.TenantId },
 				cancellationToken)
@@ -873,6 +908,20 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		+ "counter for this key.")]
 	private partial void LogRecoveryAttemptNotRecorded(string keyId);
 
+	/// <summary>
+	/// Rebuilds the wrapped data key a row persisted, or returns <see langword="null"/> when the row records
+	/// none because the key service exported material instead.
+	/// </summary>
+	/// <remarks>
+	/// The absent case is decided by the BLOB, which is the one member <see cref="WrappedDataKey"/> requires:
+	/// a provider that embeds the wrapping identity in the blob legitimately records no identity, so keying
+	/// the decision on the identity would discard a usable wrapped key for exactly those providers.
+	/// </remarks>
+	private static WrappedDataKey? RehydrateWrappedKey(byte[]? blob, string? wrappingKeyId, string? algorithm) =>
+		blob is { Length: > 0 }
+			? new WrappedDataKey { CiphertextBlob = blob, WrappingKeyId = wrappingKeyId, Algorithm = algorithm }
+			: null;
+
 	[SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Dapper materializes this type.")]
 	private sealed class DekSourceRow
 	{
@@ -884,6 +933,13 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		public int Algorithm { get; init; }
 		public string MasterKeyId { get; init; } = string.Empty;
 		public int MasterKeyVersion { get; init; }
+
+		// Null when the key service exported material. On a wrapping-only service these three are the only
+		// route back to the data key, so a read that omitted them would send the provider to ask for key
+		// material that does not exist.
+		public byte[]? WrappedKeyBlob { get; init; }
+		public string? WrappingKeyId { get; init; }
+		public string? WrappingAlgorithm { get; init; }
 		public string? TenantId { get; init; }
 	}
 
@@ -900,6 +956,11 @@ public sealed partial class SqlServerKeyEscrowService : IKeyEscrowService, IDisp
 		public int OuterAlgorithm { get; init; }
 		public string OuterMasterKeyId { get; init; } = string.Empty;
 		public int OuterMasterKeyVersion { get; init; }
+
+		// Null when the key service exported material; the only route to the outer data key otherwise.
+		public byte[]? OuterWrappedKeyBlob { get; init; }
+		public string? OuterWrappingKeyId { get; init; }
+		public string? OuterWrappingAlgorithm { get; init; }
 		public string? TenantId { get; init; }
 	}
 

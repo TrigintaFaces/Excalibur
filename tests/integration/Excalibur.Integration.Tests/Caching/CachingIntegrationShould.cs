@@ -332,7 +332,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 		// Add dispatch and caching
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseResilience();
 			_ = dispatch.UseCaching()
 				.WithCachingOptions(opt =>
@@ -391,7 +390,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>
@@ -443,7 +441,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(static o =>
@@ -503,7 +500,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseMiddleware<TestTrackingMiddleware>()
 				.UseResilience()
 				.UseCaching()
@@ -551,7 +547,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>
@@ -652,7 +647,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(static o =>
@@ -699,7 +693,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 		_ = services.AddTransient<IActionHandler<NullResultQuery, TestResult>, NullResultQueryHandler>();
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 
 			_ = dispatch.UseResilience()
 				.UseCaching()
@@ -774,7 +767,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>
@@ -872,7 +864,6 @@ public sealed class CachingIntegrationShould : IntegrationTestBase
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(CachingIntegrationShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>

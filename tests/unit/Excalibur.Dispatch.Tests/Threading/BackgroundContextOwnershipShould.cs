@@ -177,7 +177,9 @@ public sealed class BackgroundContextOwnershipShould
 		var middleware = new Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware(
 			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.Options.Configuration.InboxConfigurationOptions { Enabled = true }),
 			store, null,
-			NullLogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware>.Instance);
+			NullLogger<Excalibur.Dispatch.Middleware.Inbox.InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 		var calls = 0;
 		var result = await middleware.InvokeAsync(new BackgroundMessage(), new MessageContext(), (_, _, _) =>
 		{

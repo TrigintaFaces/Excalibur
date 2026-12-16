@@ -129,7 +129,7 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 					: SubscriberClient.Reply.Ack;
 			}
 
-			LogMessageReceived(received.Id, Source);
+			LogMessageReceived(received.DeliveryId, Source);
 
 			try
 			{
@@ -138,21 +138,21 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 				switch (action)
 				{
 					case MessageAction.Acknowledge:
-						LogMessageAcknowledged(received.Id, Source);
+						LogMessageAcknowledged(received.DeliveryId, Source);
 						return SubscriberClient.Reply.Ack;
 
 					case MessageAction.Reject:
 						if (PoisonPayloadSettlement.ShouldDeadLetter(_hasDeadLetterPolicy))
 						{
-							LogMessageRejected(received.Id, Source, "nacked for the dead-letter policy");
+							LogMessageRejected(received.DeliveryId, Source, "nacked for the dead-letter policy");
 							return SubscriberClient.Reply.Nack;
 						}
 
-						LogMessageRejected(received.Id, Source, "discarded: no dead-letter policy is configured");
+						LogMessageRejected(received.DeliveryId, Source, "discarded: no dead-letter policy is configured");
 						return SubscriberClient.Reply.Ack;
 
 					case MessageAction.Requeue:
-						LogMessageRequeued(received.Id, Source);
+						LogMessageRequeued(received.DeliveryId, Source);
 						return SubscriberClient.Reply.Nack;
 
 					default:
@@ -161,7 +161,7 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 			}
 			catch (Exception ex)
 			{
-				LogError(received.Id, Source, ex);
+				LogError(received.DeliveryId, Source, ex);
 				return SubscriberClient.Reply.Nack;
 			}
 		}).ConfigureAwait(false);
@@ -266,7 +266,7 @@ internal sealed partial class PubSubTransportSubscriber : ITransportSubscriber
 
 		return new TransportReceivedMessage
 		{
-			Id = messageId,
+			DeliveryId = messageId,
 			MessageId = stableId,
 			Body = body,
 			ContentType = contentType,

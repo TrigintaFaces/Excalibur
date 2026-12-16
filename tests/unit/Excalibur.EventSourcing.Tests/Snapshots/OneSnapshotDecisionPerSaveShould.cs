@@ -74,7 +74,7 @@ public sealed class OneSnapshotDecisionPerSaveShould
 	[MessageName("Tests.OneSnapshotDecision.Bumped")]
 	internal sealed record Bumped : DomainEvent;
 
-	[MessageName("Counter")]
+	[StreamName("Counter")]
 	internal sealed class Counter : AggregateRoot<Guid>
 	{
 		public Counter() { }

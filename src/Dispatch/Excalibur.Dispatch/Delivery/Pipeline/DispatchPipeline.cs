@@ -19,7 +19,14 @@ internal sealed class DispatchPipeline(
 	/// <summary>
 	/// Pre-sort and cache middleware to avoid repeated sorting.
 	/// </summary>
-	private readonly IDispatchMiddleware[] _ordered = TenantOrderingRule.OrderAndVerify(middlewares);
+	/// <remarks>
+	/// The strategy is passed from the constructor parameter rather than read from the field below,
+	/// because a field initializer cannot see a field declared after it -- and the rule must verify with
+	/// the strategy execution will filter with, not a copy of the default one.
+	/// </remarks>
+	private readonly IDispatchMiddleware[] _ordered = TenantOrderingRule.OrderAndVerify(
+		middlewares,
+		applicabilityStrategy ?? new DefaultMiddlewareApplicabilityStrategy());
 
 
 	/// <summary>

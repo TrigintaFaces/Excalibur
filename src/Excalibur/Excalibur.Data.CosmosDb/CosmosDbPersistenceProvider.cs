@@ -641,14 +641,6 @@ public sealed partial class CosmosDbPersistenceProvider : ICloudNativePersistenc
 		await GetDocumentStoreStatisticsAsync(cancellationToken).ConfigureAwait(false);
 
 	/// <inheritdoc/>
-	public async Task InitializeAsync(
-		IPersistenceOptions options,
-		CancellationToken cancellationToken)
-	{
-		await InitializeAsync(cancellationToken).ConfigureAwait(false);
-	}
-
-	/// <inheritdoc/>
 	public object? GetService(Type serviceType)
 	{
 		ArgumentNullException.ThrowIfNull(serviceType);

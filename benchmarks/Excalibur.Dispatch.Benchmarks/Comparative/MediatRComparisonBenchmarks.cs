@@ -76,7 +76,9 @@ public class MediatRComparisonBenchmarks
 		// Setup Excalibur default local path
 		var dispatchServices = new ServiceCollection();
 		_ = dispatchServices.AddLogging(); // Required for FinalDispatchHandler
-		_ = dispatchServices.AddDispatch(); // Register lean default pipeline services
+		// Keep the default pipeline, but compose only the handlers registered below.
+		// The parameterless overload scans this entire benchmark assembly.
+		_ = dispatchServices.AddDispatch(static _ => { });
 		_ = dispatchServices.AddTransient<DispatchTestCommandHandler>();
 		_ = dispatchServices.AddTransient<DispatchTestQueryHandler>();
 		_ = dispatchServices.AddTransient<DispatchTestNotificationHandler1>();

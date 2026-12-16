@@ -149,17 +149,48 @@ step. Nothing here ran against a real server with an injected release failure.
 Not provided: if a session provider's release fails and disposing the session also fails, the lock may stay
 held by that session until the server ends it; the candidate keeps attempting and cannot acquire meanwhile.
 
-## Health-based electors (SQL Server and PostgreSQL)
+## Health-based electors
 
-`SqlServerHealthBasedLeaderElection` and `PostgresHealthBasedLeaderElection` wrap the provider's elector and add
-a health record per candidate. With `StepDownWhenUnhealthy` (the default), two properties hold:
+Every elector implementing `IHealthBasedLeaderElection` — SQL Server, PostgreSQL, Consul, Kubernetes and
+in-memory — holds the properties below with `StepDownWhenUnhealthy` (the default). SQL Server and PostgreSQL
+reach them by wrapping the provider's elector and adding a health record per candidate; Consul, Kubernetes and
+in-memory implement the interface directly and gate acquisition on the local health instead.
 
 | # | Property | Statement |
 |---|---|---|
 | **H1** | Step-down | A leader whose `UpdateHealthAsync(false)` has completed is no longer leader. |
 | **H2** | Recovery | A candidate suspended by H1 competes again once an `UpdateHealthAsync(true)` completes, unless the host stopped it in between. A stopped candidate is never restarted by a health report. |
+| **H3** | Suspension | While a candidate's last report was unhealthy, it holds no tenure and acquires none. Restarting the election does not end the suspension; only a healthy report does. |
 
-How: the unhealthy report stops the inner elector and records the suspension; the healthy report clears the
+**H3 is stated over the LOCAL tenure and deliberately not over the backing store's own lease record.** The
+observable predicate is `IsLeader` / `CurrentLeadership`, which is what gates a consumer's leader-only work.
+No atomic step spans "the store granted the lease" and "this process recorded a tenure", so a suspended
+candidate can briefly be the store's named holder while leading nothing; that window is bounded by the
+release described under *A release that fails (M3)* and is recorded under Known gaps rather than claimed away.
+
+H3 is what makes H1 more than a release. Releasing leadership without recording the report lets the
+acquisition loop compete again one retry interval later and win the lease nobody else took — the candidate
+resumes the work its operator declared it unfit for, and flaps for as long as it stays unhealthy. For the
+directly-implementing providers the suspension is therefore recorded **in the same critical section as the
+retirement it implies**, and eligibility is re-read inside the expression that publishes a tenure rather than
+checked before it: `ConsulLeaderElection.cs:244`/`:271`, `KubernetesLeaderElection.cs:313`/`:348`,
+`InMemoryLeaderElection.cs:703`.
+
+The suspension is recorded independently of whether the health report could be *published*. Kubernetes and
+SQL Server-style providers store health inside the leadership record, so a candidate that is not the leader
+cannot publish at all — and a suspended candidate is never the leader. Tying the two together would leave a
+suspended candidate unable to publish the report that would release it, suspended for the life of the
+process.
+
+**Evidence that H3 RED-detects a violation:**
+`LeaderElectionConformanceTestKit.UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy`, run by
+every provider's conformance suite. It asserts both halves — a suspended candidate does not return, and a
+recovered one does — because each alone admits a broken provider: safety alone is satisfied by a candidate
+permanently suspended after one bad probe, liveness alone by one that never suspended. Per-provider arms:
+`KubernetesHealthStepDownShould` (four arms: the suspension, the recovery, an unhealthy report landing
+mid-acquisition, and a candidate with step-down disabled that must still compete; each mutant-proven).
+
+How the wrappers achieve H1/H2: the unhealthy report stops the inner elector and records the suspension; the healthy report clears the
 record and then starts the inner elector (`UpdateHealthAsync` in each wrapper). The record is cleared before the
 start because health reports are not serialised against each other, and a step-down landing during the start
 must not be erased. A start that fails is stopped and stays suspended, so the next healthy report retries. A
@@ -170,6 +201,73 @@ Evidence: `HealthWrapperRecoveryShould` (unit, both providers, each guard mutant
 `SqlHealthWrapperRecoveryShould` / `PostgresHealthWrapperRecoveryShould` (real SQL Server and PostgreSQL; the
 PostgreSQL arm mutant-proven). These are example-based tests; no model of the report/stop interleavings has
 been checked.
+
+### A health report says whether it was published, and the providers genuinely differ
+
+**Guarantee (H3).** `UpdateHealthAsync` returns a `HealthUpdateOutcome`. `Applied` means the report is
+published and visible through `GetCandidateHealthAsync` on the candidates that provider can observe.
+`NotParticipating` means there was nothing to publish against. `NotLeader` means the provider can only
+publish health as the leader. A store or transport failure is **not** an outcome member — it throws, so
+"the store was unreachable" can never arrive as `Applied`.
+
+`Unknown = 0` exists because the carrier is a returned value, so the default is reachable through a test
+double returning `Task.FromResult(default)` or an uninitialised field. It never means success. **Callers
+test `Applied` by name**; deciding success by excluding the known refusals means a member added later
+begins life as a false success.
+
+| provider | reports | because |
+|---|---|---|
+| **Kubernetes** | `Applied`, `NotParticipating`, **`NotLeader`** | health lives in the Lease's annotations and writing the Lease requires ownership proof, so a competing follower cannot publish at all |
+| **Consul** | `Applied`, or throws | each candidate's health is its own KV key, so a follower can publish; there is no ownership proof to require |
+| **SQL Server, PostgreSQL** | `Applied`, or throws | the health row is keyed by candidate rather than by leadership, and the shared lifetime either runs the write or throws |
+| **InMemory** | `Applied`, `NotParticipating` | nothing to write into when the candidate is not running; its state check and its disposal check are one branch, which is why never-started, stopped and disposed are a single member rather than three |
+
+**The divergence that is deliberate and visible:** a candidate that never started still gets a row on SQL
+Server and PostgreSQL (observable through `GetCandidateHealthAsync`), where InMemory has nowhere to put one
+and reports `NotParticipating`. Both answers are true of what the call did, which is what the outcome
+reports. The contract does not normalise them, because normalising would mean one provider lying.
+
+**The consumer obligation this creates.** `GetCandidateHealthAsync` returns the candidates the provider can
+**observe**, not all candidates. On a provider that reports `NotLeader`, your own health is absent from that
+result — treat an absent candidate as unobservable, never as unhealthy or as absent from the election. A
+drain decision taken on the fleet's health is correct on four providers and silently incomplete on
+Kubernetes unless you read your own report's outcome.
+
+Evidence: `LeaderElectionCriticalFixesShould` asserts the signature and the return type **per
+implementation** (all five, including PostgreSQL — the enumeration listed four for as long as the provider
+existed, which is how a divergence in an unenumerated implementation stays invisible).
+
+**Both** conformance kits now carry three health arms, so every derived provider suite inherits them — the
+shared base, and the shipped `LeaderElectionConformanceTestKit` in `Excalibur.Testing.Conformance`. In each
+that is in-memory in the unit shard, and Consul, Kubernetes, MongoDB, PostgreSQL, Redis and SQL Server
+against real infrastructure. The shipped kit matters separately from the base, because a consumer who
+implements `IHealthBasedLeaderElection` can only reach the shipped one: until the arms landed there, the
+kit verified everything **except** the capability those implementations provide, and two of its own
+derivers are the health-based provider suites. They assert the properties that hold for **every**
+implementation, which is what either kit can honestly require given the divergence above: an outcome is
+never `Unknown` in any lifecycle state (never-started, started, stopped); `Applied` means **this** report
+is observable; and a disposed election throws `ObjectDisposedException`.
+Each is gated by a type test against the real object
+rather than a declared capability, so a provider that implements the interface cannot opt out and one that
+does not cannot be mis-declared as supporting health.
+
+All three are mutant-proven against the in-memory provider, in both kits: return `Unknown` from the
+not-participating path, return `Applied` from the publishing path without performing the write, and delete
+the disposal guard — each reddens exactly its own arm and leaves the other two green. The second mutant is
+the one worth re-running before trusting this paragraph: it fails on the *metadata* assertion rather than
+the presence one, because the candidate is already observable from `StartAsync`, so an arm that asserted
+only presence would have passed it.
+
+**Still UNVERIFIED, and narrower than before:** the arms establish the universal properties, not the
+per-provider outcome *table* above. Nothing yet constructs a competing follower and asserts Kubernetes
+answers `NotLeader` where Consul answers `Applied`, which is the divergence a consumer's drain logic
+actually depends on. The rung floor for this seam is R4 and R3/R4 remain unmet; three conformance arms are
+sampling-class and say nothing about the state space.
+
+*(Superseded wording, quoted so a reader who inherited it recognises it: "**UNVERIFIED as a conformance
+property:** the shared leader-election conformance base does not exercise health at all, so no derived arm
+establishes the outcome per provider against real infrastructure." True when written; the arms landed the
+same day.)*
 
 What this does not provide:
 
@@ -237,7 +335,9 @@ What this does not provide:
 **TWO conformance kits bind this contract, and every sentence below names which one it measures.** A
 coverage claim that names no kit is the defect this section already cost the project once: the shared base
 in `tests/Shared/**/LeaderElectionConformanceTestBase.cs`, derived by all seven providers, and the shipped
-`LeaderElectionConformanceTestKit` in `Excalibur.Testing.Conformance`, derived by ten classes. They overlap
+`LeaderElectionConformanceTestKit` in `Excalibur.Testing.Conformance`, derived by eleven classes — eight
+provider suites against real infrastructure, the in-memory suite in the unit shard, and two probes that
+derive the kit in order to test its own wiring check. They overlap
 on mutual exclusion and takeover and diverge elsewhere — renewal and idempotence are the base's alone — so
 **a gap stated over the CONTRACT must be measured against the UNION, never against one kit.** The
 consolidation to one kit per contract is a separate, tracked piece of work.
@@ -388,6 +488,26 @@ pass.
   derivers against a split-brain gap that did not exist. The coverage those derivers added is renewal and
   idempotence, which is worth having and is not what this bullet promised. When restating a scoped claim in
   a summary, carry the scope or do not restate it.
+- **A suspended candidate can briefly remain the backing store's named holder while leading nothing.** H3 is a
+  property of the local tenure, not of the store's lease record, because no atomic step spans the store's grant
+  and this process recording a tenure. An unhealthy report arriving while an acquisition is in flight is
+  refused a tenure, but the acquisition may already have written this candidate as holder. The obligation is
+  liveness, not safety: the holder is released on retirement, and if that release fails the record expires on
+  its own lease duration plus grace. **Consumer consequence: the leader-only work is correctly stopped — it is
+  keyed on `IsLeader` — but a fleet view read from the store can name an unhealthy instance as holder for that
+  window, and no other candidate leads during it.** Fence the protected resource rather than trusting the
+  store's holder field.
+- **H3 is example-verified, not model-checked, and its cross-provider evidence is uneven.** The conformance arm
+  is RED-proven against Kubernetes on a real API server and against the in-memory provider; for the remaining
+  providers the arm is wired and passing, but a conformance arm whose infrastructure is absent returns a PASS
+  indistinguishable from an executed one, so their coverage of H3 is **UNVERIFIED** until a run with that
+  infrastructure present reddens a mutant. No model of the report/acquire interleavings has been checked.
+- **`MinimumHealthScore` carries no information and is not read by any eligibility predicate.** A health report
+  is a boolean, so any score derived from it is 1 or 0, and the option's validated range admits 0 — at which
+  point a `score >= minimum` test is universally true and stepping down would silently never happen while the
+  configuration still read as though it did. The suspension therefore keys on the reported boolean alone.
+  **Consumer consequence: setting `MinimumHealthScore` changes nothing; use `StepDownWhenUnhealthy` to turn
+  the behaviour off.**
 - **A follower cannot always learn who the leader is, and that is a contract-level gap rather than a provider
   bug.** `CurrentLeaderId` is documented as *the current leader's identifier*, but a provider whose acquire
   primitive answers only *"did I get it?"* has no way to satisfy it. PostgreSQL's `pg_try_advisory_lock`

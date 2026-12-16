@@ -18,6 +18,7 @@ internal sealed class ElasticsearchInboxDocument
 	public int Status { get; set; }
 	public string? LastError { get; set; }
 	public int RetryCount { get; set; }
+	public int RecoveryDisposition { get; set; }
 	public DateTimeOffset? LastAttemptAt { get; set; }
 	public string? CorrelationId { get; set; }
 	public string? TenantId { get; set; }

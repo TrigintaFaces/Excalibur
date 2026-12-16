@@ -30,6 +30,7 @@ public sealed partial class ElasticSearchProjectionStore<TProjection>
         ObjectDisposedException.ThrowIf(source._disposed, source);
         _verifiedGenerationIndices = source._verifiedGenerationIndices;
         _options = source._options;
+        _readOnly = true;
         _logger = source._logger;
         _projectionType = source._projectionType;
         _declaredMapping = source._declaredMapping;

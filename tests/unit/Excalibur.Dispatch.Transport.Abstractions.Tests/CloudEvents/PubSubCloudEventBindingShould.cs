@@ -30,7 +30,7 @@ public sealed class PubSubCloudEventBindingShould
 
         return new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             ContentType = contentType,
             Body = Encoding.UTF8.GetBytes("{}"),
             Properties = properties,

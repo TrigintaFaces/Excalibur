@@ -52,7 +52,7 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 		_ = services.AddTransient<IActionHandler<CountingCommand>, CountingCommandHandler>();
 
 		// Wire up the full Excalibur framework (without assembly scanning to avoid open generic handlers)
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		_ = services.AddMessageContextAccessor();
 
 		_serviceProvider = services.BuildServiceProvider();
@@ -100,8 +100,8 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 	[Fact]
 	public async Task DispatchSlowCommandSuccessfully()
 	{
-		// Arrange - Use a short delay to verify the handler actually runs
-		var command = new SlowCommand { DelayMs = 10 };
+		// Keep the handler suspended until this test explicitly releases it.
+		var command = new SlowCommand();
 		var context = _contextFactory.CreateContext();
 
 		// Verify handler is registered
@@ -110,15 +110,31 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 		hasHandler.ShouldBeTrue("SlowCommand handler should be registered");
 		entry.HandlerType.Name.ShouldBe(nameof(SlowCommandHandler));
 
-		// Act
-		var sw = Stopwatch.StartNew();
-		var result = await _dispatcher.DispatchAsync(command, context, CancellationToken.None);
-		sw.Stop();
-
-		// Assert - Handler should complete successfully
-		result.Succeeded.ShouldBeTrue($"Expected success, got: {result.ErrorMessage}");
-		// The dispatch should have taken at least the delay time (handler was actually invoked)
-		sw.Elapsed.TotalMilliseconds.ShouldBeGreaterThan(5, "Handler should have executed the delay");
+		var dispatch = _dispatcher.DispatchAsync(command, context, CancellationToken.None).AsTask();
+		try
+		{
+			await command.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+			dispatch.IsCompleted.ShouldBeFalse("Dispatch must await the suspended handler");
+			command.Release.TrySetResult();
+			var result = await dispatch.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+			result.Succeeded.ShouldBeTrue($"Expected success, got: {result.ErrorMessage}");
+			command.Finished.Task.IsCompletedSuccessfully.ShouldBeTrue("Handler must finish before dispatch returns");
+		}
+		finally
+		{
+			command.Release.TrySetResult();
+			try
+			{
+				await dispatch.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+			}
+			finally
+			{
+				if (command.Entered.Task.IsCompleted)
+				{
+					await command.Exited.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None);
+				}
+			}
+		}
 	}
 
 	[Fact]
@@ -284,7 +300,10 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 
 	public sealed record SlowCommand : IDispatchAction
 	{
-		public int DelayMs { get; init; }
+		public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		public TaskCompletionSource Exited { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	}
 
 	public sealed record CountingCommand : IDispatchAction;
@@ -324,7 +343,16 @@ public sealed class DispatcherEndToEndIntegrationShould : IDisposable
 	{
 		public async ValueTask HandleAsync(SlowCommand action, IMessageContext context, CancellationToken cancellationToken)
 		{
-			await Task.Delay(action.DelayMs, cancellationToken);
+			action.Entered.TrySetResult();
+			try
+			{
+				await action.Release.Task.WaitAsync(cancellationToken);
+				action.Finished.TrySetResult();
+			}
+			finally
+			{
+				action.Exited.TrySetResult();
+			}
 		}
 	}
 

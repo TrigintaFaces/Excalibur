@@ -250,6 +250,7 @@ public sealed class NonVacuousErasureVerificationShould
         new()
         {
         	TenantPartition = KeyedTenantPartition.Untenanted,
+        TenantId = TenantDefaults.DefaultTenantId,
             RequestId = requestId,
             DataSubjectIdHash = "hash-abc123",
             IdType = DataSubjectIdType.UserId,

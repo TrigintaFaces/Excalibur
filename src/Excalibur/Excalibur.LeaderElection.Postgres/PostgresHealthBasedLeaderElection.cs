@@ -233,7 +233,7 @@ public sealed partial class PostgresHealthBasedLeaderElection : IHealthBasedLead
     }
 
 	/// <inheritdoc/>
-	public async Task UpdateHealthAsync(bool isHealthy, IDictionary<string, string>? metadata, CancellationToken cancellationToken)
+	public async Task<HealthUpdateOutcome> UpdateHealthAsync(bool isHealthy, IReadOnlyDictionary<string, string>? metadata, CancellationToken cancellationToken)
     {
         var copy = metadata is null ? null : new Dictionary<string, string>(metadata, StringComparer.Ordinal);
         var metadataJson = copy is null ? "{}" : JsonSerializer.Serialize(copy, JsonContext.IDictionaryStringString);
@@ -281,6 +281,10 @@ public sealed partial class PostgresHealthBasedLeaderElection : IHealthBasedLead
         LogHealthUpdated(CandidateId, isHealthy);
         if (steppedDown) { LogSteppingDown(CandidateId); }
         if (resumed) { LogStarted(CandidateId); }
+        // Always Applied when it returns -- same reasoning as the SQL Server sibling: the health row is
+        // keyed by candidate rather than by leadership, so a follower can publish and there is no
+        // NotLeader case, and the shared lifetime either runs the write or throws.
+        return HealthUpdateOutcome.Applied;
     }
 
 	/// <inheritdoc/>

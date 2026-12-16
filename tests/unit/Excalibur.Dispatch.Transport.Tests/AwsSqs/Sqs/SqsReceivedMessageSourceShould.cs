@@ -51,10 +51,10 @@ public sealed class SqsReceivedMessageSourceShould : IAsyncDisposable
 		messages[0].Source.ShouldBe(QueueUrl);
 		messages[1].Source.ShouldBe(QueueUrl);
 
-		messages[0].Id.ShouldBe("msg-a");
-		messages[1].Id.ShouldBe("msg-b");
-		messages[0].Id.ShouldNotBe(messages[1].Id);
-		messages[0].Source.ShouldNotBe(messages[0].Id);
+		messages[0].DeliveryId.ShouldBe("msg-a");
+		messages[1].DeliveryId.ShouldBe("msg-b");
+		messages[0].DeliveryId.ShouldNotBe(messages[1].DeliveryId);
+		messages[0].Source.ShouldNotBe(messages[0].DeliveryId);
 	}
 
 	/// <summary>
@@ -150,7 +150,7 @@ public sealed class SqsReceivedMessageSourceShould : IAsyncDisposable
 
 		delivered.ShouldNotBeNull();
 		delivered!.Source.ShouldBe(QueueUrl);
-		delivered.Id.ShouldBe("msg-a");
+		delivered.DeliveryId.ShouldBe("msg-a");
 	}
 
 	private static Message WireMessage(string messageId, string receiptHandle) =>

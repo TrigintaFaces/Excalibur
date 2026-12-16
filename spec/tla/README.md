@@ -178,3 +178,82 @@ external side effects exactly once, unbounded liveness, erasure/rebuild interlea
 refinement. It therefore does not by itself discharge the complete R4 rigor rung.
 
 Resource settings do not change model bounds or invariants.
+
+## What W1's atomicity still owes, and exactly where the current model grants it
+
+Added 2026-12-10, after establishing that W1's atomicity clause has **no rung at all** — no type
+expresses it, no arm can detect its violation, and both outbox models abstract concurrency away in
+their own words. The rung assignment and that reasoning are recorded in
+`eng/governance/rigor-ladder.yaml` on the outbox seam. This note is the design step that precedes the
+model, placed here because this is where a modeller looks.
+
+### The grant, at the line
+
+`OutboxAppendStageReconcile.tla`'s `Stage(d)` writes the message row and its receipt in **one action**:
+
+```tla
+Stage(d) ==
+    IF receipts # {}
+        THEN UNCHANGED <<staged, receipts>>
+        ELSE IF d > clock /\ floor < d
+            THEN /\ staged'   = staged   \cup {d}
+                 /\ receipts' = receipts \cup {d}
+            ELSE UNCHANGED <<staged, receipts>>
+```
+
+TLA+ actions are atomic by construction, so this **assumes** the row and the receipt land together.
+That is precisely the property a real provider has to achieve — with a conditional write, a key-range
+lock, or an optimistic retry — and the model never represents the mechanism. The scope statement is
+honest about it (`no concurrent savers`), so the model is sound within its scope; what follows is what a
+model would need in order to carry the clause rather than assume it.
+
+### Why no test can substitute, which is what makes this R4 and not R3
+
+Established by an adversarial review and confirmed at the code:
+
+- Removing the serialization changes only **which refusing outcome a loser is told** — `Conflict` vs
+  `Unknown` vs `AlreadyStaged` — and the contract leaves that mapping unassigned, so a conformance kit
+  must not assert it.
+- The property a kit *can* assert, row cardinality, is enforced by **primary keys outside the
+  preparation seam** (`001_CreateOutboxSchema.sql:55` and `:459`; zero primary keys in the preparation
+  file). So the arm measures the schema, not the serialization.
+- Measured: two independent removals of mutual exclusion — an in-memory `lock (new object())`, and
+  `UPDLOCK, HOLDLOCK` replaced with `READUNCOMMITTED` against a live container — both left the
+  concurrency arm green at 9/9.
+- Falsifying atomicity requires observing a **partial state**, and the contract's surface closes both
+  routes: there is no read point inside the window, and `receipt(K)` is not on `IOutboxStore` at all, so
+  the only probe is staging again and reading the outcome — the one value the kit may not assert.
+
+### What a model carrying the clause needs
+
+1. **Split the action.** `StageInsertRow` and `StageInsertReceipt` as separate actions with a real
+   interleaving point between them. One atomic action cannot express the hazard.
+2. **Model the exclusion mechanism as state**, not as a constant. A `holder` variable, or a lock set,
+   that an action must acquire before either step and release after — so exclusion is **derived from
+   modelled state** rather than granted by action atomicity.
+3. **Two or more concurrent stagers that genuinely interleave.** The present model has a repository and
+   a sweeper, and they are phase-sequenced (`phase = "appended"` gates the repository step), so they
+   never race. Phase sequencing is the second grant, and it is easy to miss because it looks like
+   ordinary control flow rather than an assumption.
+4. **A reach control proving the interleaving is reachable.** A model whose hazard is unreachable
+   reports success for the same reason a vacuous arm does. The existing suite already has the shape for
+   this — `_SelfTest.tla` with a deliberately violated invariant, and a `NeverStaged` reach control in
+   the outbox model — so copy it rather than inventing one.
+5. **An adequacy probe.** `EventStoreGlobalPosition.tla` prints its diameter at one and three writers
+   and reports `UNCHANGED`, which is how the grant in *that* model was found. A model claiming to
+   exercise concurrency should report something that changes when a writer is added; if the diameter is
+   flat, the writers are behaving as one.
+
+### A trap specific to this clause
+
+`InvNoDuplicate == Cardinality(staged) <= 1` **reads** like W1's at-most-one and is not. With no
+concurrent savers in scope it guards the **crash-and-retry** duplicate — a different hazard, correctly
+modelled, that happens to have the same invariant text. Do not reuse that invariant name for the
+exclusion property; a reader who sees it satisfied will conclude the clause is covered.
+
+### What this note does not do
+
+It does not discharge anything, and no rung changes because it exists. An unchecked model is refused at
+review, including one generated from this note — published benchmarks put LLM TLA+ generation near 8.6%
+semantic correctness, so the checker has the final word and the synthesis-check-repair loop is the method
+rather than the generator's accuracy. Run `check-models.sh` and read what it prints.

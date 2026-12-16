@@ -63,7 +63,7 @@ public sealed class MetadataPropagationE2EShould : IDisposable
 		// Register test middleware that captures context at each pipeline stage
 		_ = services.AddDispatchMiddleware<ContextCapturingMiddleware>();
 
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(static _ => { });
 		_ = services.AddMessageContextAccessor();
 
 		_serviceProvider = services.BuildServiceProvider();

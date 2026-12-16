@@ -38,7 +38,10 @@ batch redelivers the whole batch (up to `ChangeFeed.MaxBatchSize` changes, round
 checkpoint only in a transactional batch with a renewal of that lease, conditioned on the lease ETag the
 writing instance holds.** If another instance has taken the lease, the condition fails and neither write
 applies: the typed save throws `CdcLeadershipSupersededException`, and `ICdcStateStore.SavePositionAsync`
-reports `Contended`. A store instance that does not hold the lease takes it over only after it has itself
+reports `Contended`. Write contention short of a lease takeover is reported as `Contended` by BOTH
+overloads, so a caller holding the provider-typed store reads it rather than having to catch
+`Microsoft.Azure.Cosmos`' own type; the processor advances its in-memory position only on `Advanced`.
+A store instance that does not hold the lease takes it over only after it has itself
 observed the same lease ETag, unchanged, for `LeaseDuration`; no timestamp from another machine is
 compared with its clock.
 

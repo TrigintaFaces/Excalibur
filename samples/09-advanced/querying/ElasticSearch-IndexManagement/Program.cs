@@ -37,7 +37,7 @@ builder.Services.AddElasticsearchServices(builder.Configuration, registry: null)
 
 // Register index management services (IIndexOperationsManager, IIndexTemplateManager,
 // IIndexLifecycleManager, IIndexAliasManager)
-builder.Services.AddElasticsearchIndexManagement(builder.Configuration);
+builder.Services.AddElasticsearchIndexManagement();
 
 var app = builder.Build();
 

@@ -239,7 +239,7 @@ internal sealed class PipelineProfile : IPipelineProfile, IPipelineProfileMatche
 				return snapshot;
 			}
 
-			snapshot = _orderedMiddleware.ToArray();
+			snapshot = [.. _orderedMiddleware];
 			Volatile.Write(ref _orderedMiddlewareSnapshot, snapshot);
 
 			return snapshot;

@@ -47,6 +47,12 @@ namespace Excalibur.Dispatch.Tests.ErrorHandling;
 [Trait("Component", "ErrorHandling")]
 public sealed class RetryExhaustionPropagationShould
 {
+	public RetryExhaustionPropagationShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, NeverInvokedHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, FaultingHandler>();
+	}
+
 	private const string MappedProblemType = "urn:test:mapped-by-the-consumers-mapper";
 	private const string DownstreamProblemType = "urn:test:the-downstreams-own-failure";
 	private const string RecoveredMarker = "recovered-by-the-consumers-typed-handler";

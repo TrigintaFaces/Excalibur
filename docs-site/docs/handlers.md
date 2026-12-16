@@ -379,7 +379,7 @@ different message. This is the same rule ASP.NET Core has for `HttpContext`.
 
 :::note What the accessor costs
 
-On a default host a dispatch publishes nothing. Measured in a Release build under the unit-test host, with
+On a default host a dispatch publishes nothing. Measured in November 2026 in a Release build under the unit-test host, with
 singleton handlers that complete synchronously, a command and a typed query each allocate 0 B per dispatch,
 both on a context the caller supplies and with no context passed. With the accessor registered the same
 dispatches allocate 160 B (on a caller's context) or 184 B (no context passed): one `AsyncLocal` write per dispatch, whose

@@ -4,6 +4,8 @@ import copy
 import importlib.util
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -358,6 +360,30 @@ class LaneMinimumWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = Path(__file__).resolve().parents[2]
+
+    def test_every_integration_shard_preloads_the_shared_sql_pin(self):
+        workflow = (self.root / '.github/workflows/ci.yml').read_text(encoding='utf-8-sig')
+        job = re.split(
+            r'(?m)^  [\w-]+:', workflow.split('\n  integration-tests:', 1)[1], maxsplit=1)[0]
+        before_tests, _ = job.split('- name: Run Integration Tests', 1)
+        step = before_tests.split('- name: Pre-pull container images', 1)[1].split('\n      - ', 1)[0]
+        self.assertNotIn('matrix.shard.name', step)
+        self.assertNotRegex(step, r'(?m)^ *if:')
+        self.assertIn("--filter '${{ matrix.shard.filter }}' --sql-server-image $sqlImages[0]", step)
+
+        # A pin absent from the sources distinguishes the shared input from a literal
+        # discovered by scanning the project. Exercise each distinct matrix filter.
+        pin = 'mcr.microsoft.com/mssql/server:regression-probe'
+        filters = re.findall(r'(?m)^            filter: (\S+\.slnf)\s*$', job)
+        self.assertEqual(len(filters), job.count('          - name: '))
+        self.assertIn('eng/ci/shards/IntegrationTests-Dispatch.slnf', filters)
+        for solution in sorted(set(filters)):
+            with self.subTest(solution=solution):
+                result = subprocess.run(
+                    [sys.executable, 'eng/ci/prepull-test-images.py', '--filter', solution,
+                     '--sql-server-image', pin, '--dry-run'],
+                    cwd=self.root, capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout.split().count(pin), 1)
 
     def check_wrapped_callers(self, workflows):
         count = 0

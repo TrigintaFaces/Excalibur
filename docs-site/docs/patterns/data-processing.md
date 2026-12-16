@@ -16,6 +16,157 @@ description: Batch data processing pipelines with producer-consumer architecture
 
 Excalibur's data processing module provides a producer-consumer pipeline for batch processing database records. It handles orchestration (task tracking, progress, retries), while you supply the data fetching and record handling logic.
 
+## Missing-only backfill
+
+To backfill alongside CDC, enqueue a record type with the persisted `BackfillWindow` returned by
+the [SQL Server cutover coordinator](./cdc.md#run-cdc-alongside-historical-backfill). Existing tasks
+without a window keep their ordinary processing behavior.
+
+The processor implements `IBackfillRecordFetcher<TRecord>` and receives the immutable window on
+every fetch. Select `FromUtc <= sourceDate < CutoffUtc`, newest first, with a stable unique key to
+break equal-date ties. The source query owns this predicate; the framework cannot infer your date column.
+Register an `IBackfillRecordHandler<TRecord>` using `AddBackfillRecordHandler<THandler,TRecord>()`:
+
+- `ExistsAsync(record, token)` returns true only when the target already has durable coverage.
+- `InsertIfMissingAsync(record, token)` atomically returns `Applied` or `AlreadyCovered`.
+- Optionally implement `IBatchBackfillRecordHandler<TRecord>.ExistsBatchAsync(records, token)` to
+  check a batch in one provider call. Return exactly one Boolean per input, in input order, including duplicates.
+
+An existence check is an optimization. CDC can insert or update between that check and the write.
+The final insert must use an atomic provider operation, a unique target identity, and appropriate
+transaction/locking semantics. It must never overwrite a row created by CDC. Retain a durable deletion
+marker when CDC deletes a row so stale backfill cannot recreate it. Treat the marker as existing coverage.
+The framework orders callbacks and checkpoints; the consumer owns these target-write guarantees.
+
+Covered records and `AlreadyCovered` outcomes advance progress. A fully covered page does not end the
+scan. Existence errors, invalid batch responses, cancellation, failed inserts, and unsuccessful dispatched
+commands must fail the attempt before progress passes that record. Replay starts from the last durable
+page boundary, so successful earlier inserts can be seen again. Translate a failed dispatch result into
+an exception; a returned result is not automatically interpreted by the framework.
+
+Use the SQL schema migration shipped with `Excalibur.Data.DataProcessing` before upgrading the task
+queue readers. Window metadata persists with the task and is reread when it is claimed. A backfill task
+cannot silently fall back to a processor that only implements the ordinary processing contract. Reusing
+the operation ID and record type while the task is present is idempotent; after a completed task is removed,
+reenqueue can scan again, so target coverage must remain durable. See `samples/10-aot/CdcBackfillCutover`
+for the SQL/provider and native execution example.
+
+### Reusable SQL Server target helper
+
+`Excalibur.Data.SqlServer` provides `SqlServerBackfillStore<TRecord>` for consumers whose live rows
+and tombstones share one target table. It implements the SQL coverage and atomic write operations;
+your handler supplies explicit column mappings and adapts the result to the processing contract.
+There is no reflection-based mapping or dependency from the provider package on DataProcessing.
+The helper requires SQL Server 2016 or later for its startup catalog checks.
+
+Create the target schema explicitly. Every identity component, including tenant identity, belongs
+in one unfiltered unique key. The tombstone flag is outside that key:
+
+```sql
+CREATE TABLE dbo.CustomerImportTarget
+(
+    TenantId uniqueidentifier NOT NULL,
+    Id bigint NOT NULL,
+    Name nvarchar(200) NULL,
+    IsDeleted bit NOT NULL,
+    CONSTRAINT PK_CustomerImportTarget PRIMARY KEY (TenantId, Id)
+);
+```
+
+Prepare the helper before starting workers. `CreateAsync` validates the table and index metadata,
+then freezes the SQL/mapping configuration. Keep the schema compatible for the lifetime of that
+instance; recreate it after a schema migration. The factory transfers ownership of a fresh, closed
+connection to each operation.
+
+```csharp
+using Excalibur.Data.SqlServer;
+using Excalibur.Dispatch;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using System.Data;
+
+public static class ImportRegistration
+{
+    public static async Task RegisterAsync(IServiceCollection services, string connectionString, CancellationToken cancellationToken)
+    {
+        var target = await SqlServerBackfillStore<CustomerImport>.CreateAsync(
+            () => new SqlConnection(connectionString),
+            new SqlServerBackfillOptions<CustomerImport>(
+                schemaName: "dbo",
+                tableName: "CustomerImportTarget",
+                tombstoneColumnName: "IsDeleted",
+                keyColumns:
+                [
+                    new("TenantId", SqlDbType.UniqueIdentifier, row => row.TenantId),
+                    new("Id", SqlDbType.BigInt, row => row.Id),
+                ],
+                valueColumns:
+                [
+                    new("Name", SqlDbType.NVarChar, row => row.Name, size: 200),
+                ]),
+            cancellationToken);
+
+        services.AddSingleton(target);
+        services.AddBackfillRecordHandler<CustomerBackfillHandler, CustomerImport>();
+    }
+}
+```
+
+The adapter retains consumer control over which destination determines coverage:
+
+```csharp
+using Excalibur.Data.DataProcessing;
+using Excalibur.Data.SqlServer;
+
+public sealed record CustomerImport(Guid TenantId, long Id, string? Name);
+
+public sealed class CustomerBackfillHandler(SqlServerBackfillStore<CustomerImport> target)
+    : IBatchBackfillRecordHandler<CustomerImport>
+{
+    public Task<bool> ExistsAsync(CustomerImport row, CancellationToken token) =>
+        target.ExistsAsync(row, token);
+
+    public Task<IReadOnlyList<bool>> ExistsBatchAsync(
+        IReadOnlyList<CustomerImport> rows, CancellationToken token) =>
+        target.ExistsBatchAsync(rows, token);
+
+    public async Task<BackfillInsertResult> InsertIfMissingAsync(
+        CustomerImport row, CancellationToken token) =>
+        await target.TryInsertIfMissingAsync(row, token).ConfigureAwait(false)
+            ? BackfillInsertResult.Applied
+            : BackfillInsertResult.AlreadyCovered;
+}
+```
+
+`ExistsBatchAsync` preserves input order and duplicates, splitting large batches within the SQL
+parameter budget. Both live rows and tombstones return true. Equality is the target index's SQL
+equality, including its collation and trailing-space rules; it is not a .NET string comparer.
+Use a schema identity appropriate to your tenants, such as the GUID tenant key above. Key mappings
+support exact CLR values for GUID, Boolean, byte, Int16, Int32, Int64, bounded Unicode strings, and
+bounded binary keys. Null keys, unsupported conversions, and values exceeding their configured
+length are rejected before SQL, so parameter binding cannot silently change an identity.
+
+For an ordered CDC delete, call `await target.MarkDeletedAsync(keyRecord, token)`. It updates an
+existing row's flag or inserts a key-only tombstone if the row is absent. Other payload columns must
+therefore be nullable, defaulted, or database-generated. The helper retains existing payload values;
+payload erasure is a separate application decision. Keep tombstones until historical records and
+retries can no longer arrive. Physical deletion reopens the possibility of resurrection.
+
+Every write owns a local transaction and returns success only after commit. Ambient transactions
+are rejected. Exceptions, deadlocks, and cancellation propagate; cancellation around commit can
+leave the outcome unknown. Retrying a missing-only insert is safe. CDC updates and deletes still
+need per-key source ordering, including completion or reconciliation of an uncertain delete before
+a later update advances. The helper does not order CDC events or provide a general upsert API.
+
+Startup validation rejects enabled DML triggers and unique indexes with `IGNORE_DUP_KEY`, because
+either can suppress or undo a requested write while reporting SQL success. It also requires the
+complete non-null unique identity, a non-null `bit` tombstone, compatible column types, and a valid
+key-only tombstone insert. Treat a startup rejection as a schema/configuration mismatch; it is not
+an indication that the row already exists.
+
+See `samples/09-advanced/cdc/SqlServerBackfill` for a standalone consumer and
+`samples/10-aot/CdcBackfillCutover` for the real-provider and native acceptance scenarios.
+
 
 
 ## Regular and bulk projection waits

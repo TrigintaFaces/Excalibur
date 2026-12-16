@@ -81,6 +81,21 @@ internal sealed class InMemoryFencingTokenProvider : IFencingTokenIssuer
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(resourceId);
 		cancellationToken.ThrowIfCancellationRequested();
+
+		if (floor <= 0)
+		{
+			// A NON-POSITIVE FLOOR CREATES NOTHING. The add value of AddOrUpdate is the floor itself, so
+			// this used to INSERT an entry at zero for a resource no token had ever been issued for -- and
+			// a zero entry is read back as a real mark of zero, which makes the high-water check
+			// "token >= 0" and admits every non-negative token a superseded leader presents.
+			//
+			// A fencing token is strictly positive, so the caller's requirement is already satisfied with
+			// no counter at all: every token this provider can ever issue is above a floor of zero or
+			// less. True is therefore the honest answer, and it is also what this method already returned.
+			// Every sibling provider is a no-op here; this was the only one that wrote.
+			return ValueTask.FromResult(true);
+		}
+
 		_ = _tokens.AddOrUpdate(resourceId, floor, (_, current) => Math.Max(current, floor));
 		return ValueTask.FromResult(true);
 	}
@@ -92,8 +107,14 @@ internal sealed class InMemoryFencingTokenProvider : IFencingTokenIssuer
 		cancellationToken.ThrowIfCancellationRequested();
 
 		// No counter entry -> no token ever issued -> no active leader (idiomatic "no value" signal).
-		long? current = _tokens.TryGetValue(resourceId, out var value) ? value : null;
-		return ValueTask.FromResult(current);
+		//
+		// A non-positive value is normalised to the same signal rather than returned. A fencing token is
+		// strictly positive, so zero is not a token that was issued -- it can only be a counter that
+		// exists without having been advanced. The write side above no longer creates one, and this is the
+		// read-side half of the same rule: every sibling provider normalises here, and fixing only one
+		// half would leave a zero arriving by any other route readable as a real mark.
+		return ValueTask.FromResult(
+			_tokens.TryGetValue(resourceId, out var value) && value > 0 ? value : (long?)null);
 	}
 
 	/// <inheritdoc />
@@ -104,7 +125,12 @@ internal sealed class InMemoryFencingTokenProvider : IFencingTokenIssuer
 
 		// Fail-closed high-water-mark check: with no issued token nothing is valid; otherwise accept only
 		// tokens at or above the current value, rejecting a stale leader's lower token.
-		var current = _tokens.TryGetValue(resourceId, out var value) ? value : (long?)null;
+		//
+		// The same non-positive normalisation as the read above, and it is what makes this check actually
+		// fail closed. Taking a raw zero as the current value reduced the comparison to "token >= 0",
+		// which is true for every non-negative token -- the comment above was correct about the intent and
+		// the code admitted everything.
+		var current = _tokens.TryGetValue(resourceId, out var value) && value > 0 ? value : (long?)null;
 		return ValueTask.FromResult(current.HasValue && token >= current.Value);
 	}
 }

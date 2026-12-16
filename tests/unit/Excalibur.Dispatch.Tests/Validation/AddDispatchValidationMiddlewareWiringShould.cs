@@ -32,6 +32,11 @@ namespace Excalibur.Dispatch.Tests.Validation;
 [Trait("Component", "Validation")]
 public sealed class AddDispatchValidationMiddlewareWiringShould
 {
+	public AddDispatchValidationMiddlewareWiringShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<RequiredFieldCommand, RequiredFieldCommandHandler>();
+	}
+
 	[Fact]
 	public async Task RejectAnInvalidMessage_WhenValidationRegisteredViaTheBareAddForm_AndComposedThroughAddDispatchConfigure()
 	{

@@ -144,7 +144,7 @@ public sealed class PubSubTransportReceiverShould : IAsyncDisposable
 	[InlineData("requeue", true)]
 	public async Task RejectInvalidAckIdWithoutNativeIo(string action, bool malformed)
 	{
-		var message = new TransportReceivedMessage { Id = "invalid-ack" };
+		var message = new TransportReceivedMessage { DeliveryId = "invalid-ack" };
 		if (malformed) message.ProviderData["pubsub.ack_id"] = 123;
 
 		var thrown = await Should.ThrowAsync<TransportSettlementException>(() => Settle(message, action, CancellationToken.None));
@@ -215,7 +215,7 @@ public sealed class PubSubTransportReceiverShould : IAsyncDisposable
 
 	private static TransportReceivedMessage Message() => new()
 	{
-		Id = "pubsub-msg",
+		DeliveryId = "pubsub-msg",
 		ProviderData = new Dictionary<string, object> { ["pubsub.ack_id"] = "ack-id-1" },
 	};
 }

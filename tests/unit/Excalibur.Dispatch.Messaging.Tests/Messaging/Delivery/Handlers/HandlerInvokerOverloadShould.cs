@@ -18,6 +18,19 @@ public sealed class HandlerInvokerOverloadShould : IDisposable
     {
         HandlerInvoker.ClearCache();
         HandlerInvokerRegistry.ClearCache();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<FirstEvent, PublicEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<SecondEvent, PublicEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<FirstEvent, ExplicitEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<SecondEvent, ExplicitEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<BaseEvent, InheritedEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterActionHandler<IdAction, TypedActions, Guid>();
+        PrecompiledDirectDispatchRegistry.RegisterActionHandler<TextAction, TypedActions, string>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<BaseEvent, SpecificEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<DerivedEvent, SpecificEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<ILeftEvent, AmbiguousEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<IRightEvent, AmbiguousEvents>();
+        HandlerInvokerRegistry.RegisterInvoker<DuckOverloads, BaseEvent, string>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+        HandlerInvokerRegistry.RegisterInvoker<DuckOverloads, DerivedEvent, string>(static (h, m, _, ct) => h.HandleAsync(m, ct));
     }
 
     public void Dispose()
@@ -80,6 +93,8 @@ public sealed class HandlerInvokerOverloadShould : IDisposable
         handler.NarrowCount.ShouldBe(1);
         handler.BroadCount.ShouldBe(0);
         HandlerInvoker.ClearCache();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<BaseEvent, SpecificEvents>();
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<DerivedEvent, SpecificEvents>();
         HandlerInvoker.PreWarmGeneratedInvokerCache([new HandlerRegistryEntry(typeof(DerivedEvent), typeof(SpecificEvents), false)]);
         await _invoker.InvokeAsync(handler, new DerivedEvent(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
         handler.NarrowCount.ShouldBe(2);
@@ -92,24 +107,34 @@ public sealed class HandlerInvokerOverloadShould : IDisposable
         var handler = new AmbiguousEvents();
         var error = await Should.ThrowAsync<InvalidOperationException>(() =>
             _invoker.InvokeAsync(handler, new CombinedEvent(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
-        error.Message.ShouldContain("Ambiguous HandleAsync contracts");
+        error.Message.ShouldContain("Ambiguous invocation registrations");
         handler.Calls.ShouldBe(0);
     }
 
     [Fact]
-    public async Task CollapseContractsSharingOneImplementation()
+    public async Task RequireExplicitChoiceForDistinctContractsSharingOneImplementation()
     {
+        PrecompiledDirectDispatchRegistry.RegisterActionHandler<ActionEvent, SharedContractHandler>();
+        var error = Should.Throw<InvalidOperationException>(() =>
+            PrecompiledDirectDispatchRegistry.RegisterEventHandler<ActionEvent, SharedContractHandler>());
+        error.Message.ShouldContain("Conflicting generated invocation contracts");
+        error.Message.ShouldContain(nameof(IActionHandler<ActionEvent>));
+        error.Message.ShouldContain(nameof(IEventHandler<ActionEvent>));
+        HandlerInvokerRegistry.RegisterInvoker<SharedContractHandler, ActionEvent>(static (h, m, c, ct) => h.HandleAsync(m, c, ct));
+        // A manual choice supersedes generated descriptors, including later module registration.
+        PrecompiledDirectDispatchRegistry.RegisterEventHandler<ActionEvent, SharedContractHandler>();
         var handler = new SharedContractHandler();
         await _invoker.InvokeAsync(handler, new ActionEvent(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
         handler.Calls.ShouldBe(1);
     }
 
     [Fact]
-    public async Task RefuseDistinctResponseContractsWithoutGuessing()
+    public void RefuseDistinctResponseContractsWithoutGuessing()
     {
         var handler = new AmbiguousActions<object>();
-        await Should.ThrowAsync<InvalidOperationException>(() =>
-            _invoker.InvokeAsync(handler, new CombinedAction(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
+        PrecompiledDirectDispatchRegistry.RegisterActionHandler<CombinedAction, AmbiguousActions<object>, Guid>();
+        Should.Throw<InvalidOperationException>(() =>
+            PrecompiledDirectDispatchRegistry.RegisterActionHandler<CombinedAction, AmbiguousActions<object>, string>());
         handler.Calls.ShouldBe(0);
     }
 

@@ -323,9 +323,9 @@ internal sealed class CoordinatedDeclaredStepsSaga(DeclaredStepsState state, IDi
 
 	protected override void DeclareSteps(SagaStepDeclarations steps)
 	{
-		steps.Add("One", _ => StepAsync("One"), _ => UndoAsync("One"), TimeSpan.Zero);
-		steps.Add("Two", _ => StepAsync("Two"), _ => UndoAsync("Two"), TimeSpan.Zero);
-		steps.Add("Three", _ => StepAsync("Three"), null, TimeSpan.Zero);
+		steps.Add("One", _ => StepAsync("One"), _ => UndoAsync("One"), TimeSpan.Zero, SagaStepFailureEffect.Unknown);
+		steps.Add("Two", _ => StepAsync("Two"), _ => UndoAsync("Two"), TimeSpan.Zero, SagaStepFailureEffect.Unknown);
+		steps.Add("Three", _ => StepAsync("Three"), null, TimeSpan.Zero, SagaStepFailureEffect.Unknown);
 	}
 
 	private async Task StepAsync(string name)
@@ -382,11 +382,11 @@ internal sealed class DeclaredStepsSaga(DeclaredStepsState state, List<string> l
 
 	protected override void DeclareSteps(SagaStepDeclarations steps)
 	{
-		steps.Add("One", _ => StepAsync("One"), _ => UndoAsync("One"), TimeSpan.Zero);
-		steps.Add("Two", _ => StepAsync("Two"), _ => UndoAsync("Two"), TimeSpan.Zero);
+		steps.Add("One", _ => StepAsync("One"), _ => UndoAsync("One"), TimeSpan.Zero, SagaStepFailureEffect.Unknown);
+		steps.Add("Two", _ => StepAsync("Two"), _ => UndoAsync("Two"), TimeSpan.Zero, SagaStepFailureEffect.Unknown);
 		if (!StopAfterTwo)
 		{
-			steps.Add("Three", _ => StepAsync("Three"), null, TimeSpan.Zero);
+			steps.Add("Three", _ => StepAsync("Three"), null, TimeSpan.Zero, SagaStepFailureEffect.Unknown);
 		}
 	}
 

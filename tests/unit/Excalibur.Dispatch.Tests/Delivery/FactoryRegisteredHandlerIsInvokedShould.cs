@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch.Configuration;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -27,6 +28,12 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 /// </remarks>
 public sealed class FactoryRegisteredHandlerIsInvokedShould
 {
+	public FactoryRegisteredHandlerIsInvokedShould()
+	{
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, RecordingHandler>();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ProbeAction, IActionHandler<ProbeAction>>();
+	}
+
 	private sealed record ProbeAction(string Value) : IDispatchAction;
 
 	private sealed record ProbeEvent(string Value) : IDispatchEvent;

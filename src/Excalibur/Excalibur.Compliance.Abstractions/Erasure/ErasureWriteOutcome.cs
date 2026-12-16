@@ -92,6 +92,29 @@ public enum ErasureWriteOutcome
 	SealLost = 5,
 
 	/// <summary>
+	/// The request exists but has left the executable run, and nobody holds its claim, so nothing was
+	/// written and no successor will finish it.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>Stand down silently, and expect no successor.</b> That second half is what separates this from
+	/// <see cref="ClaimLost"/>, and it is the whole reason this member exists. A legal hold or a
+	/// cancellation recorded mid-run takes the request out of the run deliberately and releases custody as
+	/// it does so, so the executor that was working the run finds neither a legal status nor its own
+	/// claim. Reporting that as <see cref="ClaimLost"/> tells an operator another instance has the request
+	/// in hand when none does, which converts a request parked until a human releases the hold into one
+	/// that looks like it is being handled.
+	/// </para>
+	/// <para>
+	/// <b>Not an anomaly, and not a caller error.</b> The sequence is legal and the caller did nothing
+	/// wrong, so there is nothing to report as a defect — unlike <see cref="NotFound"/>, where the row
+	/// vanished under a live claim, and unlike <see cref="StatusRefused"/>, which says the caller still
+	/// holds the claim and asked for a transition its own state machine should not have requested.
+	/// </para>
+	/// </remarks>
+	NoLongerInRun = 7,
+
+	/// <summary>
 	/// A mint intent for the data subject is neither confirmed nor abandoned, so the completion was not
 	/// recorded and the seal was not released.
 	/// </summary>

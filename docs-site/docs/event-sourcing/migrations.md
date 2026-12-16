@@ -543,6 +543,54 @@ a history row with no recorded checksum (written before this comparison existed)
 migration whose script is no longer in the migration assembly (moved, renamed, or split out). Both are
 logged so they are visible; neither blocks a run.
 
+## Verifying the Schema at Startup
+
+Automatic migration is opt-in, so a deployment that applies DDL by hand gets neither migration nor
+verification. Nothing then checks that the tables carry the columns the stores' statements bind, and the
+application starts, reports healthy and serves traffic against whatever schema is there. A health check
+cannot close that window — the host is already serving by the time the first probe returns.
+
+Three opt-in checks run once at host startup and refuse the start instead:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services
+    .AddEventStoreSchemaValidation()      // the event-store table
+    .AddSnapshotStoreSchemaValidation()   // the snapshot table
+    .AddOutboxSchemaValidation();         // the outbox message table
+```
+
+Each takes one catalog query when the host starts and adds nothing to any append, load, save or message.
+Call none of them and nothing changes: no round trip is taken, which is the right choice if you provision
+schema out of band or run against a read-only replica.
+
+| what the catalog says | what the host does |
+|---|---|
+| the table carries every column the statements bind | starts |
+| the table exists and a column is missing | **does not start** — throws, naming the store, the table, every missing column and the script that declares them |
+| the table is absent, or the catalog cannot be read | starts, and logs one error naming the table, the cause and the script |
+
+Only a definite answer refuses. An absent table is reported rather than refused because no store creates
+its own table: a table that a later startup step creates — a migrator hosted service registered after the
+check — cannot be told apart from one that was never provisioned. An unreachable database says nothing
+about the schema either way. The logged cause is the exception's type and message, never a connection
+string.
+
+**What is checked, and what is not.** The table's presence, and the presence of every column the provider's
+statements bind. Not column widths, not nullability, not collations, not indexes. A missing column is
+reportable as a remedy you can act on — apply the script, or add the column as it declares it — and the
+others are not.
+
+**Which providers answer.** SQL Server and PostgreSQL, for all three stores. Other providers answer that
+they cannot verify their own schema, and the check skips them rather than claiming a success on their
+behalf: a document store has no column catalog to read, and the SQLite provider's table initializer
+reconciles an existing table when the host starts, which fixes the drift rather than refusing to run. If
+you supply your own store, or a decorator, forward `GetService` — a decorator that does not will hide the
+capability of the store beneath it.
+
 ## Best Practices
 
 ### 1. Version Control Migrations

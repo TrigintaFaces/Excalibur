@@ -29,8 +29,20 @@
     <!-- Substitutes the provider inbox store so the deduplication arm exercises the metapackage's
          WIRING without a database. The store is provider infrastructure; the wiring is the subject. -->
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Inbox.InMemory\Excalibur.Inbox.InMemory.csproj" />
+    <!-- Same substitution, same reason, for the outbox: the delivery arm stages a real message and waits
+         for it to be published, which exercises the metapackage's wiring without a database. -->
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Outbox.InMemory\Excalibur.Outbox.InMemory.csproj" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Shared\Tests.Shared\Tests.Shared.csproj" />
+
+    <!-- The handler-invoker generator, as an ANALYZER. Without it this assembly gets no generated
+         invokers at all, and any arm that dispatches to a handler declared here fails at run time with
+         "No compiled invoker registered for handler ...". A metapackage ProjectReference does not carry
+         the generator in: a source generator only flows to a consuming project when the reference is
+         marked OutputItemType="Analyzer", which is how every other test assembly with handler fixtures
+         declares it. ReferenceOutputAssembly="false" because nothing here calls into the generator. -->
+    <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.SourceGenerators\Excalibur.Dispatch.SourceGenerators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

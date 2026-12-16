@@ -244,7 +244,13 @@ internal static class PositionedProjectionWriter<TProjection>
 			// Throwing is how the caller is told, and it is not a panic -- the async host catches it,
 			// declines to advance the checkpoint, and the batch is redelivered, which is precisely the
 			// retry this needs. A refusal the store is AHEAD of is settled and returns normally.
-			throw new InvalidOperationException(
+			//
+			// TYPED, and the type is the whole point. This used to be a bare InvalidOperationException
+			// landing in a catch-all that could not distinguish routine contention between two hosts
+			// from a projection that is actually broken, so the host logged it at ERROR with a stack
+			// trace and counted it against projection health. The condition is unchanged; what changed
+			// is that the caller can now tell which of the two it is holding.
+			throw new ProjectionContentionException(
 				$"The projection store refused to advance projection '{id}' of type "
 				+ $"'{typeof(TProjection).Name}' to position "
 				+ $"{position.ToString(CultureInfo.InvariantCulture)}, and reports it is still at "

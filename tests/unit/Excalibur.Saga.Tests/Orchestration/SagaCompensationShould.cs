@@ -229,8 +229,89 @@ public sealed class SagaCompensationShould : UnitTestBase
 			+ "direction derivation cannot provide and an operator needs.");
 	}
 
-	private CompensatingSaga NewSaga(string? failUndoOf = null) =>
-		new(new CompensatingSagaState { SagaId = Guid.NewGuid() }, _dispatcher, _logger, failUndoOf);
+	/// <summary>
+	/// A failed undo must be reportable to the consumer as data, not only as the text of an aggregate.
+	/// </summary>
+	/// <returns>The arm.</returns>
+	[Fact]
+	public async Task ReportEachFailedUndoToTheHandler_WithItsStepNameAndCause()
+	{
+		var saga = NewSaga(failUndoOf: "ChargeCard");
+
+		await saga.ReserveStockAsync(CancellationToken.None);
+		await saga.ChargeCardAsync(CancellationToken.None);
+
+		_ = await Should.ThrowAsync<AggregateException>(() => saga.RunCompensationAsync(CancellationToken.None));
+
+		saga.Reported.ShouldBe(
+			["ChargeCard: the undo of 'ChargeCard' failed"],
+			"a consumer that must alert or quarantine an undo which will not succeed needs the step name "
+			+ "and the cause as values; re-deriving them from an aggregate's message is not a contract.");
+		saga.Reported.Count.ShouldBe(1, "only the undo that failed is reported, not the one that succeeded");
+	}
+
+	/// <summary>
+	/// A hook that throws must not displace the undo failure it was told about.
+	/// </summary>
+	/// <returns>The arm.</returns>
+	[Fact]
+	public async Task StillReportTheUndoFailure_WhenTheHandlerHookItselfThrows()
+	{
+		var saga = NewSaga(failUndoOf: "ChargeCard", failTheHook: true);
+
+		await saga.ReserveStockAsync(CancellationToken.None);
+		await saga.ChargeCardAsync(CancellationToken.None);
+
+		var aggregate = await Should.ThrowAsync<AggregateException>(
+			() => saga.RunCompensationAsync(CancellationToken.None));
+
+		aggregate.InnerExceptions.Count.ShouldBe(2, "the action's failure and the hook's are both reported");
+		aggregate.InnerExceptions.ShouldContain(e => e is NotSupportedException);
+		saga.Undone.ShouldBe(["ReserveStock"], "a throwing hook must not abandon the remaining undos");
+		saga.State.PendingCompensations.ShouldBe(["ChargeCard"], "the obligation stays owed either way");
+	}
+
+	/// <summary>
+	/// The completion guard must hold from INSIDE the pass, which is the one place it is blind by default.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// A pass empties the state's obligation log and keeps the truth in a local until its <c>finally</c>.
+	/// So a guard that reads only the state sees a saga owing nothing, at the exact moment a consumer is
+	/// most likely to conclude "this undo will never succeed, close the saga" — and the completion is then
+	/// persisted alongside the obligations the <c>finally</c> restores. A completed saga is never loaded
+	/// again, so that discharges the obligation in silence: the committed work stays and no undo ever runs.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant: delete the <c>_compensationPassInFlight</c> clause from
+	/// <c>ThrowIfNotCompletable</c>. This arm fails and every other arm in the class stays green, because
+	/// the state-reading clauses are correct everywhere except inside the window.
+	/// </para>
+	/// </remarks>
+	/// <returns>The arm.</returns>
+	[Fact]
+	public async Task RefuseCompletionFromInsideACompensationPass_WhereTheStateDoesNotYetSayWhatIsOwed()
+	{
+		var saga = NewSaga(failUndoOf: "ChargeCard", completeInsideTheHook: true);
+
+		await saga.ReserveStockAsync(CancellationToken.None);
+		await saga.ChargeCardAsync(CancellationToken.None);
+
+		var aggregate = await Should.ThrowAsync<AggregateException>(
+			() => saga.RunCompensationAsync(CancellationToken.None));
+
+		aggregate.InnerExceptions.ShouldContain(
+			e => e is InvalidOperationException && e.Message.Contains("inside a compensation pass"),
+			"completing from inside the pass must be refused, and the refusal reported");
+		saga.State.Completed.ShouldBeFalse(
+			"the saga still owes an undo; a completed saga is never loaded again, so this would strand it");
+		saga.State.PendingCompensations.ShouldBe(["ChargeCard"], "the obligation survives the attempt");
+	}
+
+	private CompensatingSaga NewSaga(
+		string? failUndoOf = null, bool failTheHook = false, bool completeInsideTheHook = false) =>
+		new(new CompensatingSagaState { SagaId = Guid.NewGuid() }, _dispatcher, _logger, failUndoOf, failTheHook,
+			completeInsideTheHook);
 
 	/// <summary>State for the test saga.</summary>
 	/// <summary>
@@ -344,6 +425,8 @@ public sealed class SagaCompensationShould : UnitTestBase
 	private sealed class CompensatingSaga : SagaBase<CompensatingSagaState>
 	{
 		private readonly List<string> _undone = [];
+		private readonly bool _failTheHook;
+		private readonly bool _completeInsideTheHook;
 
 		/// <summary>Initializes a new instance of the <see cref="CompensatingSaga"/> class.</summary>
 		/// <param name="state">The saga state.</param>
@@ -354,9 +437,13 @@ public sealed class SagaCompensationShould : UnitTestBase
 			CompensatingSagaState state,
 			IDispatcher dispatcher,
 			ILogger logger,
-			string? failUndoOf = null)
+			string? failUndoOf = null,
+			bool failTheHook = false,
+			bool completeInsideTheHook = false)
 			: base(state, dispatcher, logger)
 		{
+			_failTheHook = failTheHook;
+			_completeInsideTheHook = completeInsideTheHook;
 			// Declared in the constructor, so a reloaded instance has them without deserializing a
 			// delegate or resolving a method by name at runtime.
 			RegisterCompensation("ReserveStock", _ => Undo("ReserveStock", failUndoOf));
@@ -365,6 +452,28 @@ public sealed class SagaCompensationShould : UnitTestBase
 
 		/// <summary>Gets the steps undone, in the order they were undone.</summary>
 		public IReadOnlyList<string> Undone => _undone;
+
+		/// <summary>Gets the step names the compensation-failure hook was told about, in order.</summary>
+		public List<string> Reported { get; } = [];
+
+		/// <inheritdoc />
+		protected override Task OnCompensationFailedAsync(
+			string stepName, Exception error, CancellationToken cancellationToken)
+		{
+			Reported.Add($"{stepName}: {error.Message}");
+
+			// The thing a consumer is most tempted to do here, and the thing the guard must refuse: the
+			// state's obligation log is empty for the duration of the pass, so without the in-flight
+			// clause this would succeed and strand the undo.
+			if (_completeInsideTheHook)
+			{
+				MarkCompleted();
+			}
+
+			return _failTheHook
+				? Task.FromException(new NotSupportedException("the hook itself failed"))
+				: Task.CompletedTask;
+		}
 
 		/// <inheritdoc />
 		public override bool HandlesEvent(object eventMessage) => true;

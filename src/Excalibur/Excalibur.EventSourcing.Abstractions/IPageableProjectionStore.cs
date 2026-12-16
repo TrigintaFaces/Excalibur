@@ -25,10 +25,12 @@ namespace Excalibur.EventSourcing;
 /// (<see cref="IServiceProvider.GetService(System.Type)"/>), which the extension method above already does.
 /// </para>
 /// <para>
-/// The default implementation falls back to <see cref="IProjectionStore{TProjection}.QueryAsync"/>
-/// plus <see cref="IProjectionStore{TProjection}.CountAsync"/> for two-roundtrip pagination.
-/// Provider-specific implementations (SQL Server, MongoDB, CosmosDB, DynamoDB, InMemory) override
-/// this with single-roundtrip native queries (e.g., SQL OFFSET/FETCH, MongoDB skip/limit).
+/// This capability is OPTIONAL and is detected at run time, so do not assume a particular store
+/// provides it. A store that implements this interface pages in a single roundtrip using its
+/// backend's own facility (SQL <c>OFFSET</c>/<c>FETCH</c>, MongoDB <c>skip</c>/<c>limit</c>);
+/// a store that does not falls back to <see cref="IProjectionStore{TProjection}.QueryAsync"/>
+/// plus <see cref="IProjectionStore{TProjection}.CountAsync"/>, which is two roundtrips and
+/// correct either way. The extension method above makes that choice for you.
 /// </para>
 /// </remarks>
 /// <typeparam name="TProjection">The projection type. Must be a reference type.</typeparam>

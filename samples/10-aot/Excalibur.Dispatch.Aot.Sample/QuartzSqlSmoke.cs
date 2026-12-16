@@ -35,7 +35,10 @@ internal static class QuartzSqlSmoke
 					MaxAttempts int NOT NULL,
 					CompletedCount bigint NOT NULL DEFAULT 0,
 					FetchCursor nvarchar(512) NULL,
-					ProcessedCursor nvarchar(512) NULL);
+					ProcessedCursor nvarchar(512) NULL,
+					BackfillOperationId uniqueidentifier NULL,
+					BackfillCutoffUtc datetimeoffset NULL,
+					BackfillFromUtc datetimeoffset NULL);
 				""";
 			_ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
 		}

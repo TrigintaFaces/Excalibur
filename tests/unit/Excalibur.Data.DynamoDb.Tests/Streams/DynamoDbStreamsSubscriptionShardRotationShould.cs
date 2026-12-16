@@ -160,6 +160,41 @@ public sealed class DynamoDbStreamsSubscriptionShardRotationShould
 	}
 
 	/// <summary>
+	/// SAFETY. A consumer who configures nothing reads each shard from the start of its retained history,
+	/// so a record written before the subscription existed is still delivered.
+	/// </summary>
+	/// <remarks>
+	/// Drives the SHIPPED <see cref="ChangeFeedOptions.Default"/>, not a fake, because the defect this
+	/// detects lives in the default itself: a default of <c>LATEST</c> drops everything written while
+	/// nothing was listening, and a stream cannot be rewound to find it afterwards. RED-detects
+	/// <see cref="ChangeFeedOptions.Position"/> reverting to <see cref="ChangeFeedPosition.Now"/>.
+	/// Verified by setting that initializer back to <c>Now</c> and observing this arm fail on LATEST.
+	/// </remarks>
+	[Fact]
+	public async Task OpenTheFirstShardAtTrimHorizon_OnTheShippedDefaultOptions()
+	{
+		var harness = new Harness { RealOptions = ChangeFeedOptions.Default };
+		harness.AddShard(FirstShardId);
+		harness.Enqueue(FirstShardId, "written-before-the-subscription");
+
+		await using var subscription = harness.BuildSubscription();
+		await subscription.StartAsync(CancellationToken.None);
+
+		using var cts = new CancellationTokenSource();
+		await using var enumerator = subscription.ReadChangesAsync(cts.Token).GetAsyncEnumerator(cts.Token);
+
+		(await MoveNextAsync(enumerator)).ShouldBeTrue(
+			"a record written before the subscription started must be delivered on the default options.");
+		enumerator.Current.DocumentId.ShouldBe("written-before-the-subscription");
+
+		harness.IteratorRequests.Single(r => r.ShardId == FirstShardId).ShardIteratorType.ShouldBe(
+			ShardIteratorType.TRIM_HORIZON,
+			"the shipped default start position must read the shard from its start, not from LATEST.");
+
+		await cts.CancelAsync();
+	}
+
+	/// <summary>
 	/// SAFETY. A shard that appears AFTER the subscription began is opened at the start of its retained
 	/// history, not at LATEST — even when the consumer asked to start from now.
 	/// </summary>
@@ -172,7 +207,7 @@ public sealed class DynamoDbStreamsSubscriptionShardRotationShould
 	[Fact]
 	public async Task OpenALaterDiscoveredShardAtTrimHorizon_EvenWhenStartingFromNow()
 	{
-		var harness = new Harness { StartPosition = ChangeFeedStartPosition.Now };
+		var harness = new Harness { Position = ChangeFeedPosition.Now };
 		harness.AddShard(FirstShardId);
 		harness.Enqueue(FirstShardId, "first");
 
@@ -406,7 +441,7 @@ public sealed class DynamoDbStreamsSubscriptionShardRotationShould
 
 		public StreamStatus StreamStatus { get; init; } = StreamStatus.ENABLED;
 
-		public ChangeFeedStartPosition StartPosition { get; init; } = ChangeFeedStartPosition.Beginning;
+		public ChangeFeedPosition Position { get; init; } = ChangeFeedPosition.Beginning;
 
 		public void AddShard(string shardId, bool onSecondPage = false)
 		{
@@ -446,12 +481,27 @@ public sealed class DynamoDbStreamsSubscriptionShardRotationShould
 			}
 		}
 
+		/// <summary>
+		/// Set to drive the subscription with a REAL options instance instead of a fake, so an arm can
+		/// observe what the shipped defaults actually do rather than what the fake was told to say.
+		/// </summary>
+		public IChangeFeedOptions? RealOptions { get; init; }
+
 		public DynamoDbStreamsSubscription<Doc> BuildSubscription()
 		{
-			var options = A.Fake<IChangeFeedOptions>();
-			A.CallTo(() => options.PollingInterval).Returns(TimeSpan.FromMilliseconds(1));
-			A.CallTo(() => options.MaxBatchSize).Returns(100);
-			A.CallTo(() => options.StartPosition).Returns(StartPosition);
+			IChangeFeedOptions options;
+			if (RealOptions is not null)
+			{
+				options = RealOptions;
+			}
+			else
+			{
+				var fake = A.Fake<IChangeFeedOptions>();
+				A.CallTo(() => fake.PollingInterval).Returns(TimeSpan.FromMilliseconds(1));
+				A.CallTo(() => fake.MaxBatchSize).Returns(100);
+				A.CallTo(() => fake.Position).Returns(Position);
+				options = fake;
+			}
 
 			return new DynamoDbStreamsSubscription<Doc>(
 				Client, Streams, TableName, "pk", "sk", options, NullLogger.Instance);

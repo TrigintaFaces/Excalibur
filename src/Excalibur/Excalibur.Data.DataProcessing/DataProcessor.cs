@@ -18,7 +18,7 @@ namespace Excalibur.Data.DataProcessing;
 /// last durable page boundary and may repeat effects within that page. Handlers must be idempotent.
 /// Fetchers and handlers must observe cancellation for shutdown to complete promptly.
 /// </remarks>
-public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFetcher<TRecord>
+public abstract partial class DataProcessor<TRecord> : IBackfillDataProcessor, IRecordFetcher<TRecord>
 {
     private readonly struct PagedRecord
     {
@@ -71,6 +71,22 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
     /// <inheritdoc />
     public virtual Task<long> RunAsync(long completedCount, string? processedCursor,
         UpdateCompletedCount updateCompletedCount, CancellationToken cancellationToken)
+        => StartRun(null, completedCount, processedCursor, updateCompletedCount, cancellationToken);
+
+    /// <inheritdoc />
+    public Task<long> RunBackfillAsync(BackfillWindow window, long completedCount, string? processedCursor,
+        UpdateCompletedCount updateCompletedCount, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        if (this is not IBackfillRecordFetcher<TRecord>)
+        {
+            throw new InvalidOperationException("Backfill requires an IBackfillRecordFetcher for the persisted source window.");
+        }
+        return StartRun(window, completedCount, processedCursor, updateCompletedCount, cancellationToken);
+    }
+
+    private Task<long> StartRun(BackfillWindow? window, long completedCount, string? processedCursor,
+        UpdateCompletedCount updateCompletedCount, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(updateCompletedCount);
         var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -83,7 +99,7 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
                 throw new InvalidOperationException("A data processor instance can only run once. Resolve a new instance to retry.");
             }
 
-            run = _runTask = RunCoreAsync(start.Task, completedCount, processedCursor, updateCompletedCount, cancellationToken);
+            run = _runTask = RunCoreAsync(start.Task, window, completedCount, processedCursor, updateCompletedCount, cancellationToken);
         }
         // Publish ownership before any derived code or service constructor can execute.
         start.SetResult();
@@ -136,16 +152,22 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
         finally { _stop.Dispose(); }
     }
 
-    private async Task<long> RunCoreAsync(Task start, long completedCount, string? cursor,
+    private async Task<long> RunCoreAsync(Task start, BackfillWindow? window, long completedCount, string? cursor,
         UpdateCompletedCount checkpoint, CancellationToken cancellationToken)
     {
         await start.ConfigureAwait(false);
         using var runCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop.Token);
         var token = runCancellation.Token;
         token.ThrowIfCancellationRequested();
+        if (window is not null)
+        {
+            // Refuse missing capabilities before fetching or transferring ownership of any records.
+            await using var validationScope = _serviceProvider.CreateAsyncScope();
+            _ = validationScope.ServiceProvider.GetRequiredService<IBackfillRecordHandler<TRecord>>();
+        }
         if (!DeferInlineProjectionWait)
         {
-            return await ProcessRecordsAsync(completedCount, cursor, checkpoint, runCancellation).ConfigureAwait(false);
+            return await ProcessRecordsAsync(window, completedCount, cursor, checkpoint, runCancellation).ConfigureAwait(false);
         }
 
         var scope = _serviceProvider.CreateAsyncScope();
@@ -156,7 +178,7 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
             var projections = scope.ServiceProvider.GetRequiredService<IProjectionProcessor>();
             using (InlineProjectionWait.Suppress())
             {
-                result = await ProcessRecordsAsync(completedCount, cursor, checkpoint, runCancellation).ConfigureAwait(false);
+                result = await ProcessRecordsAsync(window, completedCount, cursor, checkpoint, runCancellation).ConfigureAwait(false);
             }
             token.ThrowIfCancellationRequested();
             var outcome = await projections.ProcessPendingAsync(token).ConfigureAwait(false);
@@ -189,17 +211,17 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
         return result;
     }
 
-    private async Task<long> ProcessRecordsAsync(long completedCount, string? cursor,
+    private async Task<long> ProcessRecordsAsync(BackfillWindow? window, long completedCount, string? cursor,
         UpdateCompletedCount checkpoint, CancellationTokenSource runCancellation)
     {
         var token = runCancellation.Token;
         // Both loops are supervised: either failure must release a sibling blocked on the bounded channel.
-        var producer = Task.Factory.StartNew(() => SuperviseAsync(() => ProducerLoopAsync(cursor, token), runCancellation),
+        var producer = Task.Factory.StartNew(() => SuperviseAsync(() => ProducerLoopAsync(window, cursor, token), runCancellation),
             CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
         var consumer = Task.Factory.StartNew(async () =>
         {
             long result = 0;
-            await SuperviseAsync(async () => result = await ConsumerLoopAsync(completedCount, checkpoint, token).ConfigureAwait(false),
+            await SuperviseAsync(async () => result = await ConsumerLoopAsync(window is not null, completedCount, checkpoint, token).ConfigureAwait(false),
                 runCancellation).ConfigureAwait(false);
             return result;
         }, CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
@@ -233,14 +255,16 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
         }
     }
 
-    private async Task ProducerLoopAsync(string? cursor, CancellationToken cancellationToken)
+    private async Task ProducerLoopAsync(BackfillWindow? window, string? cursor, CancellationToken cancellationToken)
     {
         try
         {
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var page = await FetchBatchAsync(cursor, _configuration.ProducerBatchSize, cancellationToken).ConfigureAwait(false);
+                var page = window is null
+                    ? await FetchBatchAsync(cursor, _configuration.ProducerBatchSize, cancellationToken).ConfigureAwait(false)
+                    : await ((IBackfillRecordFetcher<TRecord>)this).FetchBatchAsync(window, cursor, _configuration.ProducerBatchSize, cancellationToken).ConfigureAwait(false);
                 var transferred = 0;
                 try
                 {
@@ -283,7 +307,7 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
         finally { _dataQueue.Writer.TryComplete(); }
     }
 
-    private async Task<long> ConsumerLoopAsync(long count, UpdateCompletedCount checkpoint, CancellationToken cancellationToken)
+    private async Task<long> ConsumerLoopAsync(bool backfill, long count, UpdateCompletedCount checkpoint, CancellationToken cancellationToken)
     {
         while (await _dataQueue.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -297,13 +321,23 @@ public abstract partial class DataProcessor<TRecord> : IDataProcessor, IRecordFe
                 {
                     batch[length++] = record;
                 }
+                var coverage = backfill ? await CheckBatchCoverageAsync(batch, length, cancellationToken).ConfigureAwait(false) : null;
+                var coverageIndex = 0;
                 for (; processed < length; processed++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var item = batch[processed];
                     if (item.HasRecord)
                     {
-                        await ProcessRecordAsync(item.Record!, cancellationToken).ConfigureAwait(false);
+                        if (backfill)
+                        {
+                            await ProcessBackfillRecordAsync(item.Record!, coverage?[coverageIndex], cancellationToken).ConfigureAwait(false);
+                            coverageIndex++;
+                        }
+                        else
+                        {
+                            await ProcessRecordAsync(item.Record!, cancellationToken).ConfigureAwait(false);
+                        }
                         cancellationToken.ThrowIfCancellationRequested();
                     }
                     var nextCount = item.HasRecord ? checked(count + 1) : count;

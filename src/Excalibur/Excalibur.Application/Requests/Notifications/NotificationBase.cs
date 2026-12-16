@@ -3,7 +3,6 @@
 
 
 using System.Collections.ObjectModel;
-using System.Transactions;
 
 using Excalibur.Dispatch;
 
@@ -89,21 +88,4 @@ public abstract class NotificationBase(Guid correlationId, string? tenantId = nu
 	/// <value> The tenant identifier, or TenantDefaults.DefaultTenantId if no tenant ID was provided. </value>
 	public string? TenantId { get; protected init; } = tenantId ?? TenantDefaults.DefaultTenantId;
 
-	/// <summary>
-	/// Gets the transaction behavior for processing this notification.
-	/// </summary>
-	/// <value> The transaction scope option. Defaults to <see cref="TransactionScopeOption.Required" />. </value>
-	public TransactionScopeOption TransactionBehavior { get; protected internal init; } = TransactionScopeOption.Required;
-
-	/// <summary>
-	/// Gets the transaction isolation level for processing this notification.
-	/// </summary>
-	/// <value> The isolation level. Defaults to <see cref="IsolationLevel.ReadCommitted" />. </value>
-	public IsolationLevel TransactionIsolation { get; protected internal init; } = IsolationLevel.ReadCommitted;
-
-	/// <summary>
-	/// Gets the transaction timeout for processing this notification.
-	/// </summary>
-	/// <value> The maximum time allowed for the transaction. Defaults to 2 minutes. </value>
-	public TimeSpan TransactionTimeout { get; protected internal init; } = TimeSpan.FromMinutes(2);
 }

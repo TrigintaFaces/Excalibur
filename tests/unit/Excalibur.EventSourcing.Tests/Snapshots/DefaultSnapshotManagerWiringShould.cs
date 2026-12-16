@@ -145,7 +145,7 @@ public sealed class DefaultSnapshotManagerWiringShould
 	[MessageName("Tests.DefaultSnapshotManagerValueChanged")]
 	internal sealed record CountedValueChanged(string Value) : DomainEvent;
 
-	[MessageName("CountedAggregate")]
+	[StreamName("CountedAggregate")]
 	internal sealed class CountedAggregate : AggregateRoot<Guid>
 	{
 		public CountedAggregate() { }

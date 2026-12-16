@@ -327,13 +327,14 @@ public sealed class FinalDispatchHandlerShould
 	[Fact]
 	public async Task Preserve_Metadata_WhenCreatingTypedActionResult_From_MessageContext_FastPath()
 	{
+		ResultFactoryRegistry.RegisterFactory<int>();
 		// Arrange
 		var handler = CreateHandler();
 		var message = new FakeDispatchActionWithResponse();
 		var context = new MessageContext();
 		RoutingDecisionAccessor.SetRoutingDecision(context, RoutingDecision.Success("TestBus", ["TestBus"]));
 		var validation = new object();
-		var authorization = new object();
+		var authorization = A.Fake<IAuthorizationResult>();
 		context.ValidationResult(validation);
 		context.AuthorizationResult(authorization);
 		var bus = MessageBusFakeExtensions.SucceedingBus();
@@ -358,12 +359,13 @@ public sealed class FinalDispatchHandlerShould
 	[Fact]
 	public async Task Preserve_Metadata_WhenCreatingTypedActionResult_From_NonMessageContext_Fallback()
 	{
+		ResultFactoryRegistry.RegisterFactory<int>();
 		// Arrange
 		var handler = CreateHandler();
 		var message = new FakeDispatchActionWithResponse();
 		var context = CreateContextWithRouting("TestBus");
 		var validation = new object();
-		var authorization = new object();
+		var authorization = A.Fake<IAuthorizationResult>();
 		context.ValidationResult(validation);
 		context.AuthorizationResult(authorization);
 		var bus = MessageBusFakeExtensions.SucceedingBus();

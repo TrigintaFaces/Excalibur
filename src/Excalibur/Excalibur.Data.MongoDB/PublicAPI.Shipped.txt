@@ -124,7 +124,7 @@ Excalibur.Data.MongoDB.MongoDbPersistenceProvider.GetDocumentStoreStatisticsAsyn
 Excalibur.Data.MongoDB.MongoDbPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.MongoDB.MongoDbPersistenceProvider.GetService(System.Type! serviceType) -> object?
 Excalibur.Data.MongoDB.MongoDbPersistenceProvider.GetSupportedOperationTypes() -> System.Collections.Generic.IEnumerable<string!>!
-Excalibur.Data.MongoDB.MongoDbPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.MongoDB.MongoDbPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.MongoDB.MongoDbPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.MongoDB.MongoDbPersistenceProvider.MongoDbPersistenceProvider(Microsoft.Extensions.Logging.ILogger<Excalibur.Data.MongoDB.MongoDbPersistenceProvider!>! logger) -> void
 Excalibur.Data.MongoDB.MongoDbPersistenceProvider.MongoDbPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.MongoDB.MongoDbProviderOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.MongoDB.MongoDbPersistenceProvider!>! logger) -> void

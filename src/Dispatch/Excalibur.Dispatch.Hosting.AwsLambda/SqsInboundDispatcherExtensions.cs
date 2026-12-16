@@ -81,7 +81,7 @@ public static class SqsInboundDispatcherExtensions
 		var body = record.Body ?? string.Empty;
 		return new TransportReceivedMessage
 		{
-			Id = record.MessageId,
+			DeliveryId = record.MessageId,
 
 			// The producer's id when it sent one; otherwise the SQS message id, which every redelivery keeps.
 			MessageId = properties.TryGetValue("message-id", out var producerId) && producerId is string { Length: > 0 } id

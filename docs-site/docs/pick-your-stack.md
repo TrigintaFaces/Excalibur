@@ -93,6 +93,17 @@ services.AddExcaliburSqlServer(sql =>
 });
 ```
 
+:::warning This preset registers an outbox but does not drain it
+The outbox it registers stages messages durably and starts **no** delivery loop — background processing
+stays opt-in. Taken as-is, this stack saves your messages and never sends them, with no error and no
+warning, which is indistinguishable from working until someone notices nothing arrived. Either enable
+background processing on an explicit `AddOutbox(...)` registration, or drain it yourself on a schedule
+through `IOutboxProcessor` (the supported path for serverless hosts that cannot run a background service).
+
+This preset is also annotated as unusable under trimming and Native AOT, because the outbox it registers
+serializes message payloads reflectively.
+:::
+
 </TabItem>
 <TabItem value="postgres" label="PostgreSQL">
 
@@ -122,6 +133,26 @@ services.AddExcaliburPostgres(pg =>
     pg.UseAuditLogging = true;
 });
 ```
+
+:::info This preset registers no outbox, and that is deliberate
+`AddExcaliburSqlServer` registers an outbox; `AddExcaliburPostgres` does not. The difference is not an
+oversight: the PostgreSQL outbox store is constructed from an `Excalibur.Data.IDb` that the **application**
+supplies, so this preset has nothing to build it from. A host that wants one registers its own `IDb` and
+declares the outbox against it:
+
+```csharp
+using Excalibur.Data;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.AddExcalibur(x => x
+    .AddOutbox(o => o
+        // ConnectionFactory takes a Func<IServiceProvider, IDb> — this is the
+        // application-supplied IDb the preset cannot provide for you.
+        .UsePostgres(pg => pg.ConnectionFactory(sp => sp.GetRequiredService<IDb>()))
+        .EnableBackgroundProcessing()));
+```
+:::
 
 </TabItem>
 <TabItem value="nosql" label="CosmosDB / DynamoDB / MongoDB">
@@ -305,6 +336,16 @@ Complete provider + transport — everything you need:
 ```
 
 ```csharp
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var services = builder.Services;
+var connectionString = Environment.GetEnvironmentVariable("DATABASE_CONNECTION")
+    ?? throw new InvalidOperationException("Set DATABASE_CONNECTION.");
+// The outbox this preset registers is not drained unless you enable background
+// processing or run IOutboxProcessor yourself — see the warning above.
 services.AddExcaliburSqlServer(sql =>
 {
     sql.ConnectionString = connectionString;
@@ -314,7 +355,8 @@ services.AddExcaliburSqlServer(sql =>
 
 services.AddDispatchRabbitMQ(rmq =>
 {
-    rmq.ConnectionString = "amqps://orders:orders@localhost";
+    rmq.ConnectionString(builder.Configuration["RabbitMQ"]
+        ?? throw new InvalidOperationException("Configure RabbitMQ."));
 });
 
 services.AddDispatch(dispatch =>

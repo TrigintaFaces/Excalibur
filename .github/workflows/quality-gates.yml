@@ -461,7 +461,13 @@ jobs:
             echo "::error::Boundary tests not found at tests/architecture/Boundary.Tests. This gate cannot report a verdict, so it refuses rather than skipping."
             exit 1
           fi
-          dotnet test tests/architecture/Boundary.Tests/ --configuration Release --no-build --blame-hang-timeout 5m --logger "console;verbosity=quiet" -- RunConfiguration.TestSessionTimeout=420000
+          # TestSessionTimeout is a BACKSTOP, not a budget for this suite; --blame-hang-timeout 5m is
+          # the per-test bound that names a hang. At 7 minutes the session bound aborted healthy runs
+          # of this same suite in the required architecture job: measured across that job's last 20
+          # executing runs, 147-426s, with every failure sitting at 421-426s and none below 420s.
+          # This invocation collects no coverage and writes no trx, so it should be FASTER than those
+          # figures -- they are an upper bound on it, and its own runtime has not been measured.
+          dotnet test tests/architecture/Boundary.Tests/ --configuration Release --no-build --blame-hang-timeout 5m --logger "console;verbosity=quiet" -- RunConfiguration.TestSessionTimeout=1800000
 
   # API compatibility gate
   harness-gates:

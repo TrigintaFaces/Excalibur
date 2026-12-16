@@ -257,7 +257,13 @@ public sealed class FieldEncryptor : IElasticsearchFieldEncryptor, IDisposable, 
 				Convert.ToBase64String(encrypted.Iv),
 				encrypted.AuthTag is { } authTag ? Convert.ToBase64String(authTag) : null,
 				classification,
-				EncryptedFieldResult.CurrentFormatVersion);
+				EncryptedFieldResult.CurrentFormatVersion)
+			{
+				// Carried forward whole rather than flattened. On a key service that only wraps, this is the
+				// single surviving copy of the data encryption key, so dropping it here is a write nothing
+				// can read -- silently at the write, and loudly at the read once the plaintext is gone.
+				WrappedKey = encrypted.WrappedKey,
+			};
 
 			// Raise encryption event for auditing
 			FieldEncrypted?.Invoke(this, new FieldEncryptedEventArgs(
@@ -561,6 +567,11 @@ public sealed class FieldEncryptor : IElasticsearchFieldEncryptor, IDisposable, 
 			Algorithm = algorithm,
 			Iv = Convert.FromBase64String(encryptedField.InitializationVector!),
 			AuthTag = encryptedField.AuthenticationTag is { } tag ? Convert.FromBase64String(tag) : null,
+
+			// Null selects the exported-key-material path, which is correct for a key service that exports.
+			// On a wrapping-only service it is the only route to the data key, and omitting it here sends the
+			// provider to ask for material that does not exist.
+			WrappedKey = encryptedField.WrappedKey,
 		};
 
 		var context = new EncryptionContext

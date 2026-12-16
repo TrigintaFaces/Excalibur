@@ -50,7 +50,7 @@ public sealed class PersistenceKitOptionalCapabilityShould
             CancellationToken cancellationToken)
             where TConnection : IDisposable => throw new NotSupportedException("not exercised here");
 
-        public Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken) =>
+        public Task InitializeAsync(CancellationToken cancellationToken) =>
             Task.CompletedTask;
 
         public abstract object? GetService(Type serviceType);

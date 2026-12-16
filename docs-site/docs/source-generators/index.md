@@ -1,4 +1,4 @@
-﻿---
+---
 sidebar_position: 12
 title: Source Generators
 description: AOT-compatible source generators for Dispatch
@@ -6,7 +6,7 @@ description: AOT-compatible source generators for Dispatch
 
 # Source Generators
 
-Dispatch includes Roslyn source generators that enable ahead-of-time (AOT) compilation and Native AOT support. Source generators analyze your code at compile time and produce explicit registrations, eliminating the need for runtime reflection.
+Dispatch includes Roslyn source generators that support ahead-of-time (AOT) compilation. They analyze your code at compile time and produce explicit registrations and compiled adapters, replacing runtime assembly discovery for the covered types. Annotated metadata inspection can still occur during registration and handler activation. Verify your selected composition by publishing and running the native application.
 
 ## Before You Start
 

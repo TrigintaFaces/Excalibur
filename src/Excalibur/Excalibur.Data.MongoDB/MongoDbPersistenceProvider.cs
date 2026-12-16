@@ -297,7 +297,7 @@ public sealed partial class MongoDbPersistenceProvider : IDocumentPersistencePro
 	}
 
 	/// <inheritdoc />
-	public Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	public Task InitializeAsync(CancellationToken cancellationToken)
 	{
 		LogInitializingProvider(Name, _options.DatabaseName);
 

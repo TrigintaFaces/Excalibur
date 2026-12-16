@@ -22,6 +22,11 @@ namespace Excalibur.Dispatch.Tests.Configuration;
 [Trait("Component", "Configuration")]
 public sealed class DefaultPipelineSelectionShould
 {
+	public DefaultPipelineSelectionShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<SelectionProbeCommand, SelectionProbeHandler>();
+	}
+
 	[Fact]
 	public async Task RunThePipelineNamedDefaultWhateverOrderThePipelinesWereConfiguredIn()
 	{

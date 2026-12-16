@@ -37,12 +37,20 @@ public sealed class MessageEnvelope : IMessageContext, IDisposable
 
 	private volatile bool _disposed;
 
+	// Provenance of MessageId. The mint sites (the constructor and Reset) assign the field
+	// DIRECTLY so that minting never attests; only the public setter sets the flag. Without
+	// the split, a minted identity is indistinguishable from a producer-supplied one and an
+	// inbox cannot tell a redelivery from a new message.
+	private volatile string? _messageId;
+	private volatile bool _messageIdWasExplicitlySet;
+
 	/// <summary>
 	/// Initializes a new instance of the <see cref="MessageEnvelope" /> class.
 	/// </summary>
 	public MessageEnvelope()
 	{
-		MessageId = Uuid7Extensions.GenerateString();
+		// The FIELD, not the property: minting must not attest.
+		_messageId = Uuid7Extensions.GenerateString();
 		ReceivedTimestampUtc = DateTimeOffset.UtcNow;
 	}
 
@@ -58,7 +66,30 @@ public sealed class MessageEnvelope : IMessageContext, IDisposable
 
 	/// <inheritdoc />
 	[JsonPropertyName("messageId")]
-	public string? MessageId { get; set; }
+	public string? MessageId
+	{
+		get => _messageId;
+		set
+		{
+			_messageId = value;
+			_messageIdWasExplicitlySet = true;
+		}
+	}
+
+	/// <inheritdoc />
+	/// <remarks>
+	/// <see langword="false" /> on a freshly constructed or reset envelope, because the identity it
+	/// carries is then minted by this type rather than supplied by a producer. Deduplicating on a minted
+	/// identity is worse than not deduplicating at all: a redelivery mints a new value, so the duplicate
+	/// is admitted while the store is told a distinct message was claimed.
+	/// <para>
+	/// Deserialization assigns through the public setter and therefore attests. That is deliberate: an
+	/// identity that survived serialization is carried by the message on the wire, so it is stable across
+	/// a redelivery, which is the property deduplication needs.
+	/// </para>
+	/// </remarks>
+	[JsonIgnore]
+	public bool MessageIdWasAssigned => _messageIdWasExplicitlySet;
 
 	/// <summary>
 	/// Gets or sets the external identifier.
@@ -394,8 +425,12 @@ public sealed class MessageEnvelope : IMessageContext, IDisposable
 	/// </summary>
 	public void Reset()
 	{
-		// Clear all properties
-		MessageId = Uuid7Extensions.GenerateString();
+		// Clear all properties.
+		// The FIELD plus an explicit flag CLEAR: this envelope is being recycled, and a previous
+		// tenant of the instance may have had a producer-supplied identity. Assigning through the
+		// property would leave the flag set and attest the identity minted on the line above.
+		_messageId = Uuid7Extensions.GenerateString();
+		_messageIdWasExplicitlySet = false;
 		ExternalId = null;
 		UserId = null;
 		CorrelationId = null;
@@ -488,6 +523,13 @@ public sealed class MessageEnvelope : IMessageContext, IDisposable
 
 		// Copy collections
 		CopyCollectionsTo(clone);
+
+		// PROVENANCE IS COPIED, NEVER RE-DERIVED. The initializer above assigns MessageId through the
+		// public setter, which attests unconditionally -- so without this line every clone of a MINTED
+		// envelope would claim a producer-supplied identity. That is the dangerous direction: it does not
+		// lose a key, it fabricates an attestation, and an inbox would then deduplicate on a value that
+		// changes on every redelivery.
+		clone._messageIdWasExplicitlySet = _messageIdWasExplicitlySet;
 
 		return clone;
 	}

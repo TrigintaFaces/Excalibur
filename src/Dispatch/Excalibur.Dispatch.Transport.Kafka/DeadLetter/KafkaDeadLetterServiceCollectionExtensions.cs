@@ -15,6 +15,12 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// <summary>
 /// Extension methods for registering Kafka dead letter queue services with the service collection.
 /// </summary>
+/// <remarks>
+/// Each keyed manager owns a private reader and nontransactional writer. Named overloads use the matching
+/// named Kafka, CloudEvent, and dead-letter options; no-name overloads retain unnamed options under key "default".
+/// A global business producer override does not supply this writer. Confirmed dead-letter and replay
+/// publications therefore do not depend on completion of a business producer transaction.
+/// </remarks>
 public static class KafkaDeadLetterServiceCollectionExtensions
 {
 	/// <summary>
@@ -29,24 +35,41 @@ public static class KafkaDeadLetterServiceCollectionExtensions
 	/// Dead letter topics follow the naming convention <c>{original-topic}.dead-letter</c> by default.
 	/// </para>
 	/// <para>
-	/// Requires Kafka transport to be registered first via <c>AddKafkaTransport</c>.
+	/// Uses unnamed Kafka options for direct administration under service key <c>default</c>.
+	/// For an inbound transport named <c>events</c>, use <c>AddKafkaDeadLetterQueue("events", ...)</c>
+	/// to select that transport's matching named options. This also applies to a transport named <c>default</c>.
 	/// </para>
 	/// </remarks>
 	/// <example>
 	/// <code>
-	/// services.AddKafkaTransport("events", kafka => { ... });
+	/// services.AddLogging();
+	/// services.Configure&lt;KafkaOptions&gt;(options =>
+	/// {
+	///     options.BootstrapServers = "localhost:9092";
+	///     options.RequireTls = false; // Local plaintext broker only.
+	///     options.Topic = "events";
+	/// });
 	/// services.AddKafkaDeadLetterQueue(dlq =>
 	/// {
 	///     dlq.TopicSuffix = ".dlq";
 	///     dlq.ConsumerGroupId = "my-dlq-processor";
 	///     dlq.MaxDeliveryAttempts = 3;
 	/// });
+	/// // Resolve IDeadLetterQueueManager with service key "default" from the built provider.
 	/// </code>
 	/// </example>
 	public static IServiceCollection AddKafkaDeadLetterQueue(
 		this IServiceCollection services,
 		Action<KafkaDeadLetterOptions>? configure = null)
-		=> AddKafkaDeadLetterQueue(services, "default", configure);
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		var options = services.AddOptions<KafkaDeadLetterOptions>().ValidateOnStart();
+		if (configure is not null)
+		{
+			_ = options.Configure(configure);
+		}
+		return Register(services, "default", isLegacyUnnamed: true);
+	}
 
 	/// <summary>
 	/// Adds Kafka dead letter queue support using an <see cref="IConfiguration"/> section.
@@ -59,7 +82,12 @@ public static class KafkaDeadLetterServiceCollectionExtensions
 	public static IServiceCollection AddKafkaDeadLetterQueue(
 		this IServiceCollection services,
 		IConfiguration configuration)
-		=> AddKafkaDeadLetterQueue(services, "default", configuration);
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		ArgumentNullException.ThrowIfNull(configuration);
+		_ = services.AddOptions<KafkaDeadLetterOptions>().Bind(configuration).ValidateOnStart();
+		return Register(services, "default", isLegacyUnnamed: true);
+	}
 
 	/// <summary>
 	/// Adds Kafka dead letter queue support with the specified transport name and configuration.
@@ -76,26 +104,14 @@ public static class KafkaDeadLetterServiceCollectionExtensions
 		ArgumentNullException.ThrowIfNull(services);
 		ArgumentException.ThrowIfNullOrWhiteSpace(transportName);
 
-		var optionsBuilder = services.AddOptions<KafkaDeadLetterOptions>()
+		var optionsBuilder = services.AddOptions<KafkaDeadLetterOptions>(transportName)
 			.ValidateOnStart();
 		if (configure is not null)
 		{
 			_ = optionsBuilder.Configure(configure);
 		}
 
-		services.TryAddEnumerable(
-			ServiceDescriptor.Singleton<IValidateOptions<KafkaDeadLetterOptions>, KafkaDeadLetterOptionsValidator>());
-
-		// Register internal DLQ components
-		services.TryAddSingleton<KafkaDeadLetterProducer>();
-		services.TryAddSingleton<KafkaDeadLetterConsumer>();
-
-		// Register the transport-agnostic IDeadLetterQueueManager (keyed by transport name)
-		services.AddKeyedSingleton<IDeadLetterQueueManager>(transportName,
-			(sp, _) => sp.GetRequiredService<KafkaDeadLetterQueueManager>());
-		services.TryAddSingleton<KafkaDeadLetterQueueManager>();
-
-		return services;
+		return Register(services, transportName, isLegacyUnnamed: false);
 	}
 
 	/// <summary>
@@ -116,22 +132,26 @@ public static class KafkaDeadLetterServiceCollectionExtensions
 		ArgumentException.ThrowIfNullOrWhiteSpace(transportName);
 		ArgumentNullException.ThrowIfNull(configuration);
 
-		_ = services.AddOptions<KafkaDeadLetterOptions>()
+		_ = services.AddOptions<KafkaDeadLetterOptions>(transportName)
 			.Bind(configuration)
 			.ValidateOnStart();
 
+		return Register(services, transportName, isLegacyUnnamed: false);
+	}
+
+	private static IServiceCollection Register(IServiceCollection services, string transportName, bool isLegacyUnnamed)
+	{
 		services.TryAddEnumerable(
 			ServiceDescriptor.Singleton<IValidateOptions<KafkaDeadLetterOptions>, KafkaDeadLetterOptionsValidator>());
+		services.TryAddSingleton(static _ => new KafkaDeadLetterClientFactory());
 
-		// Register internal DLQ components
-		services.TryAddSingleton<KafkaDeadLetterProducer>();
-		services.TryAddSingleton<KafkaDeadLetterConsumer>();
-
-		// Register the transport-agnostic IDeadLetterQueueManager (keyed by transport name)
-		services.AddKeyedSingleton<IDeadLetterQueueManager>(transportName,
-			(sp, _) => sp.GetRequiredService<KafkaDeadLetterQueueManager>());
-		services.TryAddSingleton<KafkaDeadLetterQueueManager>();
-
+		// Replace only this key's immutable mode. Existing providers retain their prior descriptor snapshot.
+		_ = services.RemoveAllKeyed<KafkaDeadLetterRegistration>(transportName);
+		_ = services.AddKeyedSingleton(transportName, new KafkaDeadLetterRegistration(
+			isLegacyUnnamed ? Microsoft.Extensions.Options.Options.DefaultName : transportName, isLegacyUnnamed));
+		services.TryAddKeyedSingleton<IDeadLetterQueueManager>(transportName,
+			static (provider, key) => KafkaDeadLetterManagerFactory.Create(provider, (string)key!));
 		return services;
 	}
+
 }

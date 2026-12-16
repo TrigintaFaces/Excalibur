@@ -593,6 +593,23 @@ public static class TransportRecoveryExample
 }
 ```
 
+For Kafka, inspect `result.Failures` even when publication reached the destination. With
+`RemoveFromDlq = true`, an imported/stale DTO or a record blocked behind earlier unresolved work can
+report that the destination copy may exist while DLQ removal remains unconfirmed. It counts as one
+failure, not both success and failure. A new reprocess call publishes again, so destination handling
+must tolerate duplicates. `RemoveFromDlq = false` explicitly requests publication with source retention.
+Preserve the metadata returned by the current manager when cloning messages for removal; arbitrary DTO
+publication remains supported. See [Kafka dead-letter inspection and replay](../transports/kafka.md#dead-letter-inspection-and-replay)
+for prefix ordering, bounded replay, recovery after group expiry, and purge semantics.
+
+The default Kafka DLQ writer uses its own nontransactional producer and requires a persisted delivery
+report before source settlement. A global business `IProducer<string, byte[]>` override no longer
+redirects this writer; configure its connection through Kafka options. Unconfirmed copies and
+cancellation leave the source owed, with possible duplicate destination copies on retry. For poison
+records, a body size refusal attempts a tombstone; only that tombstone's own permanent size
+refusal permits deliberate discard. An internally supplied producer remains trusted and must not
+report success for a delivery that an open transaction could later abort.
+
 ## Decision Guide: What Level of Protection Do You Need?
 
 Not every handler needs every layer. Match the protection to the consequence of failure.

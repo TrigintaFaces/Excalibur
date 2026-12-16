@@ -289,7 +289,10 @@ dotnet add package Excalibur.Domain
 ```
 
 ```csharp
-[MessageName("Order")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     public OrderStatus Status { get; private set; }
@@ -318,6 +321,14 @@ public class Order : AggregateRoot<Guid>
     private bool ApplyEvent(OrderCreatedEvent e) { Id = e.OrderId; Status = OrderStatus.Pending; return true; }
     private bool ApplyEvent(OrderConfirmedEvent e) { Status = OrderStatus.Confirmed; return true; }
 }
+
+public enum OrderStatus { Pending, Confirmed }
+
+[MessageName("Contoso.Orders.OrderCreatedEvent")]
+public sealed record OrderCreatedEvent(Guid OrderId, string CustomerId, decimal Amount) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderConfirmedEvent")]
+public sealed record OrderConfirmedEvent(Guid OrderId) : DomainEvent;
 ```
 
 ---

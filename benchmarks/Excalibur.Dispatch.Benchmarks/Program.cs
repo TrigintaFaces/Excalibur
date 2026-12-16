@@ -10,6 +10,21 @@ public class Program
 {
 	public static void Main(string[] args)
 	{
+		if (args.Length > 0 && string.Equals(args[0], "envelope-admission-benchmarks", StringComparison.Ordinal))
+		{
+			// Keep the admission job's explicit generated-build arguments: the global mutator below
+			// supplies a different argument list for the pre-existing benchmark configurations.
+			_ = BenchmarkSwitcher.FromTypes([typeof(Diagnostics.EnvelopeAdmissionBenchmarks)])
+				.Run(args[1..], DefaultConfig.Instance);
+			return;
+		}
+
+		if (args.Length > 0 && string.Equals(args[0], "envelope-admission-probe", StringComparison.Ordinal))
+		{
+			Diagnostics.EnvelopeAdmissionProbe.RunAsync(args[1..]).GetAwaiter().GetResult();
+			return;
+		}
+
 		if (args.Length > 0 && string.Equals(args[0], "handler-invoker-path-verify", StringComparison.Ordinal))
 		{
 			if (args.Length != 2)

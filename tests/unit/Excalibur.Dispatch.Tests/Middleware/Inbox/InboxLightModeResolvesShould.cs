@@ -16,6 +16,11 @@ namespace Excalibur.Dispatch.Tests.Middleware.Inbox;
 [Trait("Component", "Core")]
 public sealed class InboxLightModeResolvesShould
 {
+	public InboxLightModeResolvesShould()
+	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<Charge, ChargeHandler>();
+	}
+
 	[Fact]
 	public async Task Build_the_pipeline_in_light_mode_and_suppress_a_redelivery_once_handled()
 	{

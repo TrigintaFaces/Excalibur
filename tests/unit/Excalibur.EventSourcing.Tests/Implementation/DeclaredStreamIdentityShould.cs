@@ -27,7 +27,15 @@ public sealed class DeclaredStreamIdentityShould
 		var thrown = Should.Throw<InvalidOperationException>(() => Compose(es => es.AddRepository<Undeclared, string>(id => new Undeclared(id))));
 
 		thrown.Message.ShouldContain(nameof(Undeclared));
-		thrown.Message.ShouldContain("MessageName");
+
+		// [StreamName], not [MessageName]. The old assertion named the latter and would STILL PASS against
+		// the current message, because its explanatory half mentions [MessageName] to say that it no longer
+		// names a stream. An assertion that passes on a sentence telling the reader the opposite of what the
+		// assertion means is satisfied for the wrong reason, so it names the attribute a caller must add.
+		thrown.Message.ShouldContain(
+			"[StreamName(",
+			Case.Sensitive,
+			"the refusal must name the attribute the caller has to add, not the one they must stop using");
 	}
 
 	// SAFETY: a key type with no invariant formatting is refused when the repository is registered.
@@ -104,7 +112,7 @@ public sealed class DeclaredStreamIdentityShould
 
 	internal readonly record struct PlainKey(int Value);
 
-	[MessageName("Tests.RecordKeyed")]
+	[StreamName("Tests.RecordKeyed")]
 	internal sealed class RecordKeyed(PlainKey id) : AggregateRoot<PlainKey>(id)
 	{
 		protected override bool ApplyEventInternal(IDomainEvent @event) => true;
@@ -116,7 +124,7 @@ public sealed class DeclaredStreamIdentityShould
 			"order-" + Value.ToString(CultureInfo.InvariantCulture);
 	}
 
-	[MessageName("Tests.FormattedKeyed")]
+	[StreamName("Tests.FormattedKeyed")]
 	internal sealed class FormattedKeyed(OrderId id) : AggregateRoot<OrderId>(id)
 	{
 		public void Touch() => RaiseEvent(new Touched());
@@ -125,7 +133,7 @@ public sealed class DeclaredStreamIdentityShould
 
 	internal static class Sales
 	{
-		[MessageName("Tests.Sales.Ledger")]
+		[StreamName("Tests.Sales.Ledger")]
 		internal sealed class Ledger(string id) : AggregateRoot<string>(id)
 		{
 			public void Touch() => RaiseEvent(new Touched());
@@ -135,7 +143,7 @@ public sealed class DeclaredStreamIdentityShould
 
 	internal static class Billing
 	{
-		[MessageName("Tests.Billing.Ledger")]
+		[StreamName("Tests.Billing.Ledger")]
 		internal sealed class Ledger(string id) : AggregateRoot<string>(id)
 		{
 			protected override bool ApplyEventInternal(IDomainEvent @event) => @event is Touched;

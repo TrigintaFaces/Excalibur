@@ -46,6 +46,8 @@ packages:
     category: Framework
   - id: Excalibur.Dispatch.Caching
     category: Framework
+  - id: Excalibur.Dispatch.CloudEvents
+    category: Framework
   - id: Excalibur.Dispatch.Observability
     category: Framework
   - id: Excalibur.Dispatch.Patterns

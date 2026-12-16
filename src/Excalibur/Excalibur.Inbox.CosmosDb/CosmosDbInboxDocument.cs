@@ -121,6 +121,11 @@ internal sealed class CosmosDbInboxDocument
 	[Newtonsoft.Json.JsonProperty("retry_count")]
 	public int RetryCount { get; set; }
 
+	/// <summary>Gets or sets the acknowledged background recovery outcome.</summary>
+	[JsonPropertyName("recovery_disposition")]
+	[Newtonsoft.Json.JsonProperty("recovery_disposition")]
+	public int RecoveryDisposition { get; set; }
+
 	/// <summary>
 	/// Gets or sets the last error message if failed.
 	/// </summary>
@@ -197,6 +202,7 @@ internal sealed class CosmosDbInboxDocument
 			ProcessedAt = entry.ProcessedAt,
 			LastAttemptAt = entry.LastAttemptAt,
 			RetryCount = entry.RetryCount,
+			RecoveryDisposition = (int)entry.RecoveryDisposition,
 			LastError = entry.LastError,
 			TenantId = tenantId
 		};
@@ -229,6 +235,7 @@ internal sealed class CosmosDbInboxDocument
 			ProcessedAt = ProcessedAt,
 			LastAttemptAt = LastAttemptAt,
 			RetryCount = RetryCount,
+			RecoveryDisposition = (InboxRecoveryDisposition)RecoveryDisposition,
 			LastError = LastError,
 
 			// The document already carries the tenant -- it is dual-mapped at :64-66 precisely so a

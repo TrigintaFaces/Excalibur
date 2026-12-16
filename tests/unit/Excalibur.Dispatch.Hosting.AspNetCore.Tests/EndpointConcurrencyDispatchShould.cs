@@ -25,6 +25,21 @@ namespace Excalibur.Dispatch.Hosting.AspNetCore.Tests;
 [Trait("Component", "Platform")]
 public sealed class EndpointConcurrencyDispatchShould : UnitTestBase
 {
+	/// <summary>
+	/// Registers this fixture's compiled invoker at assembly load.
+	/// </summary>
+	/// <remarks>
+	/// See the note on <c>ValueTypeResponseActionShould.RegisterInvokers</c>. This was the last of eleven
+	/// handler/message pairs in the assembly that had no compiled invoker; because LocalMessageBus throws
+	/// when it is CONSTRUCTED, every one of them failed the same 25 tests, so the count never moved as
+	/// each was fixed — only the handler named in the message changed.
+	/// </remarks>
+	[System.Runtime.CompilerServices.ModuleInitializer]
+	internal static void RegisterInvokers() =>
+		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry
+			.RegisterInvoker<EndpointDispatchActionHandler, EndpointDispatchAction>(
+				static (handler, message, context, token) => handler.HandleAsync(message, context, token));
+
 	[Fact]
 	public async Task MinimalApi_ConcurrentEndpoints_ShouldUseRequestScopedProviderPerDispatch()
 	{

@@ -175,7 +175,7 @@ public sealed class AggregateHandlerResultShould
     }
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1034:Nested types should not be visible", Justification = "Public aggregate type is required by the repository test proxy.")]
-    [MessageName("Counter")]
+    [StreamName("Counter")]
     public sealed class Counter(Guid id) : AggregateRoot<Guid>(id)
     {
         public int Total { get; private set; }

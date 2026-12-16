@@ -135,15 +135,33 @@ public sealed partial class DynamoDbCdcStateStore : IDynamoDbCdcStateStore
 	/// <inheritdoc/>
 	/// <remarks>
 	/// The checkpoint never moves backwards on any shard. A position that is behind the stored one on a shard,
-	/// or that omits a shard the stored one holds, is not written, and this overload returns normally because
-	/// the stored position is already at or beyond it; the <see cref="ICdcStateStore"/> overload reports that
-	/// case as <see cref="CdcPositionSaveOutcome.RefusedAsStale"/>.
+	/// or that omits a shard the stored one holds, is not written, and this overload reports that as
+	/// <see cref="CdcPositionSaveOutcome.RefusedAsStale"/> rather than returning as if it had been.
 	/// </remarks>
-	public async Task SavePositionAsync(
+	public async Task<CdcPositionSaveOutcome> SavePositionAsync(
 		string processorName,
 		DynamoDbCdcPosition position,
-		CancellationToken cancellationToken) =>
-		_ = await SaveMonotonicAsync(processorName, position, cancellationToken).ConfigureAwait(false);
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			return await SaveMonotonicAsync(processorName, position, cancellationToken).ConfigureAwait(false);
+		}
+		catch (ProvisionedThroughputExceededException)
+		{
+			// CONTENTION FOR CAPACITY, surfaced only after the SDK has spent its own retry budget -- so by
+			// the time it reaches here, retrying inside this method would just re-spend a budget that is
+			// already exhausted. The write did not apply and the position did not move: Contended.
+			//
+			// Returning it rather than letting the driver type escape is the contract: a consumer who had
+			// to catch an Amazon exception to handle a declined checkpoint would need the AWS SDK to use
+			// this interface at all, and no two providers threw the same type.
+			//
+			// ConditionalCheckFailedException is handled inside the compare-and-set loop, and an exhausted loop
+			// already returns Contended. TransactionConflictException cannot arise: no transaction is used.
+			return CdcPositionSaveOutcome.Contended;
+		}
+	}
 
 	/// <summary>
 	/// Compare-and-set: read the stored position, refuse a save it does not dominate, and write conditionally on
@@ -345,24 +363,7 @@ public sealed partial class DynamoDbCdcStateStore : IDynamoDbCdcStateStore
 			dynamoPosition = DynamoDbCdcPosition.FromBase64(position.ToToken());
 		}
 
-		try
-		{
-			return await SaveMonotonicAsync(consumerId, dynamoPosition, cancellationToken).ConfigureAwait(false);
-		}
-		catch (ProvisionedThroughputExceededException)
-		{
-			// CONTENTION FOR CAPACITY, surfaced only after the SDK has spent its own retry budget -- so by
-			// the time it reaches here, retrying inside this method would just re-spend a budget that is
-			// already exhausted. The write did not apply and the position did not move: Contended.
-			//
-			// Returning it rather than letting the driver type escape is the contract: a consumer who had
-			// to catch an Amazon exception to handle a declined checkpoint would need the AWS SDK to use
-			// this interface at all, and no two providers threw the same type.
-			//
-			// ConditionalCheckFailedException is handled inside the compare-and-set loop, and an exhausted loop
-			// already returns Contended. TransactionConflictException cannot arise: no transaction is used.
-			return CdcPositionSaveOutcome.Contended;
-		}
+		return await SavePositionAsync(consumerId, dynamoPosition, cancellationToken).ConfigureAwait(false);
 	}
 
 	/// <inheritdoc/>

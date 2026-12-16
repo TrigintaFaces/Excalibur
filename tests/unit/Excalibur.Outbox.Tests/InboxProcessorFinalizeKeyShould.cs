@@ -117,10 +117,13 @@ public sealed class InboxProcessorFinalizeKeyShould
 			+ "runs again on every drain until it dead-letters");
 	}
 
-	[Fact]
-	public async Task RecordARetryAgainstTheEntry_WhenDispatchFailsBelowTheDeadLetterCeiling()
+	[Theory]
+	[InlineData("")]
+	[InlineData("handler failed")]
+	public async Task RecordARetryAgainstTheEntry_WhenDispatchFailsBelowTheDeadLetterCeiling(string failureMessage)
 	{
-		await using var harness = await InboxDrainHarness.CreateAsync(maxAttempts: 3, dispatchIsDuplicate: false)
+		await using var harness = await InboxDrainHarness.CreateAsync(maxAttempts: 3, dispatchIsDuplicate: false,
+			failureMessage: failureMessage)
 			.ConfigureAwait(false);
 
 		var before = await harness.GetEntryAsync().ConfigureAwait(false);
@@ -129,6 +132,8 @@ public sealed class InboxProcessorFinalizeKeyShould
 
 		_ = await harness.Processor.DispatchPendingMessagesAsync(CancellationToken.None).ConfigureAwait(false);
 
+		A.CallTo(() => harness.Dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
+			.MustHaveHappenedOnceExactly();
 		var entry = await harness.GetEntryAsync().ConfigureAwait(false);
 		entry.ShouldNotBeNull();
 		entry.RetryCount.ShouldBe(
@@ -207,13 +212,21 @@ public sealed class InboxProcessorFinalizeKeyShould
 			int maxAttempts,
 			bool dispatchIsDuplicate,
 			bool dispatchSucceeds = false,
-			bool dispatchDeclinedInFlight = false)
+			bool dispatchDeclinedInFlight = false,
+			string? failureMessage = null)
 		{
 			MessageTypeRegistry.RegisterType<FinalizeKeyProbeMessage>();
 
 			// One shared dispatcher instance rather than a per-scope fake, so an arm can assert whether the
 			// drain actually reached the handler. A per-scope fake is unobservable from the test.
 			var dispatcher = A.Fake<IDispatcher>();
+			if (failureMessage is not null)
+			{
+				A.CallTo(() => dispatcher.DispatchAsync(A<IDispatchMessage>._, A<IMessageContext>._, A<CancellationToken>._))
+					.ReturnsLazily(() => new ValueTask<IMessageResult>(Task.FromException<IMessageResult>(
+						new InvalidOperationException(failureMessage))));
+			}
+
 			if (dispatchSucceeds)
 			{
 				_ = A.CallTo(() => dispatcher.DispatchAsync(

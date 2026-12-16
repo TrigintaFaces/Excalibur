@@ -27,11 +27,19 @@ dotnet add package Excalibur.Dispatch.Kafka
 ```
 
 ```csharp
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddDispatchKafka(kafka =>
 {
     kafka.BootstrapServers("localhost:9092")
-         .ConfigureConsumer(c => c.GroupId("order-service"));
+         .RequireTls(false) // Local plaintext broker only; configure TLS for production.
+         .ConfigureConsumer(c => c.GroupId("order-service"))
+         .MapTopic<OrderCreatedEvent>("orders");
 });
+
+public sealed record OrderCreatedEvent(Guid Id) : IDispatchEvent;
 ```
 
 `AddDispatchKafka` calls `AddDispatch` internally and configures `UseKafka`, `UseResilience`, and `UseObservability`. Pass an optional second parameter (`Action<IDispatchBuilder>`) for additional pipeline configuration. See [Package Guide](../package-guide.md#experience-metapackages) for details.
@@ -39,8 +47,10 @@ services.AddDispatchKafka(kafka =>
 Note: `AddKafkaTransport` and `UseKafka` carry no trimming or AOT annotation. Enabling the schema registry
 (`UseSchemaRegistry`, `UseConfluentSchemaRegistry`, `AddConfluentFormat`) does, because its serializers use
 reflection-based JSON. `AddDispatchKafka` is annotated because, without `configureDispatch`, it scans the
-entry assembly for handlers. The package does not declare `IsAotCompatible`: Confluent.Kafka 2.14.0 ships no
-trimming metadata, so the toolchain cannot vouch for it.
+entry assembly for handlers. The package does not declare NativeAOT compatibility. With the pinned
+Confluent.Kafka 2.14.0 dependency, a strict publish of the shared-consumer probe reports IL2091 in
+`Internal.Util.Marshal.PtrToStructure<T>` and IL2067 in `Impl.Librdkafka.SetDelegates` for missing interop
+metadata annotations. Source-generated payload serialization does not remove those dependency requirements.
 :::
 
 ## Taking the broker address from a named connection string
@@ -50,7 +60,13 @@ address arrives as a connection string. A .NET Aspire app host that adds a Kafka
 references your project writes `ConnectionStrings__messaging` into it, and this reads it:
 
 ```csharp
-services.AddKafkaTransport("kafka", kafka => kafka.BootstrapServers("localhost:9092"));
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.AddKafkaTransport("kafka", kafka => kafka
+    .BootstrapServers("localhost:9092")
+    .RequireTls(false)); // Local Aspire broker only; configure TLS for production.
 
 // KafkaOptions is registered as named options under the transport name, so set it the standard
 // way. Order does not matter: the name is resolved in a PostConfigure, which runs after every
@@ -116,8 +132,8 @@ handlers must be idempotent. Kafka keeps no delivery count, so the pump reads th
 inbox store (the retry count the inbox records each time an attempt fails), and it refuses to start when no
 inbox store is registered: register one (`AddInMemoryInboxStore`, or a durable store so the count survives
 a restart). When a rebalance revokes a partition, handlers working
-on its records are cancelled and their records are not settled. Only the receiver commits offsets, and only
-up to the lowest offset still owed.
+on its records are cancelled and their records are not settled. Receiver and subscriber settlements
+share the contiguous-prefix rule: committed progress never passes the lowest offset still owed.
 
 A `Reject` with no dead-letter destination is refused by the receiver and redelivered by the subscriber; a
 rejected record is never committed past without a copy.
@@ -125,7 +141,7 @@ rejected record is never committed past without a copy.
 ### Receiving directly: the subscriber
 
 `ITransportSubscriber` is the direct-use API: it calls your handler on the consumer's poll loop, one record at a
-time. The consumer does not poll while a handler runs, and a consumer that does not poll within
+time. The subscriber does not poll while its handler runs, and a consumer that does not poll within
 `MaxPollIntervalMs` (default 300 000 ms) is removed from its group, after which its partitions' records run on
 another member. So each handler invocation gets a budget of 90% of `MaxPollIntervalMs`: its cancellation token
 is cancelled when the budget runs out, and a handler that outlives it is treated as lost even if it returns an
@@ -135,8 +151,44 @@ overrun is logged (event 22955) and counted on `dispatch.transport.messages.hand
 Handlers on the subscriber must finish inside `MaxPollIntervalMs`. For handlers that can run longer, use the
 inbound pump, which runs handlers off the poll loop.
 
+### Shared consumer ownership and shutdown
+
+Configure receive topics with `MapTopic<T>()` or the named `KafkaOptions.Topic` setting.
+The group ID is not a topic fallback. A receiver can start without first starting a subscriber.
+Each received message's `Source` identifies the topic that supplied that record.
+If both adapters run for the same registration, they share one consumer and compete for records;
+this is not a way to deliver each record to two handlers.
+
+Stopping or disposing a subscriber leaves its sibling receiver usable. Normal subscription
+cancellation lets the active handler finish its decision. Explicit `DisposeAsync()` also signals
+cancellation to handler and dead-letter work, then drains it. Work that stops without a trusted
+decision becomes available for redelivery; a completed decision is not blindly replayed after an
+ambiguous commit failure. Handlers must remain idempotent because delivery is at least once.
+
+Disposal is cooperative: a handler that ignores cancellation can delay it. Invoke disposal from
+outside the active callback. To request shutdown from a callback, cancel the subscription token;
+awaiting disposal of that same active subscription would wait on the callback itself.
+
+Service-provider disposal stops new receive operations and drains entered operations and
+subscriptions before closing the consumer created by the framework. It does not wait for every
+acknowledgement of messages already returned to a receiver caller. Those unsettled records remain
+owed for broker redelivery.
+
+If you register your own native consumer instance or factory, the framework drains its operations
+without calling `Close()` on that supplied handle. DI still disposes service-factory results;
+preconstructed singleton instances remain caller-owned. You are responsible for graceful native
+close behavior for these overrides.
+
+The native `IConsumer<string, byte[]>` exposed by `GetService` is an explicit interoperability
+escape. Do not interleave native subscription, polling, offset or lifetime mutations with framework
+receiving: those calls bypass the framework's progress and ownership guarantees.
+
 ### Standalone Registration
 ```csharp
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 
 services.AddDispatch(dispatch =>
@@ -147,15 +199,131 @@ services.AddDispatch(dispatch =>
 services.AddKafkaTransport(kafka =>
 {
     kafka.BootstrapServers("localhost:9092")
+         .RequireTls(false) // Local plaintext broker only
          .ConfigureConsumer(consumer => consumer.GroupId("order-service"))
          .MapTopic<OrderCreatedEvent>("dispatch.events");
 });
+
+public sealed record OrderCreatedEvent(Guid Id) : IDispatchEvent;
 ```
 
 Kafka registers a keyed `IMessageBus` named `kafka`:
 ```csharp
 var bus = serviceProvider.GetRequiredKeyedService<IMessageBus>("kafka");
 ```
+
+## Dead-letter inspection and replay
+
+Register the manager with the exact, case-sensitive transport name. Each named manager owns its
+reader and writer and uses that name's `KafkaOptions`, `KafkaCloudEventOptions`, and
+`KafkaDeadLetterOptions`. Configure the source topic used for inspection, statistics, and purge
+explicitly; `MapTopic<T>` routes messages but does not select the manager's administrative topic.
+
+```csharp
+using Confluent.Kafka;
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Transport;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.AddKafkaTransport("orders", kafka => kafka
+    .BootstrapServers("broker:9093")
+    .UseSecurityProtocol(SecurityProtocol.Ssl)
+    .ConfigureConsumer(consumer => consumer.GroupId("orders-worker"))
+    .MapTopic<OrderCreatedEvent>("orders"));
+services.Configure<KafkaOptions>("orders", options => options.Topic = "orders");
+services.AddKafkaDeadLetterQueue("orders", options =>
+    options.ConsumerGroupId = "orders-dlq-admin");
+services.AddTransportInboundPump("orders");
+
+// Resolve from the application's built service provider.
+using var serviceProvider = services.BuildServiceProvider();
+var manager = serviceProvider.GetRequiredKeyedService<IDeadLetterQueueManager>("orders");
+
+public sealed record OrderCreatedEvent(Guid Id) : IDispatchEvent;
+```
+
+The default suffix makes this manager inspect `orders.dead-letter`. If independent administrators
+read the same broker and topic, give them different DLQ consumer group IDs; using the same group
+shares partitions and committed progress. Named client ownership does not change Kafka group semantics.
+Options are captured when the manager is first resolved, before either native client is built.
+
+**Named-options migration:** a callback passed to `AddKafkaDeadLetterQueue("orders", ...)` configures
+only `"orders"`. Move settings previously supplied through unnamed `Configure<KafkaOptions>`,
+`Configure<KafkaCloudEventOptions>`, or `Configure<KafkaDeadLetterOptions>` to the matching name.
+The no-name `AddKafkaDeadLetterQueue(...)` overload retains unnamed options and the keyed service
+`"default"` for legacy administrative use. For an inbound transport literally named `"default"`, call
+`AddKafkaDeadLetterQueue("default", ...)` explicitly: the legacy unnamed manager is refused before
+receiving. A custom `IDeadLetterQueueManager` registered for the exact key is a trusted override;
+framework registration preserves it, and later custom registrations follow normal DI precedence.
+
+Kafka's DLQ manager keeps a bounded inventory of observed records. Repeated reads, peeks and statistics
+return fresh copies of retained snapshots, so discarded or modified DTOs can be read again on the same
+manager. Statistics are a bounded sample, not a complete broker inventory.
+
+Reprocessing honors `RemoveFromDlq`:
+
+- `false` publishes the message and keeps the source record owed.
+- `true` publishes, then attempts removal using the current manager's issued source receipt. Preserve
+  the returned metadata when cloning a DTO. Constructed, imported and stale DTOs are still publishable,
+  but cannot authorize source removal; the result records one failure explaining that a destination
+  copy may exist and removal is unconfirmed.
+
+Removal advances only through the terminal prefix of the records actually observed in each partition.
+A filtered, unselected, failed, malformed or deliberately retained record blocks later removal in that
+partition. A published record behind such a hole is also a partial failure. The batch's final broker
+confirmation determines its results, so reordered input can close the hole before the method returns.
+Independent partitions can progress separately. Retrying a public reprocess request publishes again;
+internal commit retry alone does not. Use idempotent destination handling for these possible duplicates.
+
+Configure the retained-content budgets through `KafkaDeadLetterOptions`:
+
+| Option | Default | Constraint |
+| --- | --- | --- |
+| `MaxTrackedRecords` | 10,000 | Positive; includes raw faults and terminal records awaiting confirmation |
+| `MaxRetainedBytes` | 64 MiB | At least `MaxRetainedRecordBytes` |
+| `MaxRetainedRecordBytes` | 4 MiB | At least 1,024 bytes |
+
+Accounting includes fixed record/header charges, UTF-16 strings and byte arrays. It does not bound
+the whole managed heap, native fetch buffers or caller-held DTOs. At capacity, held snapshots remain
+readable without fetching new work. An oversized record is refused before retaining its payload,
+without committing it; minimal source-tracking state remains. Raise the limit before creating a new
+manager to inspect it, or explicitly purge it.
+
+Long administrative pauses can exceed `MaxPollIntervalMs`; cached reads do not promise continuous
+group membership. After a failed commit, the next read retries only the already-earned prefix. If that
+cannot be confirmed, the manager drains and releases its old assignment before rejoining at the
+broker's committed position. A native resume-poll error or retirement timeout leaves recovery pending;
+a later read on the same manager continues it. `ConsumeTimeout` must be positive and fit in 32-bit
+milliseconds, and bounds each retirement-drain attempt.
+
+Purge deliberately accepts raw records with usable source coordinates, including decode failures and
+oversized records, in streamed batches. A decode failure without usable coordinates requires retiring
+the assignment before further progress. Purge advances this DLQ consumer group's offsets, not physical
+topic deletion. Continuing writes can prolong purge until cancellation; it is not an atomic fixed-horizon
+snapshot operation.
+
+Each framework DLQ writer owns a separate, nontransactional producer for dead-letter copies and
+reprocessing. It inherits its manager's `KafkaOptions` connection/security settings and
+`KafkaCloudEventOptions` producer settings, then forces both acknowledgement aliases to `all`,
+background polling, and delivery reports that include persistence status. It removes `transactional.id`
+and `delivery.report.only.error`. Only `PersistenceStatus.Persisted` permits publication success;
+unconfirmed results, native failures and cancellation cannot authorize source removal. An unknown
+acknowledgement can still mean a copy exists, so retries may duplicate it. Aborting an application's
+business transaction does not roll back the private writer's copies.
+
+**Migration:** registering a global `IProducer<string, byte[]>` no longer redirects the default DLQ
+writer. Configure the DLQ connection through the matching named Kafka options, including its broker credentials.
+Business-bus producer overrides retain their existing behavior. An internally supplied producer is
+borrowed and remains a trusted boundary: it must report reliable acknowledgements and must not return
+a delivery still subject to an open transaction. A `Persisted` result alone cannot certify that an
+external transaction committed. The private client is disposed once with its wrapper; disposal does
+not promise to drain concurrent publication calls.
+
+A poison record's permanent size refusal triggers a body-less tombstone. Deliberate discard
+requires the tombstone's own permanent size refusal. ACL, missing-topic, transient and unconfirmed
+tombstone failures leave the source owed. These guarantees do not change the NativeAOT limitation above.
 
 ## Configuration
 
@@ -253,10 +421,16 @@ kafka.BootstrapServers("broker:9093")
 ```
 
 ### Consumer Options
-Configure the underlying Kafka client via `KafkaOptions`:
+Configure the underlying Kafka client via `KafkaOptions` using the exact transport name.
+This example uses the default name `"kafka"`; substitute your registration name when different.
+Register this callback after `AddKafkaTransport` when it should override fluent settings:
 
 ```csharp
-services.Configure<KafkaOptions>(options =>
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "broker1:9092,broker2:9092";
     options.ConsumerGroup = "order-service";
@@ -303,10 +477,15 @@ or binary mode.
 Configure CloudEvents via `ConfigureCloudEvents()` on the transport builder for delivery guarantees, partitioning, and topic creation:
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 services.AddKafkaTransport(kafka =>
 {
     kafka.BootstrapServers("localhost:9092")
+         .RequireTls(false) // Local plaintext broker only
          .ConfigureCloudEvents(ce =>
          {
              ce.DefaultTopic = "dispatch.events";
@@ -322,37 +501,57 @@ services.AddKafkaTransport(kafka =>
 });
 ```
 
-Alternatively, use the standalone extension method:
+Install the Kafka CloudEvents mapping separately from choosing payload serialization. For a named
+transport, configure its CloudEvents settings through the builder above or matching named options:
 
 :::note Trimming and Native AOT
-The CloudEvents mapper bundled with this transport serializes the message payload with
-reflection-based JSON, so these registrations carry `[RequiresUnreferencedCode]` and
-`[RequiresDynamicCode]`. A host that trims or publishes ahead of time gets a warning at the
-call. To compose without the requirement, register your own `ICloudEventEncoder<TOutbound>`
-backed by a source-generated serializer.
+`AddCloudEvents(MyPayloadContext.Default)` supplies generated JSON metadata for the payloads.
+The no-argument `AddCloudEvents()` chooses reflection-based serialization and carries trimming and
+dynamic-code warnings. `AddCloudEventsForKafka()` installs the transport mapping without choosing a
+payload serializer. Generated metadata addresses payload serialization; the shipping Kafka dependency's
+NativeAOT limitation still applies.
 :::
 
 ```csharp
-// Choose how CloudEvent payloads are serialized. This is required once, and the transport
-// registration below reports it at startup if you leave it out.
-//   - with a source-generated context: reflection-free, and safe to trim or publish ahead-of-time
-//   - AddCloudEvents() with no argument: the reflective path, annotated so your build warns you
-services.AddDispatch(dispatch => dispatch.AddCloudEvents(MyPayloadContext.Default));
-services.AddCloudEventsForKafka(options =>
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Serialization;
+
+public static class KafkaCloudEvents
 {
-    options.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
-    options.Producer.AcknowledgmentLevel = KafkaAckLevel.All;
-});
+    public static void Configure(IServiceCollection services, JsonSerializerContext payloadContext)
+    {
+        // Choose how CloudEvent payloads are serialized. This is required once, and the transport
+        // registration below reports it at startup if you leave it out.
+        //   - with a source-generated context: uses generated payload metadata
+        //   - AddCloudEvents() with no argument: the reflective path, annotated so your build warns you
+        services.AddDispatch(dispatch => dispatch.AddCloudEvents(payloadContext));
+        services.AddCloudEventsForKafka();
+        services.Configure<KafkaCloudEventOptions>("kafka", options =>
+        {
+            options.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
+            options.Producer.AcknowledgmentLevel = KafkaAckLevel.All;
+        });
+    }
+}
 ```
+
+The callback overload of `AddCloudEventsForKafka(...)` configures unnamed options. Use the exact
+transport name for settings consumed by a named bus or DLQ manager.
 
 ### Transactions (Exactly-Once)
 Enable transactional publishing for exactly-once semantics:
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 services.AddKafkaTransport(kafka =>
 {
     kafka.BootstrapServers("localhost:9092")
+         .RequireTls(false) // Local plaintext broker only
          .ConfigureProducer(producer =>
          {
              producer.Acks(KafkaAckLevel.All)
@@ -363,9 +562,10 @@ services.AddKafkaTransport(kafka =>
 ```
 
 ## Topic Resolution
-Dispatch uses `KafkaOptions.Topic` when set; otherwise it falls back to
-`KafkaCloudEventOptions.DefaultTopic`. Set one of them explicitly to avoid runtime
-errors.
+Business publishing resolves an exact runtime-type `MapTopic<T>` mapping first, then the transport's
+named `KafkaOptions.Topic`, then its named `KafkaCloudEventOptions.DefaultTopic`. Configure a mapping
+or fallback for each published message type. DLQ administration separately uses the manager's named
+`KafkaOptions.Topic` (or `"default"` when empty); set it explicitly to inspect the intended topic.
 
 ## Health Checks
 When using transport adapters, register aggregate health checks (for message bus-only usage, implement a custom check around the Kafka client):
@@ -395,10 +595,16 @@ services.AddOpenTelemetry()
 Add schema validation, evolution, and Confluent wire format interoperability with `UseConfluentSchemaRegistry()`:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 services.AddKafkaTransport("events", kafka =>
 {
     kafka.BootstrapServers("localhost:9092")
+         .RequireTls(false) // Local plaintext broker only
          .UseConfluentSchemaRegistry(registry =>
          {
              registry.SchemaRegistryUrl("http://localhost:8081")
@@ -407,6 +613,8 @@ services.AddKafkaTransport("events", kafka =>
          })
          .MapTopic<OrderCreated>("orders-topic");
 });
+
+public sealed record OrderCreated(Guid Id) : IDispatchEvent;
 ```
 
 Users who don't call `UseConfluentSchemaRegistry()` are unaffected -- standard JSON serialization is used.

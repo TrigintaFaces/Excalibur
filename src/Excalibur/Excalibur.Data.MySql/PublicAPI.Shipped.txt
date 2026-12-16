@@ -3,19 +3,23 @@ Excalibur.Data.MySql.MySqlPersistenceProvider
 Excalibur.Data.MySql.MySqlPersistenceProvider.ConnectionString.get -> string!
 Excalibur.Data.MySql.MySqlPersistenceProvider.CreateConnectionAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask<System.Data.IDbConnection!>
 Excalibur.Data.MySql.MySqlPersistenceProvider.CreateTransactionScope(System.Data.IsolationLevel isolationLevel = System.Data.IsolationLevel.ReadCommitted, System.TimeSpan? timeout = null) -> Excalibur.Data.Persistence.ITransactionScope!
+Excalibur.Data.MySql.MySqlPersistenceProvider.DatabaseType.get -> string!
 Excalibur.Data.MySql.MySqlPersistenceProvider.Dispose() -> void
 Excalibur.Data.MySql.MySqlPersistenceProvider.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteAsync<TResult>(Excalibur.Data.IDataRequest<System.Data.IDbConnection!, TResult>! request, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TResult>!
+Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteBatchAsync(System.Collections.Generic.IEnumerable<Excalibur.Data.IDataRequest<System.Data.IDbConnection!, object!>!>! requests, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<object!>!>!
+Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteBatchInTransactionAsync(System.Collections.Generic.IEnumerable<Excalibur.Data.IDataRequest<System.Data.IDbConnection!, object!>!>! requests, Excalibur.Data.Persistence.ITransactionScope! transactionScope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<object!>!>!
 Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteInTransactionAsync<TConnection, TResult>(Excalibur.Data.IDataRequest<TConnection, TResult>! request, Excalibur.Data.Persistence.ITransactionScope! transactionScope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<TResult>!
 Excalibur.Data.MySql.MySqlPersistenceProvider.GetMetricsAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IDictionary<string!, object!>!>!
 Excalibur.Data.MySql.MySqlPersistenceProvider.GetService(System.Type! serviceType) -> object?
-Excalibur.Data.MySql.MySqlPersistenceProvider.InitializeAsync(Excalibur.Data.Persistence.IPersistenceOptions! options, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+Excalibur.Data.MySql.MySqlPersistenceProvider.InitializeAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 Excalibur.Data.MySql.MySqlPersistenceProvider.IsAvailable.get -> bool
 Excalibur.Data.MySql.MySqlPersistenceProvider.MySqlPersistenceProvider(Microsoft.Extensions.Options.IOptions<Excalibur.Data.MySql.MySqlProviderOptions!>! options, Microsoft.Extensions.Logging.ILogger<Excalibur.Data.MySql.MySqlPersistenceProvider!>! logger) -> void
 Excalibur.Data.MySql.MySqlPersistenceProvider.Name.get -> string!
 Excalibur.Data.MySql.MySqlPersistenceProvider.ProviderType.get -> string!
 Excalibur.Data.MySql.MySqlPersistenceProvider.RetryPolicy.get -> Excalibur.Data.Resilience.IDataRequestRetryPolicy!
 Excalibur.Data.MySql.MySqlPersistenceProvider.TestConnectionAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
+Excalibur.Data.MySql.MySqlPersistenceProvider.ValidateRequest<TResult>(Excalibur.Data.IDataRequest<System.Data.IDbConnection!, TResult>! request) -> bool
 Excalibur.Data.MySql.MySqlPoolingOptions
 Excalibur.Data.MySql.MySqlPoolingOptions.ClearPoolOnDispose.get -> bool
 Excalibur.Data.MySql.MySqlPoolingOptions.ClearPoolOnDispose.set -> void
@@ -72,7 +76,3 @@ static Microsoft.Extensions.DependencyInjection.MySqlHealthChecksBuilderExtensio
 static Microsoft.Extensions.DependencyInjection.MySqlServiceCollectionExtensions.AddExcaliburMySql(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.MySqlServiceCollectionExtensions.AddExcaliburMySql(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Excalibur.Data.MySql.MySqlProviderOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static Microsoft.Extensions.DependencyInjection.MySqlServiceCollectionExtensions.AddExcaliburMySql(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! configurationSection) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-Excalibur.Data.MySql.MySqlPersistenceProvider.DatabaseType.get -> string!
-Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteBatchAsync(System.Collections.Generic.IEnumerable<Excalibur.Data.IDataRequest<System.Data.IDbConnection!, object!>!>! requests, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<object!>!>!
-Excalibur.Data.MySql.MySqlPersistenceProvider.ExecuteBatchInTransactionAsync(System.Collections.Generic.IEnumerable<Excalibur.Data.IDataRequest<System.Data.IDbConnection!, object!>!>! requests, Excalibur.Data.Persistence.ITransactionScope! transactionScope, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<System.Collections.Generic.IEnumerable<object!>!>!
-Excalibur.Data.MySql.MySqlPersistenceProvider.ValidateRequest<TResult>(Excalibur.Data.IDataRequest<System.Data.IDbConnection!, TResult>! request) -> bool

@@ -75,7 +75,7 @@ internal readonly struct SubjectKeyHandle : IEquatable<SubjectKeyHandle>
 	/// <returns>The resolved owner, without normalization or fallback.</returns>
 	/// <exception cref="ArgumentException">The owner is absent, blank or exceeds the supported length.</exception>
 	/// <remarks>The explicit default tenant and the untenanted storage partition are distinct owners.</remarks>
-	internal static TenantId OwningTenant(string? tenantId) => new(tenantId!);
+	internal static TenantId OwningTenant(string tenantId) => new(tenantId);
 	/// <summary>
 	/// Derives the handle from a RAW data-subject identifier — the write path, which holds one.
 	/// </summary>

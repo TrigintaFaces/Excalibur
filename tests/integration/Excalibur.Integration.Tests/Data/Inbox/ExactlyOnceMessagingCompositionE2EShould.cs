@@ -182,7 +182,7 @@ public sealed class ExactlyOnceMessagingCompositionE2EShould : IAsyncLifetime
 			await using var provider = BuildComposedProvider(services =>
 			{
 				_ = services.AddSingleton(counter);
-				_ = services.AddScoped<IActionHandler<RecordPayment>, RecordPaymentHandler>();
+				_ = services.AddActionHandler<RecordPayment, RecordPaymentHandler>(ServiceLifetime.Scoped);
 			});
 			provider.GetRequiredService<Microsoft.Extensions.Options.IStartupValidator>().Validate();
 

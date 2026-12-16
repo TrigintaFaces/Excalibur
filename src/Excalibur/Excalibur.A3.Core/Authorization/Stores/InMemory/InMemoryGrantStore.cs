@@ -40,7 +40,7 @@ internal sealed class InMemoryGrantStore
 	private State _state = new(
 		ImmutableDictionary.Create<string, Grant>(StringComparer.Ordinal),
 		ImmutableDictionary.Create<string, long>(StringComparer.Ordinal),
-		ImmutableDictionary<(string, Guid), Operation>.Empty);
+		[]);
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="InMemoryGrantStore"/> class.
@@ -433,13 +433,12 @@ internal sealed class InMemoryGrantStore
 	// A revoked grant is removed, so every held grant is non-revoked; the filters are ordinal equality, and a
 	// null filter -- never an empty one -- leaves its field unconstrained.
 	private List<Grant> Match(string? tenantId, string? userId, string? grantType, string? qualifier) =>
-		Snapshot.Values
+		[.. Snapshot.Values
 			.Where(g =>
 				(tenantId is null || string.Equals(g.TenantId, tenantId, StringComparison.Ordinal)) &&
 				(userId is null || string.Equals(g.UserId, userId, StringComparison.Ordinal)) &&
 				(grantType is null || string.Equals(g.GrantType, grantType, StringComparison.Ordinal)) &&
-				(qualifier is null || string.Equals(g.Qualifier, qualifier, StringComparison.Ordinal)))
-			.ToList();
+				(qualifier is null || string.Equals(g.Qualifier, qualifier, StringComparison.Ordinal)))];
 
 	private static void ThrowIfEmptyFilter(string? userId, string? grantType, string? qualifier)
 	{

@@ -42,6 +42,12 @@ Use the version resolved for the generated project. Apply that script to `Excali
 SSMS or `sqlcmd`, which process its `GO` batch separators. The script creates the default outbox,
 transport-delivery, fence and dead-letter tables; it does not create the database.
 
+The generated host calls `AddOutboxSchemaValidation()`, which reads the catalog once at startup. Until
+you apply the script the outbox table is absent, which is reported as an error and the host starts; once
+the table exists, a later package version that binds a column the table lacks stops the host and names
+the column and the script, instead of delivering messages whose rows are never marked. Remove the call if
+your schema is owned centrally and you would rather not take the startup round trip.
+
 Set `ConnectionStrings:OutboxStore` in the generated application's configuration to a connection
 string for that database. The environment-variable equivalent is `ConnectionStrings__OutboxStore`.
 Use credentials appropriate for your SQL Server instance; the scaffold's trusted-connection default

@@ -96,9 +96,9 @@ var services = new ServiceCollection();
 // Add logging (minimal setup for demo)
 services.AddLogging(builder => builder.SetMinimumLevel(LogLevel.Warning));
 
-// Handler activation for anything the generated direct-dispatch table does not cover. Registered
-// BEFORE AddDispatch, because Dispatch adds its default activator only if none is present -- and
-// that default compiles expressions, which a Native AOT build cannot do.
+// Explicit AOT activator for handlers outside the generated activation table. Register it before
+// AddDispatch, which supplies a default only when no activator is present. Both activators use
+// compiled invocation metadata; selecting this activator does not enable runtime code generation.
 services.AddSingleton<IHandlerActivator, AotHandlerActivator>();
 
 // One call states the source-generation relationship. It registers the source-generator-discovered

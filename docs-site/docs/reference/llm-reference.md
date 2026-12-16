@@ -92,7 +92,7 @@ CQRS types are in `Excalibur.Application`. They extend Dispatch's `IDispatchActi
 
 | Type | Kind | Key Members |
 |---|---|---|
-| `ICommand` | Command interface | Extends `IDispatchAction`. Has `Id`, `MessageId`, `CorrelationId`, `TenantId`, `TransactionBehavior`. |
+| `ICommand` | Command interface | Extends `IDispatchAction`. Has `Id`, `MessageId`, `CorrelationId`, `TenantId`. Transactions are declared with `[Transaction]` on the message type, not by a property on the command. |
 | `ICommand<TResult>` | Command with result | Extends `ICommand` + `IDispatchAction<TResult>` |
 | `CommandBase` | Command base class | Constructor: `CommandBase(Guid correlationId, string? tenantId = null)`. Provides `Id`, `MessageId`, `Headers`, transaction control. |
 | `CommandBase<TResponse>` | Command with result | Extends `CommandBase`, implements `ICommand<TResponse>` |
@@ -317,18 +317,19 @@ required parameter: inside a handler, pass the `context` parameter of `HandleAsy
 ## Aggregate + Event Sourcing Pattern
 
 ```csharp
+using Excalibur.EventSourcing;
 using Excalibur.Domain.Model;
 using Excalibur.Dispatch;
 
 // 1. Define domain events (every event declares its stable name)
-[MessageName("Contoso.Orders.OrderCreated")]
-public record OrderCreated(string OrderId, string CustomerId) : DomainEvent;
+[MessageName("Contoso.Orders.PurchaseCreated")]
+public record PurchaseCreated(string OrderId, string CustomerId) : DomainEvent;
 
-[MessageName("Contoso.Orders.ItemAdded")]
-public record ItemAdded(string OrderId, string ItemId) : DomainEvent;
+[MessageName("Contoso.Orders.PurchaseItemAdded")]
+public record PurchaseItemAdded(string OrderId, string ItemId) : DomainEvent;
 
 // 2. Define the aggregate
-[MessageName("OrderAggregate")]
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot
 {
     public string CustomerId { get; private set; } = string.Empty;
@@ -337,14 +338,14 @@ public class OrderAggregate : AggregateRoot
     public OrderAggregate(string id) => Id = id;
 
     // Commands raise events
-    public void Create(string customerId)
+    public void Start(string customerId)
     {
-        RaiseEvent(new OrderCreated(Id, customerId));
+        RaiseEvent(new PurchaseCreated(Id, customerId));
     }
 
     public void AddItem(string itemId)
     {
-        RaiseEvent(new ItemAdded(Id, itemId));
+        RaiseEvent(new PurchaseItemAdded(Id, itemId));
     }
 
     // Pattern-matching event application (no reflection, O(1))
@@ -352,12 +353,12 @@ public class OrderAggregate : AggregateRoot
     {
         switch (domainEvent)
         {
-            case OrderCreated e:
+            case PurchaseCreated e:
             {
                 CustomerId = e.CustomerId;
                 return true;
             }
-            case ItemAdded e:
+            case PurchaseItemAdded e:
             {
                 Items.Add(e.ItemId);
                 return true;
@@ -369,20 +370,20 @@ public class OrderAggregate : AggregateRoot
 }
 
 // 3. Define the command the handler accepts
-public record PlaceOrder(string CustomerId) : IDispatchAction;
+public record SubmitPurchase(string CustomerId) : IDispatchAction;
 
 // 4. Use in a handler
-public sealed class PlaceOrderHandler : IActionHandler<PlaceOrder>
+public sealed class SubmitPurchaseHandler : IActionHandler<SubmitPurchase>
 {
     private readonly IEventSourcedRepository<OrderAggregate> _repository;
 
-    public PlaceOrderHandler(IEventSourcedRepository<OrderAggregate> repository)
+    public SubmitPurchaseHandler(IEventSourcedRepository<OrderAggregate> repository)
         => _repository = repository;
 
-    public async ValueTask HandleAsync(PlaceOrder action, IMessageContext context, CancellationToken cancellationToken)
+    public async ValueTask HandleAsync(SubmitPurchase action, IMessageContext context, CancellationToken cancellationToken)
     {
         var order = new OrderAggregate(Guid.NewGuid().ToString());
-        order.Create(action.CustomerId);
+        order.Start(action.CustomerId);
 
         await _repository.SaveAsync(order, cancellationToken).ConfigureAwait(false);
     }

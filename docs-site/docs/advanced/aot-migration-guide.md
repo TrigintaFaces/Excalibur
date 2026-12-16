@@ -174,9 +174,9 @@ Not all packages are AOT-compatible. Check the [AOT Compatibility Matrix](aot-co
 |------------------|---------------------|
 | `JsonEventSerializer` (default) | `AotJsonEventSerializer` (opt in with `AddAotEventSerializer(...)`) |
 | Assembly-scanned handler discovery | `AddDiscoveredHandlers()` or `[AutoRegister]` |
-| `ResultFactoryCache` (reflection) | `ResultFactoryRegistry` (source-generated) |
 | `Type.GetType()` for deserialization | `TypeResolver` + `EventStoreTypeMap` (source-generated) |
-| Runtime `Expression.Lambda` invokers | Source-generated `HandlerInvoker` dispatch |
+
+Handler invocation and local result construction already use compiled registrations on both managed and native runtimes. Custom invokers or buses that use result-only metadata need a prebound result contract, supplied by generated registration or `ResultFactoryRegistry.RegisterFactory<TResponse>()`.
 
 ### Dependency Paths Requiring Verification
 
@@ -219,10 +219,9 @@ If you see warnings, check:
 
 ## Runtime Behavior
 
-Selected framework paths, including typed result construction, use `RuntimeFeature.IsDynamicCodeSupported` to choose an implementation:
+Handler invocation and local typed result construction use the same compiled registration authority in managed and native applications. Generated adapters, typed registration helpers and explicit compiled registrations supply those plans; dynamic code availability does not enable a reflective invocation fallback.
 
-- **Dynamic code supported:** the selected path can use its dynamic implementation. This does not establish zero overhead.
-- **Dynamic code unsupported:** the selected path requires its generated or statically registered alternative. This does not establish that the entire application is reflection-free or Native AOT-compatible.
+Other components retain runtime-dependent choices. DI constructor factory creation can compile expressions on JIT runtimes and use preserved constructor metadata under Native AOT. The default event serializer also depends on runtime capabilities. These choices do not establish that the entire application is reflection-free or Native AOT-compatible.
 
 The shared `AddDispatch()` entry point does not prove equivalent behavior across deployment modes. Verify generated registrations, serialization contracts and dependency paths by publishing and executing the native application, including cancellation and error cases. Measure managed hot-path execution, native execution and process startup separately.
 

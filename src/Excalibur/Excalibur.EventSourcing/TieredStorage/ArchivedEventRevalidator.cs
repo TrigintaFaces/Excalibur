@@ -132,6 +132,6 @@ internal sealed class ArchivedEventRevalidator
 		}
 
 		// Do not expose the cached array: callers own returned payloads and may mutate them.
-		return original with { EventData = cold.EventData!.ToArray(), ArchivedAt = archivedAt };
+		return original with { EventData = [.. cold.EventData!], ArchivedAt = archivedAt };
 	}
 }

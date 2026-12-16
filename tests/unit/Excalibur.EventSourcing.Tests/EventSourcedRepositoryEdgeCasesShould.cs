@@ -53,7 +53,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 
 	}
 
-	[MessageName("EdgeCaseAggregate")]
+	[StreamName("EdgeCaseAggregate")]
 	private sealed class EdgeCaseAggregate : AggregateRoot
 	{
 		public EdgeCaseAggregate() { }
@@ -500,7 +500,7 @@ public sealed class EventSourcedRepositoryEdgeCasesShould
 			.MustHaveHappenedOnceExactly();
 	}
 
-	[MessageName("GuidAggregate")]
+	[StreamName("GuidAggregate")]
 	private sealed class GuidAggregate : AggregateRoot<Guid>
 	{
 		public GuidAggregate() : base(Guid.Empty) { }

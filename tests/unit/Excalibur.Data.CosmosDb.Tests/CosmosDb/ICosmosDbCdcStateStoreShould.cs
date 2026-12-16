@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
 using Excalibur.Cdc.CosmosDb;
+using Excalibur.Dispatch;
 
 namespace Excalibur.Data.Tests.CosmosDb;
 
@@ -79,7 +80,11 @@ public sealed class ICosmosDbCdcStateStoreShould
 
 		// Assert
 		method.ShouldNotBeNull();
-		method.ReturnType.ShouldBe(typeof(Task));
+		method.ReturnType.ShouldBe(
+			typeof(Task<CdcPositionSaveOutcome>),
+			"a save that can decline MUST report the outcome in its return type. A plain Task makes 'it "
+			+ "refused' and 'it wrote' the same observation at the confirm site, which then publishes a "
+			+ "checkpoint the store does not hold.");
 	}
 
 	[Fact]

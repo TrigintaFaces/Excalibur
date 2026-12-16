@@ -127,7 +127,6 @@ something a version upgrade did to you while you were not looking.
 | Script |
 |---|
 | `scripts/01-SagaSchema.sql` |
-| `scripts/02-SagaCorrelationIndex.sql` |
 | `scripts/02-SagaMonitoringSchema.sql` |
 | `scripts/SagaTimeouts.sql` |
 

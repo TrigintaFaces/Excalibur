@@ -602,7 +602,7 @@ public sealed class PulsarTransportReceiverShould : IAsyncDisposable
 		{
 			copied["pulsar.receipt_entry"] = "fabricated lifetime";
 		}
-		var unbound = new TransportReceivedMessage { Id = original.Id, ProviderData = copied };
+		var unbound = new TransportReceivedMessage { DeliveryId = original.DeliveryId, ProviderData = copied };
 		var error = await Should.ThrowAsync<TransportSettlementException>(() => SettleAsync(unbound, reject, requeue));
 		AssertClassification(error, SettlementRetryability.Permanent);
 		AssertNoNativeSettlement();

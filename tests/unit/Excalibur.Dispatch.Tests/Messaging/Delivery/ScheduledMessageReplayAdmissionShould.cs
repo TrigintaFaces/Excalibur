@@ -340,6 +340,7 @@ internal sealed class LegacyScheduleWorkerTestHost : IAsyncDisposable
 		services.AddDispatch(dispatch => dispatch.UseMiddleware<ScheduleWorkerTestMiddleware>());
 		services.AddSingleton<DispatchJsonSerializer>();
 		services.AddSingleton(Handler);
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterDocumentHandler<ScheduleWorkerTestDocument, ScheduleWorkerTestHandler>();
 		services.AddSingleton<IDocumentHandler<ScheduleWorkerTestDocument>>(Handler);
 		_provider = services.BuildServiceProvider();
 		var options = Microsoft.Extensions.Options.Options.Create(new SchedulerOptions

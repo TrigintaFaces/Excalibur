@@ -21,6 +21,8 @@
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.EventSourcing\Excalibur.EventSourcing.csproj" />
     <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Saga\Excalibur.Saga.csproj" />
+    <!-- The published saga-timeout conformance kit the in-memory timeout store is bound to. -->
+    <ProjectReference Include="..\..\..\src\Excalibur\Excalibur.Testing.Conformance\Excalibur.Testing.Conformance.csproj" />
     <!-- From Excalibur.Dispatch.Patterns.ClaimCheck.InMemory.Tests -->
     <ProjectReference Include="..\..\..\src\Dispatch\Excalibur.Dispatch.Patterns.ClaimCheck.InMemory\Excalibur.Dispatch.Patterns.ClaimCheck.InMemory.csproj" />
     <!-- From Excalibur.Dispatch.Patterns.Hosting.Json.Tests -->

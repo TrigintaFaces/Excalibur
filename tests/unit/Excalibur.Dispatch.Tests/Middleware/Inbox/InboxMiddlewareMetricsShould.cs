@@ -168,7 +168,14 @@ public sealed class InboxMiddlewareMetricsShould
 			.Returns(isDuplicate);
 
 		var options = Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true });
-		return new InboxMiddleware(options, inboxStore: null, deduplicator, NullLogger<InboxMiddleware>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
+		return new InboxMiddleware(
+			options,
+			inboxStore: null,
+			deduplicator,
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()),
+			new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	private static InboxMiddleware CreateFullMiddleware(InboxEntry existingEntry)
@@ -181,7 +188,14 @@ public sealed class InboxMiddlewareMetricsShould
 			.Returns(new ValueTask<InboxEntry?>(existingEntry));
 
 		var options = Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true });
-		return new InboxMiddleware(options, store, deduplicator: null, NullLogger<InboxMiddleware>.Instance, new global::Tests.Shared.Helpers.TestMeterFactory());
+		return new InboxMiddleware(
+			options,
+			store,
+			deduplicator: null,
+			NullLogger<InboxMiddleware>.Instance,
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()),
+			new global::Tests.Shared.Helpers.TestMeterFactory());
 	}
 
 	private static IMessageContext CreateContext()
@@ -189,7 +203,12 @@ public sealed class InboxMiddlewareMetricsShould
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		_ = A.CallTo(() => context.Features).Returns(new Dictionary<Type, object>());
+		// The identifier is deliberate setup, so the fixture must also say it was SUPPLIED rather than
+		// minted. A context that states no provenance offers no deduplication identity, which would make
+		// the message unkeyable -- and these arms would then measure the bypass counter instead of the
+		// instruments they exist for.
 		_ = A.CallTo(() => context.MessageId).Returns("inbox-metric-msg");
+		_ = A.CallTo(() => context.MessageIdWasAssigned).Returns(true);
 		return context;
 	}
 

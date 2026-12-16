@@ -736,9 +736,11 @@ public abstract class KeyManagementProviderConformanceTestKit : ConformanceTestK
 			// any no caller was handed, must still be usable.
 			var racedKeyId = GenerateKeyId();
 
+#pragma warning disable RS0030 // Schedule independent conformance actors so synchronously completed provider calls can contend.
 			var results = await Task.WhenAll(Enumerable.Range(0, Writers).Select(_ => Task.Run(() => provider
 				.CreateKeyIfAbsentAsync(racedKeyId, EncryptionAlgorithm.Aes256Gcm, null, CancellationToken.None))))
 				.ConfigureAwait(false);
+#pragma warning restore RS0030
 
 			var highest = results.Max(static r => r.Version);
 

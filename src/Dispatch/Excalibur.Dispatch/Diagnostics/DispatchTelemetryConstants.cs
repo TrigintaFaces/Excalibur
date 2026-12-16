@@ -66,6 +66,14 @@ internal static class DispatchTelemetryConstants
 		/// <summary>
 		/// Audit logging middleware operations.
 		/// </summary>
+		/// <remarks>
+		/// The name sits under the AUDIT concern root rather than under <c>Excalibur.Dispatch.</c>, which is
+		/// deliberate — an auditor filtering for audit telemetry should not have to know which subsystem
+		/// emitted it. Because OpenTelemetry's <c>"A.*"</c> does not match <c>"A"</c> and this name shares no
+		/// prefix with the other roots, it must be subscribed BY NAME in <c>AddDispatchObservability()</c>;
+		/// it was not, so these spans were dropped for every consumer who registered observability the
+		/// documented way. If this constant is ever renamed, that subscription has to move with it.
+		/// </remarks>
 		public const string AuditLoggingMiddleware = "Excalibur.AuditLoggingMiddleware";
 
 		/// <summary>

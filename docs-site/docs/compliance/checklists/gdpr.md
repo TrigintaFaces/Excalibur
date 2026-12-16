@@ -26,19 +26,34 @@ This checklist provides step-by-step guidance for GDPR compliance using the Exca
 
 | Article | Title | Framework Status | Consumer Action | Evidence Location |
 |---------|-------|------------------|-----------------|-------------------|
-| **Article 5** | Lawfulness, Fairness, Transparency | ⚠️ PARTIAL | Document legal basis, privacy policy | N/A (business process) |
-| **Article 6** | Lawfulness of Processing | ⚠️ PARTIAL | Obtain consent/legal basis | N/A (business process) |
-| **Article 13-14** | Information to Data Subjects | ⚠️ PARTIAL | Provide privacy notices | N/A (business process) |
-| **Article 17** | Right to Erasure | ✅ SATISFIED | Inherit `IErasureService` | [Erasure workflow](../gdpr-erasure.md#erasure-workflow) |
-| **Article 17(3)** | Erasure Exceptions | ✅ SATISFIED | Inherit `ILegalHoldService` | [Legal holds](../gdpr-erasure.md#legal-holds) |
-| **Article 25** | Data Protection by Design | ⚠️ PARTIAL | Inherit `[PersonalData]` encryption — but register encryption, and annotate a `[DataSubjectId]` member on each record: this applies to events written through the event store, where an event whose `[PersonalData]` member cannot be encrypted (no data subject on the type, or a member that is not a writable `string` or `byte[]`) is refused by name; in projections, saga state and the other stores the attribute encrypts nothing. Data minimisation and purpose limitation remain yours | [Field-level encryption](../../security/encryption-architecture.md#personaldata-attribute) |
-| **Article 30** | Records of Processing Activities | ✅ SATISFIED | Inherit `IDataInventoryService` | [Data inventory](../gdpr-erasure.md#data-inventory) |
-| **Article 32** | Security of Processing | ⚠️ PARTIAL | Inherit encryption + the `IAuditLogger` API and its event taxonomy. **Nothing is audited automatically** — you choose the events and call `IAuditLogger` at each point. Availability, resilience and the regular testing Article 32(1)(d) requires are yours | [Encryption architecture](../../security/encryption-architecture.md), [audit logging](../../security/audit-logging.md) |
-| **Article 33-34** | Breach Notification | ⚠️ PARTIAL | Implement incident response | N/A (business process) |
+| **Article 5** | Lawfulness, Fairness, Transparency | **CONSUMER** | Document legal basis, privacy policy | N/A (business process) |
+| **Article 6** | Lawfulness of Processing | **CONSUMER** | Obtain consent/legal basis | N/A (business process) |
+| **Article 13-14** | Information to Data Subjects | **CONSUMER** | Provide privacy notices | N/A (business process) |
+| **Article 17** | Right to Erasure | **MECHANISM** | Inherit `IErasureService` | [Erasure workflow](../gdpr-erasure.md#erasure-workflow) |
+| **Article 17(3)** | Erasure Exceptions | **MECHANISM** | Inherit `ILegalHoldService` | [Legal holds](../gdpr-erasure.md#legal-holds) |
+| **Article 25** | Data Protection by Design | **CONSUMER** | Inherit `[PersonalData]` encryption — but register encryption, and annotate a `[DataSubjectId]` member on each record: this applies to events written through the event store, where an event whose `[PersonalData]` member cannot be encrypted (no data subject on the type, or a member that is not a writable `string` or `byte[]`) is refused by name; in projections, saga state and the other stores the attribute encrypts nothing. Data minimisation and purpose limitation remain yours | [Field-level encryption](../../security/encryption-architecture.md#personaldata-attribute) |
+| **Article 30** | Records of Processing Activities | **MECHANISM** | Inherit `IDataInventoryService` | [Data inventory](../gdpr-erasure.md#data-inventory) |
+| **Article 32** | Security of Processing | **CONSUMER** | Inherit encryption + the `IAuditLogger` API and its event taxonomy. **Nothing is audited automatically** — you choose the events and call `IAuditLogger` at each point. Availability, resilience and the regular testing Article 32(1)(d) requires are yours | [Encryption architecture](../../security/encryption-architecture.md), [audit logging](../../security/audit-logging.md) |
+| **Article 33-34** | Breach Notification | **CONSUMER** | Implement incident response | N/A (business process) |
 
 **Legend:**
-- ✅ SATISFIED: Framework provides technical implementation
-- ⚠️ PARTIAL: Framework provides tools, consumer configures business processes
+- **MECHANISM**: Framework provides technical implementation
+- **CONSUMER**: Framework provides tools, consumer configures business processes
+
+:::caution These marks are defined on THIS page only
+
+The four compliance checklists in this directory make **different** claims, so each uses its own mark
+rather than a shared symbol: `MECHANISM` here and in the FedRAMP checklist, `IMPLEMENTED` in the HIPAA
+checklist, and `VALIDATION` in the SOC 2 checklist, which is the weakest of the three. The mark names what
+it claims, so a mark copied out of one of these tables into an evidence package still carries its meaning.
+
+**No mark on any of these pages means a control has been assessed as met.** That assessment is yours and
+your auditor's; these tables state only what the framework supplies.
+
+**If you are assembling evidence, read the legend on the page you took the mark from**, and read the
+per-article row rather than the summary count — the rows carry the consumer action that the mark does not.
+
+:::
 
 ---
 
@@ -172,7 +187,7 @@ builder.Services.AddErasureScheduler();
 
 :::warning Shipped test evidence differs by provider and by what you count — verify against your own database
 
-`✅ SATISFIED` in the table above means **the framework provides a technical implementation**. It does not
+**MECHANISM** in the table above means **the framework provides a technical implementation**. It does not
 mean every provider of that implementation carries identical shipped test evidence. For the compliance
 stores the answer depends on which evidence you count, and the two counts point different ways — so count
 the one that bears on your control rather than the one that is easiest to grep.
@@ -690,7 +705,9 @@ foreach (var entry in dataMap.Entries)
 Implement appropriate technical and organizational measures to ensure data protection by design and by default.
 
 **Framework Implementation:**
-- Field-level encryption via `[PersonalData]` attribute
+- Field-level encryption of `[PersonalData]` properties **by the stores that honour the annotation**, on a
+  record that also carries `[DataSubjectId]`, once crypto-shredding is registered. The annotation is a
+  classification: on its own, and on any write your own code performs, it encrypts nothing.
 - Encryption at rest (AES-256-GCM)
 - Encryption in transit (TLS 1.2+)
 

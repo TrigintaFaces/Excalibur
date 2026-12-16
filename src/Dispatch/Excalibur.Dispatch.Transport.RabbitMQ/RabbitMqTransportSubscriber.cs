@@ -133,7 +133,7 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 				return;
 			}
 
-			LogMessageReceived(received.Id, Source);
+			LogMessageReceived(received.DeliveryId, Source);
 
 			try
 			{
@@ -144,25 +144,25 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 					case MessageAction.Acknowledge:
 						await _channel.BasicAckAsync(args.DeliveryTag, multiple: false, messageProcessingCts.Token)
 							.ConfigureAwait(false);
-						LogMessageAcknowledged(received.Id, Source);
+						LogMessageAcknowledged(received.DeliveryId, Source);
 						break;
 
 					case MessageAction.Reject:
 						await _channel.BasicNackAsync(args.DeliveryTag, multiple: false, requeue: false, messageProcessingCts.Token)
 							.ConfigureAwait(false);
-						LogMessageRejected(received.Id, Source);
+						LogMessageRejected(received.DeliveryId, Source);
 						break;
 
 					case MessageAction.Requeue:
 						await _channel.BasicNackAsync(args.DeliveryTag, multiple: false, requeue: true, messageProcessingCts.Token)
 							.ConfigureAwait(false);
-						LogMessageRequeued(received.Id, Source);
+						LogMessageRequeued(received.DeliveryId, Source);
 						break;
 				}
 			}
 			catch (Exception ex)
 			{
-				LogError(received.Id, Source, ex);
+				LogError(received.DeliveryId, Source, ex);
 				// Nack with requeue so the message becomes visible again for retry
 				try
 				{
@@ -171,7 +171,7 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 				}
 				catch (Exception nackEx)
 				{
-					LogError(received.Id, Source, nackEx);
+					LogError(received.DeliveryId, Source, nackEx);
 				}
 			}
 		};
@@ -290,7 +290,7 @@ internal sealed partial class RabbitMqTransportSubscriber : ITransportSubscriber
 
 		return new TransportReceivedMessage
 		{
-			Id = args.BasicProperties.MessageId ?? receiptHandle,
+			DeliveryId = args.BasicProperties.MessageId ?? receiptHandle,
 			MessageId = RabbitMqDeliveryIdentity.MessageId(args.BasicProperties),
 			Body = args.Body.ToArray(),
 			ContentType = args.BasicProperties.ContentType,

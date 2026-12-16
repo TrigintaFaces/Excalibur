@@ -24,7 +24,7 @@ public sealed class OrderLine
 	public decimal Total => Quantity * UnitPrice;
 }
 
-[MessageName("Order")]
+[StreamName("Order")]
 public sealed class OrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<OrderLine> _lines = [];

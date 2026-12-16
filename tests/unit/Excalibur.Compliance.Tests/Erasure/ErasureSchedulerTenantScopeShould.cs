@@ -530,11 +530,16 @@ public sealed class ErasureSchedulerTenantScopeShould
 		}
 	}
 
+	// The null suppression is deliberate and is the point of the fixture. ErasureStatus.TenantId is a
+	// required non-nullable member, so an unowned request is inexpressible in a correctly-typed program and
+	// the absent-identity arm below could not otherwise construct its input. The runtime refusal is kept
+	// because a consumer who suppresses the same way reaches the guard, and it is on a cold path: once per
+	// erasure scope, never per message.
 	private static ErasureStatus ScopeFixtureRequest(string? tenant) =>
 		new()
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
-			TenantId = tenant,
+			TenantId = tenant!,
 			RequestId = Guid.NewGuid(),
 			DataSubjectIdHash = "abc123hash",
 			IdType = DataSubjectIdType.Email,

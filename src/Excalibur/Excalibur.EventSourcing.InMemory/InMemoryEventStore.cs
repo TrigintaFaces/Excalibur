@@ -599,6 +599,12 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
 
  lock (aggregateEvents)
  {
+ // The audit linkage the three durable stores write into the tombstoned row, in the same shape, so a
+ // row read back from any store names the request that erased it. Built once per call rather than per
+ // event: it is constant across the stream.
+ var tombstoneMetadata = System.Text.Encoding.UTF8.GetBytes(
+ $"{{\"erased\":true,\"erasureRequestId\":\"{erasureRequestId}\"}}");
+
  var count = aggregateEvents.Count;
  for (var i = 0; i < aggregateEvents.Count; i++)
  {
@@ -607,7 +613,7 @@ internal sealed class InMemoryEventStore: IEventStore, IEventStoreErasure, IEven
  {
  EventType = TombstoneEventType,
  EventData = TombstonePayload,
- Metadata = null
+ Metadata = tombstoneMetadata
  };
  aggregateEvents[i] = tombstoned;
  _eventsById[(key.TenantId, original.EventId)] = tombstoned;

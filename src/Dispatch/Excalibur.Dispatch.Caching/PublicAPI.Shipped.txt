@@ -10,19 +10,9 @@ Excalibur.Dispatch.Caching.CacheBehaviorOptions.EnableStatistics.set -> void
 Excalibur.Dispatch.Caching.CacheBehaviorOptions.JitterRatio.get -> double
 Excalibur.Dispatch.Caching.CacheBehaviorOptions.JitterRatio.set -> void
 Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.BreakDuration.get -> System.TimeSpan
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.BreakDuration.set -> void
 Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.CacheCircuitBreakerOptions() -> void
 Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.Enabled.get -> bool
 Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.Enabled.set -> void
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.FailureThreshold.get -> int
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.FailureThreshold.set -> void
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.FailureWindow.get -> System.TimeSpan
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.FailureWindow.set -> void
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.HalfOpenSuccessThreshold.get -> int
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.HalfOpenSuccessThreshold.set -> void
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.HalfOpenTestLimit.get -> int
-Excalibur.Dispatch.Caching.CacheCircuitBreakerOptions.HalfOpenTestLimit.set -> void
 Excalibur.Dispatch.Caching.CacheHealthMonitor
 Excalibur.Dispatch.Caching.CacheHealthMonitor.CacheHealthMonitor(StackExchange.Redis.IConnectionMultiplexer? connectionMultiplexer = null) -> void
 Excalibur.Dispatch.Caching.CacheHealthMonitor.GetHealthStatusAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<Excalibur.Dispatch.Caching.CacheHealthStatus!>!

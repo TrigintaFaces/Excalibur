@@ -22,23 +22,29 @@ namespace Excalibur.Integration.Tests.Data.Outbox;
 /// which tenant's rows the caller could see — a caller scoped to tenant A supplying tenant B's message id
 /// received B's delivery records. The fix binds the tenant as an explicit SQL predicate, evaluated by the
 /// server, and moves the drain's unconfined read to a separate, named admin operation. This lock exercises
-/// all three arms real SQL Server, with two tenants and one message id, per the bead's own acceptance
-/// criterion.
+/// ordinary tenants and the untenanted partition on real SQL Server. Each owner case uses one globally
+/// unique message id; the caller supplies its partition explicitly, rather than through ambient context.
+/// Both null and the explicit untenanted sentinel exercise the public read's partition normalization.
+/// Staging canonicalizes null to the sentinel before storage; these cases do not seed legacy physical
+/// SQL NULL rows or establish coverage of that separate compatibility branch.
 /// </para>
 /// <para>
-/// <b>Non-vacuity, verified by mutation</b> (the pre-fix interface had no <c>tenantId</c> parameter at all, so
+/// <b>Historical mutation evidence</b> (the pre-fix interface had no <c>tenantId</c> parameter at all, so
 /// a test bound to the new signature cannot compile against the old one): removing the
 /// <c>AND COALESCE(TenantId, @UntenantedSentinel) = @TenantId</c> predicate from
 /// <c>GetTenantScopedTransportDeliveriesRequest</c>'s SQL and re-running against real SQL Server turned
 /// <see cref="TenantAScopedReadOfTenantBsMessage_ReturnsEmpty"/> RED — 1 failed / 3 passed, the unscoped SQL
 /// returning tenant B's row instead of nothing, exactly the disclosure this bead reports. The predicate was
-/// then restored (confirmed byte-identical) and the suite re-run GREEN, 4/4.
+/// then restored (confirmed byte-identical) and that earlier suite re-run GREEN, 4/4. The current query
+/// also has length and byte-equality guards: removing only the old equality predicate no longer disables
+/// confinement. That historical run is not evidence of a mutation against the current query or cases.
 /// </para>
 /// </remarks>
 [Collection(SqlServerOutboxStoreTestCollection.CollectionName)]
 [Trait("Category", "Integration")]
 [Trait("Database", "SqlServer")]
 [Trait("Component", "Core")]
+[Trait("Pattern", "Store")]
 public sealed class SqlServerTransportDeliveriesTenantScopeShould : IClassFixture<SqlServerOutboxStoreContainerFixture>
 {
 	private const string TenantA = "tenant-A";
@@ -52,30 +58,34 @@ public sealed class SqlServerTransportDeliveriesTenantScopeShould : IClassFixtur
 	}
 
 	/// <summary>
-	/// SAFETY. A caller scoped to tenant A that supplies tenant B's message id receives nothing — the
+	/// SAFETY. A caller supplying a different partition's message id receives nothing — the
 	/// confinement the deleted <c>TransportDeliveryReadTenantTermShould</c> documented as fixed.
 	/// </summary>
 	[Theory]
 	[InlineData(TenantA, TenantB)]
+	[InlineData(TenantA, null)]
+	[InlineData(null, TenantA)]
+	[InlineData(TenantA, "__untenanted__")]
+	[InlineData("__untenanted__", TenantA)]
 	[InlineData(TenantA, TenantA + " ")]
 	[InlineData(TenantA + " ", TenantA)]
 	[InlineData("__untenanted__", "__untenanted__ ")]
 	[InlineData("__untenanted__ ", "__untenanted__")]
-	public async Task TenantAScopedReadOfTenantBsMessage_ReturnsEmpty(string readerTenant, string ownerTenant)
+	public async Task TenantAScopedReadOfTenantBsMessage_ReturnsEmpty(string? readerTenant, string? ownerTenant)
 	{
 		var store = await CreateStoreAsync().ConfigureAwait(false);
 		const string messageId = "transport-scope-cross-tenant";
 
 		// Staging refuses a padded tenant, so a padded OWNER is planted: staged under a throwaway tenant, then
 		// re-stamped on both the message and its delivery rows with the raw client.
-		var ownerPadded = ownerTenant != ownerTenant.Trim();
+		var ownerPadded = ownerTenant is not null && ownerTenant != ownerTenant.Trim();
 		var writer = ownerPadded ? $"staging-{Guid.NewGuid():N}" : ownerTenant;
 		await StageMultiTransportMessageAsync(store, messageId, writer, "kafka").ConfigureAwait(false);
 		if (ownerPadded)
 		{
-			(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "[dbo].[OutboxMessages]", writer, ownerTenant)
+			(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "[dbo].[OutboxMessages]", writer!, ownerTenant!)
 				.ConfigureAwait(false)).ShouldBe(1);
-			(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "[dbo].[OutboxMessageTransports]", writer, ownerTenant)
+			(await RawPaddedTenant.RetagAsync(_fixture.ConnectionString, "[dbo].[OutboxMessageTransports]", writer!, ownerTenant!)
 				.ConfigureAwait(false)).ShouldBe(1);
 		}
 
@@ -83,43 +93,50 @@ public sealed class SqlServerTransportDeliveriesTenantScopeShould : IClassFixtur
 			.ConfigureAwait(false)).ToList();
 
 		deliveries.ShouldBeEmpty(
-			"a caller scoped to tenant A must not receive tenant B's delivery records, even when it supplies " +
-			"tenant B's own message id");
-		(await store.GetTransportDeliveriesAsync(messageId, ownerTenant, CancellationToken.None).ConfigureAwait(false))
+			"a caller must not receive another partition's delivery records, even when it supplies " +
+			"that partition's own message id");
+		var own = (await store.GetTransportDeliveriesAsync(messageId, ownerTenant, CancellationToken.None).ConfigureAwait(false))
 			.ShouldHaveSingleItem();
-		(await ((IMultiTransportOutboxStoreAdmin)store).GetAllTenantsTransportDeliveriesAsync(messageId, CancellationToken.None)
+		AssertDelivery(own, messageId, "kafka");
+		var administrative = (await ((IMultiTransportOutboxStoreAdmin)store).GetAllTenantsTransportDeliveriesAsync(messageId, CancellationToken.None)
 			.ConfigureAwait(false)).ShouldHaveSingleItem();
+		AssertDelivery(administrative, messageId, "kafka");
 	}
 
 	/// <summary>
-	/// LIVENESS. A caller scoped to tenant A that supplies its OWN message id still receives its rows — proves
-	/// the scoped read is not merely inert (a store that returns nothing to anybody would pass the safety arm
-	/// above vacuously).
+	/// LIVENESS. A caller that supplies its OWN message id and partition still receives its rows. This
+	/// focused control complements the own-read witness in each foreign-read case above.
 	/// </summary>
-	[Fact]
-	public async Task TenantAScopedReadOfTenantAsOwnMessage_ReturnsDeliveries()
+	[Theory]
+	[InlineData(TenantA)]
+	[InlineData(null)]
+	[InlineData("__untenanted__")]
+	public async Task TenantAScopedReadOfTenantAsOwnMessage_ReturnsDeliveries(string? owningTenant)
 	{
 		var store = await CreateStoreAsync().ConfigureAwait(false);
 		const string messageId = "transport-scope-own-tenant";
 
-		await StageMultiTransportMessageAsync(store, messageId, TenantA, "kafka").ConfigureAwait(false);
+		await StageMultiTransportMessageAsync(store, messageId, owningTenant, "kafka").ConfigureAwait(false);
 
-		var deliveries = (await store.GetTransportDeliveriesAsync(messageId, TenantA, CancellationToken.None)
+		var deliveries = (await store.GetTransportDeliveriesAsync(messageId, owningTenant, CancellationToken.None)
 			.ConfigureAwait(false)).ToList();
 
 		deliveries.ShouldHaveSingleItem();
-		deliveries[0].TransportName.ShouldBe("kafka");
+		AssertDelivery(deliveries[0], messageId, "kafka");
 	}
 
 	/// <summary>
 	/// DRAIN ARM. The estate-wide admin operation returns rows for a tenanted message with no tenant argument
 	/// at all — proving the split did not just re-break the delivery drain the original bug (<c>76ae75e93</c>
-	/// -class regression) fixed. Exercised for both tenants to show it is not confined to either.
+	/// -class regression) fixed. Exercised for ordinary and untenanted partitions to show it is not confined
+	/// to one of them.
 	/// </summary>
 	[Theory]
 	[InlineData(TenantA)]
 	[InlineData(TenantB)]
-	public async Task EstateWideAdminRead_ReturnsDeliveries_ForEveryTenant(string owningTenant)
+	[InlineData(null)]
+	[InlineData("__untenanted__")]
+	public async Task EstateWideAdminRead_ReturnsDeliveries_ForEveryTenant(string? owningTenant)
 	{
 		var store = await CreateStoreAsync().ConfigureAwait(false);
 		var admin = (IMultiTransportOutboxStoreAdmin)store;
@@ -132,11 +149,18 @@ public sealed class SqlServerTransportDeliveriesTenantScopeShould : IClassFixtur
 
 		deliveries.ShouldHaveSingleItem(
 			$"the estate-wide drain read must return {owningTenant}'s delivery with no tenant argument supplied");
-		deliveries[0].TransportName.ShouldBe("rabbitmq");
+		AssertDelivery(deliveries[0], messageId, "rabbitmq");
+	}
+
+	private static void AssertDelivery(OutboundMessageTransport delivery, string messageId, string transportName)
+	{
+		delivery.MessageId.ShouldBe(messageId);
+		delivery.TransportName.ShouldBe(transportName);
+		delivery.Destination.ShouldBe("d");
 	}
 
 	private static async Task StageMultiTransportMessageAsync(
-		IMultiTransportOutboxStore store, string messageId, string tenantId, string transportName)
+		IMultiTransportOutboxStore store, string messageId, string? tenantId, string transportName)
 	{
 		var message = new OutboundMessage
 		{

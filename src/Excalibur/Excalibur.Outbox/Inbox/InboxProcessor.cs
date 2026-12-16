@@ -78,7 +78,7 @@ public sealed partial class InboxProcessor : IInboxProcessor
 
 	// Non-null only when the store declares the lease protocol. This is the drain's ONLY cross-instance
 	// fence: the read that produced the batch takes no term, so without this a second processor selects
-	// and dispatches the same entries. Null means the drain is unfenced and the single-instance consumer
+	// and dispatches the same entries. Null means the drain is unfenced and the exclusive entry-lifecycle access
 	// obligation applies.
 	private readonly ILeasedInboxStore? _leasedStore;
 	private readonly IServiceProvider _serviceProvider;
@@ -128,7 +128,24 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	/// </param>
 	/// <param name="backoffCalculator"> Optional backoff calculator for retry delays. Uses ExponentialBackoffCalculator if not provided. </param>
 	/// <param name="deliveryGuaranteeOptions"> Optional delivery guarantee options. Uses default at-least-once semantics if not provided. </param>
-	/// <param name="deduplicationStore"> Optional deduplication store for exactly-once message processing. When provided, duplicate messages are skipped. </param>
+	/// <param name="deduplicationStore">
+	/// Optional deduplication store. When provided, a delivery whose identity is already recorded is
+	/// skipped. <b>This does NOT give you exactly-once, and you must not drop your own idempotency on the
+	/// strength of it.</b> The guarantee remains at-least-once: the record is written AFTER the handler
+	/// returns, so a process that dies between the two re-delivers, and a store that declares no lease
+	/// protocol has no atomic claim to serialise concurrent drains.
+	/// <para>
+	/// Two obligations fall on the store, and neither is expressible in its signature. It MUST compare
+	/// identities by <b>ordinal</b> equality: the identity is a composed triple of tenant, message id and
+	/// handler type, so a store that case-folds, trims or Unicode-normalises keys re-collides identities
+	/// the framework separated, and does so inside the store where nothing here can observe it. And it
+	/// MUST NOT truncate or fold an identity to fit a bounded key: the identity is materially longer than
+	/// a bare message id, since it carries a fully-qualified handler type name, so a fixed-width column or
+	/// bounded document id that silently shortens it reintroduces exactly the cross-tenant collision the
+	/// composed identity exists to prevent. Throwing on an over-long key is correct and loud; truncating
+	/// is silent and unrecoverable.
+	/// </para>
+	/// </param>
 	/// <param name="payloadSerializer">
 	/// Optional pluggable payload serializer. Must be the same one the inbox writes through: a payload it
 	/// wrote names its serializer in a leading magic byte and is read back through that serializer, so a
@@ -726,10 +743,9 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	/// </remarks>
 	private async Task<IReadOnlyCollection<InboxEntry>> ReadRetryableEntriesAsync(int batchSize, CancellationToken cancellationToken)
 	{
-		// Get failed entries for retry processing via admin interface.
-		// The re-fetch ceiling MUST equal the dead-letter ceiling (_options.MaxAttempts, see the
-		// attempt >= _options.MaxAttempts dead-letter branch); a hardcoded lower value would strand
-		// entries that are excluded from re-fetch yet still below the dead-letter threshold.
+		// The failure count selects handler work versus DLQ-only recovery, never invisibility.
+		// Ordinary inbound failures can exhaust the budget before this processor first sees an entry.
+		// Only an explicitly acknowledged recovery disposition excludes that failed entry.
 		var admin = (IInboxStoreAdmin)_inboxStore;
 
 		// Re-admission throttle (SA Option C — two-layer): the PRIMARY throttle is per-entry
@@ -739,24 +755,75 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		// (no tight loop), while being <= the smallest backoff step so it never dominates a sub-5-min step.
 		var reAdmissionFloor = DateTimeOffset.UtcNow - _backoffCalculator.CalculateDelay(1);
 		var records = await admin
-			.GetAllTenantsFailedEntriesAsync(_options.MaxAttempts, reAdmissionFloor, batchSize, cancellationToken)
+			.GetAllTenantsRecoveryEntriesAsync(reAdmissionFloor, batchSize, cancellationToken)
 			.ConfigureAwait(false);
 
 		return records.ToList().AsReadOnly();
 	}
 
 	/// <summary>
+	/// Builds the identity this entry presents to the deduplication store.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The triple, not the message id.</b> An inbox entry is identified by
+	/// <c>(TenantId, MessageId, HandlerType)</c> and the guarantee doc states that in terms: two tenants
+	/// presenting the same <c>(MessageId, HandlerType)</c> must never deduplicate against each other, and
+	/// one message's several handlers are separate obligations. The deduplication store is the third
+	/// consumer of that identity, after the atomic claim and the finalize write, and it is the one that
+	/// used to key on the bare message id.
+	/// </para>
+	/// <para>
+	/// <b>Why a short identity is silent and permanent rather than merely wrong.</b> A shorter key makes a
+	/// sibling handler's entry, or another tenant's entry, read as already handled; the drain then
+	/// finalizes it processed with no invocation at all. Nothing raises, nothing dead-letters, and the
+	/// record outlives the entry, so a later redelivery is suppressed too. The failure direction is the
+	/// property worth testing.
+	/// </para>
+	/// <para>
+	/// <b>Composed, not interpolated.</b> The join goes through <see cref="SegmentedKey"/> because its
+	/// escape alphabet excludes the separator, so no term can forge a boundary. String interpolation would
+	/// be a join that is merely unlikely to collide, and a collision here is a dropped message on the
+	/// success path rather than an error.
+	/// </para>
+	/// <para>
+	/// <b>What composing does NOT do, corrected here because this comment previously claimed it.</b> It
+	/// said "a triple that cannot be composed is refused rather than truncated". That is false:
+	/// <c>SegmentedKey.Compose(string, string, string)</c> null-checks its three arguments and
+	/// concatenates, so there is no triple it declines and no length it refuses. Refusal semantics belong
+	/// to the provider document-id composers, not to this method. The obligation not to truncate or fold
+	/// an identity falls on the deduplication store and is stated on
+	/// <see cref="IDeduplicationStore"/> — which this sentence contradicted while sitting one file away
+	/// from it.
+	/// </para>
+	/// </remarks>
+	private static string DeduplicationIdentity(string tenantId, string messageId, string handlerType) =>
+		SegmentedKey.Compose(tenantId, messageId, handlerType);
+
+	/// <summary>
 	/// Checks if a message is a duplicate using the deduplication store (if configured).
 	/// Returns true if the message should be skipped.
 	/// </summary>
-	private async Task<bool> IsDuplicateAsync(string messageId, CancellationToken cancellationToken)
+	/// <remarks>
+	/// <b>Why this does not use <c>IDeduplicationStore.CheckAndMarkAsync</c>, which is atomic and sits
+	/// unused on the same interface.</b> That method marks at CHECK time, before the handler runs. A
+	/// handler that then faults would leave a durable record asserting the message was handled while the
+	/// entry goes failed and is re-admitted, and the next drain would read that record and finalize the
+	/// entry processed with no invocation ever having happened. That is the unrecoverable loss this path
+	/// is built to avoid, which is why the check and the write are deliberately separated by the handler
+	/// and only the final write is terminal. An unused atomic primitive beside a non-atomic pair reads as
+	/// a defect; here it is the correct choice, and this note exists so the next reader does not "fix" it.
+	/// </remarks>
+	private async Task<bool> IsDuplicateAsync(
+		string tenantId, string messageId, string handlerType, CancellationToken cancellationToken)
 	{
 		if (_deduplicationStore is null)
 		{
 			return false;
 		}
 
-		var isDuplicate = await _deduplicationStore.ContainsAsync(messageId, cancellationToken).ConfigureAwait(false);
+		var identity = DeduplicationIdentity(tenantId, messageId, handlerType);
+		var isDuplicate = await _deduplicationStore.ContainsAsync(identity, cancellationToken).ConfigureAwait(false);
 		if (isDuplicate)
 		{
 			LogDuplicateDetected(messageId);
@@ -768,11 +835,13 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	/// <summary>
 	/// Marks a message as processed in the deduplication store (if configured).
 	/// </summary>
-	private async Task MarkDeduplicatedAsync(string messageId, CancellationToken cancellationToken)
+	private async Task MarkDeduplicatedAsync(
+		string tenantId, string messageId, string handlerType, CancellationToken cancellationToken)
 	{
 		if (_deduplicationStore is not null)
 		{
-			await _deduplicationStore.AddAsync(messageId, null, cancellationToken).ConfigureAwait(false);
+			var identity = DeduplicationIdentity(tenantId, messageId, handlerType);
+			await _deduplicationStore.AddAsync(identity, null, cancellationToken).ConfigureAwait(false);
 		}
 	}
 
@@ -812,39 +881,57 @@ public sealed partial class InboxProcessor : IInboxProcessor
 				// The read that produced this batch is a plain query: it took no term on these rows, so two
 				// concurrently running processors hold the same entry here. The lease acquisition below is
 				// what separates them, and it is the ONLY thing that does -- a single atomic compare-and-set
-				// inside the store, evaluated against the store's own clock. Exactly one caller moves the
+				// inside the store, using that provider's lease clock. Exactly one caller moves the
 				// entry Failed -> Processing and receives a term; every other caller receives null and must
 				// leave the entry alone. Neither a registration lifetime nor the in-process set above can
 				// substitute for it: both fence one container and this race crosses hosts.
 				//
 				// A store that does not declare the lease protocol leaves the drain unfenced, and the
-				// single-instance consumer obligation is what covers it. That is a real, documented gap --
+				// exclusive entry-lifecycle access obligation is what covers it. That is a real, documented gap --
 				// not something this method may paper over by pretending it claimed the entry.
 				LeaseToken? lease = null;
+				InboxRetryLease? retryLease = null;
 
 				if (_leasedStore is not null)
 				{
-					lease = await _leasedStore
-						.TryAcquireLeaseAsync(storeMessageId, handlerType, _options.BatchTuning.BatchProcessingTimeout, ct)
+					// Inventory is only a candidate list. The admission mutation must recheck the current
+					// recovery disposition and floor, and return the count from the same granted ownership term.
+					var lastAttemptBefore = DateTimeOffset.UtcNow - _backoffCalculator.CalculateDelay(1);
+					retryLease = await _leasedStore
+						.TryAcquireRecoveryLeaseAsync(storeMessageId, handlerType, _options.BatchTuning.BatchProcessingTimeout,
+							lastAttemptBefore, ct)
 						.ConfigureAwait(false);
+					lease = retryLease?.Token;
 
 					if (lease is null)
 					{
-						// Another processor holds a live term, or the entry reached terminal Processed between
-						// the read and here. Either way this entry is not ours: dispatching it now is the
-						// duplicate invocation the fence exists to prevent.
+						// Ownership, status, count or timing changed since inventory, or the entry vanished.
+						// The current entry was not admitted; this worker must leave it untouched.
 						LogDrainEntryHeldElsewhere(storeMessageId, handlerType);
 						return;
 					}
 				}
 
-				if (await IsDuplicateAsync(message.ExternalMessageId, ct).ConfigureAwait(false))
+				if (await IsDuplicateAsync(
+						entryPartition.TenantId, message.ExternalMessageId, handlerType, ct).ConfigureAwait(false))
 				{
-					await FinalizeProcessedAsync(storeMessageId, handlerType, lease, ct).ConfigureAwait(false);
+					using var finalization = new CancellationTokenSource(_options.BatchTuning.BatchProcessingTimeout);
+					await FinalizeProcessedAsync(storeMessageId, handlerType, lease, finalization.Token).ConfigureAwait(false);
 					return;
 				}
 
-				var attempt = message.Attempts + 1;
+				var recordedFailures = retryLease?.RetryCount ?? message.Attempts;
+				if (recordedFailures >= _options.MaxAttempts)
+				{
+					// No handler invocation and no additional failure are invented for exhausted work.
+					// Branch before +1 (including int.MaxValue) and before any handler circuit breaker.
+					await RouteToDeadLetterQueueAsync(
+						storeMessageId, handlerType, message, retryLease, recordedFailures, false,
+						DeadLetterReason.MaxRetriesExceeded, null, ct).ConfigureAwait(false);
+					return;
+				}
+
+				var attempt = checked(recordedFailures + 1);
 				var circuitBreaker = _circuitBreakerRegistry.GetOrCreate(message.MessageType);
 
 				// Circuit breaker open is a TRANSIENT short-circuit, not a delivery failure: the message
@@ -940,8 +1027,13 @@ public sealed partial class InboxProcessor : IInboxProcessor
 					// the next drain's duplicate check true and it finalizes WITHOUT re-invoking the handler.
 					// Reversed, a stop would leave the entry Processed, which matches NEITHER arm of the drain's
 					// read, with the dedup record never written and no later pass able to write it.
-					await MarkDeduplicatedAsync(message.ExternalMessageId, ct).ConfigureAwait(false);
-					await FinalizeProcessedAsync(storeMessageId, handlerType, lease, ct).ConfigureAwait(false);
+					// The handler's effects cannot be undone by cancelling the batch. Give both outcome writes
+					// one independent, bounded cancellation window, including when the host has stopped.
+					using var finalization = new CancellationTokenSource(_options.BatchTuning.BatchProcessingTimeout);
+					await MarkDeduplicatedAsync(
+						entryPartition.TenantId, message.ExternalMessageId, handlerType, finalization.Token)
+						.ConfigureAwait(false);
+					await FinalizeProcessedAsync(storeMessageId, handlerType, lease, finalization.Token).ConfigureAwait(false);
 
 					return;
 				}
@@ -951,7 +1043,7 @@ public sealed partial class InboxProcessor : IInboxProcessor
 				if (attempt >= _options.MaxAttempts)
 				{
 					await RouteToDeadLetterQueueAsync(
-						storeMessageId, handlerType, message, DeadLetterReason.MaxRetriesExceeded,
+						storeMessageId, handlerType, message, retryLease, attempt, true, DeadLetterReason.MaxRetriesExceeded,
 						dispatchFault.SourceException, ct).ConfigureAwait(false);
 				}
 				else
@@ -963,7 +1055,7 @@ public sealed partial class InboxProcessor : IInboxProcessor
 					}
 
 					await FinalizeFailedAsync(
-						storeMessageId, handlerType, attempt, dispatchFault.SourceException.Message, ct)
+						storeMessageId, handlerType, retryLease, attempt, dispatchFault.SourceException.Message, ct)
 						.ConfigureAwait(false);
 				}
 
@@ -1023,7 +1115,7 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	/// </para>
 	/// <para>
 	/// Without a term -- a store that does not declare the lease protocol -- this is an unfenced write, safe
-	/// only while the drain runs single-instance. That is the consumer obligation the package's architecture
+	/// only while the caller excludes competing operations on the entire entry lifecycle. That is the consumer obligation the package's architecture
 	/// notes record against the drain's single-in-flight property.
 	/// </para>
 	/// </remarks>
@@ -1052,13 +1144,29 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	/// Records a delivery failure against an entry, consuming exactly one attempt.
 	/// </summary>
 	/// <remarks>
-	/// Routed through the backoff-aware mark so a store that schedules its own next attempt still does; the
-	/// attempt count is carried explicitly rather than left to a store-side increment, so one drain of an
-	/// entry consumes exactly one attempt.
+	/// A leased store atomically checks the admission receipt, increments its count and records any supported
+	/// retry schedule. The unleased fallback requires exclusive access to the entire entry lifecycle.
 	/// </remarks>
 	private async Task FinalizeFailedAsync(
-		string messageId, string handlerType, int attempt, string error, CancellationToken cancellationToken)
+		string messageId, string handlerType, InboxRetryLease? lease, int attempt, string error, CancellationToken cancellationToken)
 	{
+		if (lease is { } receipt)
+		{
+			var supportsBackoffScheduling = _inboxStore is IInboxStoreCapabilities capabilities
+				? capabilities.SupportsBackoffScheduling
+				: _inboxStore is IBackoffSchedulableInboxStore;
+			DateTimeOffset? nextAttemptAt = supportsBackoffScheduling
+				? DateTimeOffset.UtcNow + _backoffCalculator.CalculateDelay(attempt)
+				: null;
+			if (!await _leasedStore!.FailRetryAsync(messageId, handlerType, receipt, error, nextAttemptAt, cancellationToken)
+				.ConfigureAwait(false))
+			{
+				LogMarkFailedForRetryNotApplied(messageId, handlerType, "StaleLeaseOrRetryState");
+			}
+
+			return;
+		}
+
 		var outcome = await MarkFailedForRetryAsync(messageId, handlerType, attempt, cancellationToken)
 			.ConfigureAwait(false);
 
@@ -1075,10 +1183,8 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	/// </summary>
 	/// <remarks>
 	/// An open circuit breaker means the handler never ran, so the message must not pay for a failure it did
-	/// not cause. The entry is returned to the failed state through the admin overload that sets the retry
-	/// count <b>exactly</b>, rather than one that increments it. Leaving the entry in any non-failed state
-	/// instead would strand it: the drain's read selects failed rows only, so an entry parked anywhere else
-	/// is never selected again.
+	/// not cause. A leased entry is left untouched and becomes retryable when its lease expires. The
+	/// unleased fallback with exclusive access to the entry lifecycle uses the administrative exact-count operation.
 	/// </remarks>
 	private async Task LeaveForRetryWithoutConsumingAnAttemptAsync(
 		KeyedTenantPartition tenant,
@@ -1087,6 +1193,13 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		int retryCount,
 		CancellationToken cancellationToken)
 	{
+		if (_leasedStore is not null)
+		{
+			// There is no known handler outcome. An unfenced administrative write here could release a
+			// successor's lease or replace its count. Expiry supplies liveness without inventing an attempt.
+			return;
+		}
+
 		var admin = (IInboxStoreAdmin)_inboxStore;
 
 		// The partition is passed, not resolved. The entry came off an estate-wide read, so the only
@@ -1264,10 +1377,15 @@ public sealed partial class InboxProcessor : IInboxProcessor
 		string storeMessageId,
 		string handlerType,
 		IInboxMessage message,
+		InboxRetryLease? lease,
+		int attempt,
+		bool recordFailure,
 		DeadLetterReason reason,
 		Exception? exception,
 		CancellationToken cancellationToken)
 	{
+		var expectedRetryCount = lease?.RetryCount ?? message.Attempts;
+		message.Attempts = attempt;
 		var reasonText = reason switch
 		{
 			DeadLetterReason.MaxRetriesExceeded => "Max retries exceeded",
@@ -1293,7 +1411,7 @@ public sealed partial class InboxProcessor : IInboxProcessor
 			{
 				["MessageType"] = message.MessageType,
 				["DispatcherId"] = _dispatcherId ?? string.Empty,
-				["Attempts"] = message.Attempts.ToString(CultureInfo.InvariantCulture),
+				["Attempts"] = attempt.ToString(CultureInfo.InvariantCulture),
 				["ReceivedAt"] = message.ReceivedAt.ToString("O", CultureInfo.InvariantCulture),
 			};
 
@@ -1305,17 +1423,37 @@ public sealed partial class InboxProcessor : IInboxProcessor
 				metadata).ConfigureAwait(false);
 		}
 
-		// Mark the message as failed (moved to DLQ or discarded)
-		var deadLetterOutcome = await _inboxStore.MarkFailedAsync(
-			storeMessageId,
-			handlerType,
-			_deadLetterQueue is NullDeadLetterQueue ? $"DISCARDED (no DLQ): {reasonText}" : $"Moved to DLQ: {reasonText}",
-			cancellationToken).ConfigureAwait(false);
+		// Only acknowledgement or an explicit discard permits exclusion from background recovery.
+		// An exception above leaves the receipt unsettled and replayable after expiry. When this was a
+		// just-failed final handler attempt, that invocation has not yet charged the stored count; both
+		// handler and publication may repeat. MaxAttempts bounds recorded failures, not executions across
+		// ambiguous storage or acknowledgement outcomes.
+		var outcomeMessage = _deadLetterQueue is NullDeadLetterQueue
+			? $"DISCARDED (no DLQ): {reasonText}"
+			: $"Moved to DLQ: {reasonText}";
+		var disposition = _deadLetterQueue is NullDeadLetterQueue
+			? InboxRecoveryDisposition.Discarded
+			: InboxRecoveryDisposition.DeadLetterAcknowledged;
+		if (lease is { } receipt)
+		{
+			if (!await _leasedStore!.RecordRecoveryDispositionAsync(
+					storeMessageId, handlerType, receipt, disposition, recordFailure, outcomeMessage, cancellationToken)
+				.ConfigureAwait(false))
+			{
+				LogDeadLetterMarkFailedNotApplied(storeMessageId, handlerType, "StaleLeaseOrRetryState");
+			}
 
-		// Tested BY NAME, as above. This refusal matters more than the retry one: the dead-letter publish has
-		// already happened, so a refused mark leaves the queue holding a record the store does not agree is
-		// terminal. Reported rather than thrown -- throwing here would re-run the publish on the next cycle.
-		if (deadLetterOutcome != InboxMarkFailedOutcome.Applied)
+			return;
+		}
+
+		// Without a lease the caller must exclude competing operations on the WHOLE entry lifecycle,
+		// including inbound/admin writers and deletion/recreation. One drain alone does not fence ABA.
+		var deadLetterOutcome = await ((IInboxStoreAdmin)_inboxStore).RecordRecoveryDispositionAsync(
+			KeyedTenantPartition.FromStoredValue(message.TenantId), storeMessageId, handlerType,
+			expectedRetryCount, disposition, recordFailure, outcomeMessage, cancellationToken).ConfigureAwait(false);
+
+		// A refused write leaves recovery visible; acknowledgement may repeat on a later eligible pass.
+		if (!deadLetterOutcome)
 		{
 			LogDeadLetterMarkFailedNotApplied(storeMessageId, handlerType, deadLetterOutcome.ToString());
 		}
@@ -1412,7 +1550,7 @@ public sealed partial class InboxProcessor : IInboxProcessor
 	private partial void LogDuplicateDetected(string messageId);
 
 	[LoggerMessage(OutboxEventId.InboxDrainEntryHeldElsewhere, LogLevel.Debug,
-		"Retry drain skipped inbox entry {MessageId}/{HandlerType}: another processor holds the ownership term")]
+		"Retry drain skipped inbox entry {MessageId}/{HandlerType}: the entry was not admitted for this dispatch")]
 	private partial void LogDrainEntryHeldElsewhere(string messageId, string handlerType);
 
 	[LoggerMessage(OutboxEventId.InboxDrainFinalizeLostTerm, LogLevel.Debug,

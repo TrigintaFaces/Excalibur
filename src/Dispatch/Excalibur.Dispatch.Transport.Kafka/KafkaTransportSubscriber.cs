@@ -53,17 +53,17 @@ namespace Excalibur.Dispatch.Transport.Kafka;
 /// </remarks>
 internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 {
-	private readonly IConsumer<string, byte[]> _consumer;
+	private readonly KafkaConsumerSession _session;
+	private readonly KafkaReceiveLifetime _lifetime;
+	private readonly bool _ownsSession;
 	private readonly ILogger _logger;
 	private readonly int? _maxPayloadBytes;
 	private readonly bool _decodeConfluentFraming;
 	private readonly KafkaPartitionProgress _progress;
-	private readonly KafkaOffsetSettler _settler;
 	private readonly KafkaPoisonRecordRouter _poison;
 	private readonly TimeProvider _timeProvider;
 	private readonly TimeSpan? _handlerBudget;
 	private readonly Counter<long>? _budgetExceeded;
-	private volatile bool _disposed;
 	private const string HandlerBudgetExceededMetric = "dispatch.transport.messages.handler_budget_exceeded";
 	private static readonly TimeSpan PollTimeout = TimeSpan.FromMilliseconds(100);
 
@@ -109,20 +109,49 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 		TimeProvider? timeProvider = null,
 		TimeSpan? handlerBudget = null,
 		Meter? meter = null)
+		: this(KafkaConsumerSession.Own(consumer, source, logger, progress), source, logger,
+			maxPayloadBytes, decodeConfluentFraming, poison, timeProvider, handlerBudget, meter, ownsSession: true)
 	{
-		_consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
+	}
+
+	private KafkaTransportSubscriber(
+		KafkaConsumerSession session,
+		string source,
+		ILogger<KafkaTransportSubscriber> logger,
+		int? maxPayloadBytes,
+		bool decodeConfluentFraming,
+		KafkaPoisonRecordRouter? poison,
+		TimeProvider? timeProvider,
+		TimeSpan? handlerBudget,
+		Meter? meter,
+		bool ownsSession)
+	{
+		_session = session ?? throw new ArgumentNullException(nameof(session));
 		Source = source ?? throw new ArgumentNullException(nameof(source));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_lifetime = new KafkaReceiveLifetime(logger, source);
+		_ownsSession = ownsSession;
 		_maxPayloadBytes = maxPayloadBytes;
 		_decodeConfluentFraming = decodeConfluentFraming;
-		_progress = progress ?? new KafkaPartitionProgress();
-		_settler = new KafkaOffsetSettler(_consumer, _progress, Source, _logger);
+		_progress = session.Progress;
 		_poison = poison ?? new KafkaPoisonRecordRouter(deadLetter: null, meter: null, Source, _logger);
 		_timeProvider = timeProvider ?? TimeProvider.System;
 		_handlerBudget = handlerBudget;
 		_budgetExceeded = meter?.CreateCounter<long>(
 			HandlerBudgetExceededMetric, "{messages}", "Handlers that outlived the poll-interval budget; their records were not committed");
 	}
+
+	internal static KafkaTransportSubscriber CreateShared(
+		KafkaConsumerSession session,
+		string source,
+		ILogger<KafkaTransportSubscriber> logger,
+		int? maxPayloadBytes,
+		bool decodeConfluentFraming,
+		KafkaPoisonRecordRouter poison,
+		TimeSpan handlerBudget,
+		Meter meter) =>
+		new(session, source, logger, maxPayloadBytes, decodeConfluentFraming, poison,
+			timeProvider: null, handlerBudget, meter, ownsSession: false);
 
 	/// <summary>
 	/// Materializes the transport body, stripping Confluent Schema Registry framing when this transport is
@@ -152,18 +181,43 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 		CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(handler);
+		using var localOperation = _lifetime.Enter();
+		var initialized = false;
+		try
+		{
+			using var sharedOperation = _session.EnterOperation();
+			_session.EnsureSubscribed();
+			initialized = true;
+			await SubscribeCoreAsync(handler, cancellationToken).ConfigureAwait(false);
+		}
+		finally
+		{
+			// Only a directly constructed subscriber owns its private consumer session.
+			// Release the shared operation before asking that session to drain.
+			if (_ownsSession && initialized)
+			{
+				await _session.CloseAsync().ConfigureAwait(false);
+			}
+		}
+	}
 
-		// Use a separate CTS for in-flight message processing so that handlers can
-		// complete commit even after the subscription token is cancelled.
-		using var messageProcessingCts = new CancellationTokenSource();
+	private async Task SubscribeCoreAsync(
+		Func<TransportReceivedMessage, CancellationToken, Task<MessageAction>> handler,
+		CancellationToken cancellationToken)
+	{
+		using var loop = CancellationTokenSource.CreateLinkedTokenSource(
+			cancellationToken, _lifetime.StoppingToken, _session.StoppingToken);
+		cancellationToken = loop.Token;
+
+		// Loop cancellation stops polling gracefully. Explicit disposal also reaches entered work.
+		using var messageProcessingCts = CancellationTokenSource.CreateLinkedTokenSource(
+			_lifetime.StoppingToken, _session.StoppingToken);
 
 		// One budget source per subscription, re-armed per handler and replaced only once it has fired.
 		CancellationTokenSource? budgetCts = null;
+		global::Confluent.Kafka.ConsumeResult<string, byte[]>? unfinished = null;
+		long unfinishedGeneration = 0;
 
-		lock (_progress.OperationGate)
-		{
-			_consumer.Subscribe(Source);
-		}
 		LogSubscriptionStarted(Source);
 
 		try
@@ -181,7 +235,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 					}
 					try
 					{
-						consumeResult = _consumer.Consume(PollTimeout);
+						consumeResult = _session.Consume(PollTimeout);
 					}
 					catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 					{
@@ -208,7 +262,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 						LogOwedOffsetReseek(Source, consumeResult.Partition.Value, seekTo);
 						try
 						{
-							_consumer.Seek(new TopicPartitionOffset(consumeResult.TopicPartition, new Offset(seekTo)));
+							_session.Seek(new TopicPartitionOffset(consumeResult.TopicPartition, new Offset(seekTo)));
 
 							// Reported only once the seek returned: the binding waits for it and throws on any failure.
 							_progress.NoteSeekIssued(consumeResult.TopicPartition, seekTo);
@@ -226,6 +280,9 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 					{
 						continue;
 					}
+
+					unfinished = consumeResult;
+					unfinishedGeneration = generation;
 				}
 
 				TransportReceivedMessage received;
@@ -245,96 +302,167 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 					}
 
 					await RoutePoisonRecordAsync(consumeResult, generation, ex, messageProcessingCts.Token).ConfigureAwait(false);
+					unfinished = null;
 					continue;
 				}
 
-				LogMessageReceived(received.Id, Source);
+				LogMessageReceived(received.DeliveryId, Source);
 
-				var handlerToken = messageProcessingCts.Token;
-				if (_handlerBudget is { } budget)
-				{
-					budgetCts ??= new CancellationTokenSource(Timeout.InfiniteTimeSpan, _timeProvider);
-					budgetCts.CancelAfter(budget);
-					handlerToken = budgetCts.Token;
-				}
-
-				MessageAction action;
+				CancellationTokenSource? handlerStopping = null;
 				try
 				{
-					action = await handler(received, handlerToken).ConfigureAwait(false);
-				}
-				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-				{
-					// Only THIS subscription's token ends the loop. A handler that cancels work on a token it
-					// owns -- a per-attempt timeout, an HTTP client's own deadline -- throws an
-					// OperationCanceledException carrying THAT token, which says nothing about whether the
-					// subscription should stop. Testing the exception's own token instead ended the whole
-					// subscription silently on a routine handler timeout, leaving the message neither settled
-					// nor redelivered. Every other cancellation falls through to the handler-failure branch
-					// below and is sought back, because a handler that did not finish reached no decision.
-					break;
-				}
-				catch (Exception ex)
-				{
-					// A throwing handler reached no decision, so the message must go back — not forward.
-					// Leaving it here would settle nothing AND redeliver nothing, and because Kafka offsets
-					// are positional the next message's commit would name a position past this one and
-					// subsume it. Seeking is the same mechanism the Requeue branch uses, and it is what every
-					// other transport does in this position (abandon, nack, or reset the visibility timeout).
-					var lost = EndBudget(ref budgetCts);
-					if (lost)
+					var handlerToken = messageProcessingCts.Token;
+					if (_handlerBudget is { } budget)
 					{
-						RecordBudgetExceeded(received.Id);
-					}
-					else
-					{
-						LogError(received.Id, Source, ex);
+						budgetCts ??= new CancellationTokenSource(Timeout.InfiniteTimeSpan, _timeProvider);
+						// SDK 10.0.404 reports CA2000 here despite this dedicated local's unconditional finally below.
+#pragma warning disable CA2000
+						handlerStopping = CancellationTokenSource.CreateLinkedTokenSource(messageProcessingCts.Token, budgetCts.Token);
+#pragma warning restore CA2000
+						budgetCts.CancelAfter(budget);
+						handlerToken = handlerStopping.Token;
 					}
 
-					await RedeliverAsync(received.Id, consumeResult, generation, pace: !lost, cancellationToken).ConfigureAwait(false);
-					continue;
-				}
+					MessageAction action;
+					try
+					{
+						action = await handler(received, handlerToken).ConfigureAwait(false);
+					}
+					catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+					{
+						// Only this loop's cancellation or explicit disposal ends it. A handler that cancels work on a token it
+						// owns -- a per-attempt timeout, an HTTP client's own deadline -- throws an
+						// OperationCanceledException carrying THAT token, which says nothing about whether the
+						// subscription should stop. Testing the exception's own token instead ended the whole
+						// subscription silently on a routine handler timeout, leaving the message neither settled
+						// nor redelivered. Every other cancellation falls through to the handler-failure branch
+						// below and is sought back, because a handler that did not finish reached no decision.
+						break;
+					}
+					catch (Exception ex)
+					{
+						// A throwing handler reached no decision, so the message must go back — not forward.
+						// Leaving it here would settle nothing AND redeliver nothing, and because Kafka offsets
+						// are positional the next message's commit would name a position past this one and
+						// subsume it. Seeking is the same mechanism the Requeue branch uses, and it is what every
+						// other transport does in this position (abandon, nack, or reset the visibility timeout).
+						var lost = EndBudget(ref budgetCts);
+						if (lost)
+						{
+							RecordBudgetExceeded(received.DeliveryId);
+						}
+						else
+						{
+							LogError(received.DeliveryId, Source, ex);
+						}
 
-				// A handler that outlived its budget may have run past max.poll.interval.ms, after which the consumer
-				// was evicted and the partition's records run on another member. Its decision is not trusted: the
-				// record is not committed, and it goes back as a failed handler's would, where the generation check
-				// refuses the seek if the partition has already moved. It goes back at once: the handler has used the
-				// budget, and a backoff on the poll loop as well would carry the consumer past max.poll.interval.ms.
-				if (EndBudget(ref budgetCts))
+						await RedeliverAsync(received.DeliveryId, consumeResult, generation, pace: !lost, cancellationToken).ConfigureAwait(false);
+						unfinished = null;
+						continue;
+					}
+
+					// A handler that outlived its budget may have run past max.poll.interval.ms, after which the consumer
+					// was evicted and the partition's records run on another member. Its decision is not trusted: the
+					// record is not committed, and it goes back as a failed handler's would, where the generation check
+					// refuses the seek if the partition has already moved. It goes back at once: the handler has used the
+					// budget, and a backoff on the poll loop as well would carry the consumer past max.poll.interval.ms.
+					if (EndBudget(ref budgetCts))
+					{
+						RecordBudgetExceeded(received.DeliveryId);
+						await RedeliverAsync(received.DeliveryId, consumeResult, generation, pace: false, cancellationToken).ConfigureAwait(false);
+						unfinished = null;
+						continue;
+					}
+
+					// The handler reached a decision, so everything below is settlement, not handling. A failure
+					// here must not be treated as a failed handler: the work is done, and seeking back would run it a
+					// second time in this process on top of whatever the broker redelivers.
+					if (action == MessageAction.Reject && !await TryDeadLetterRejectedAsync(received, consumeResult, generation, messageProcessingCts.Token).ConfigureAwait(false))
+					{
+						unfinished = null;
+						continue;
+					}
+
+					if (action == MessageAction.Requeue)
+					{
+						await PaceRedeliveryAsync(cancellationToken).ConfigureAwait(false);
+					}
+
+					// A trusted terminal decision is never requeued by shutdown, even if its native commit is ambiguous.
+					if (action is MessageAction.Acknowledge or MessageAction.Reject)
+					{
+						unfinished = null;
+					}
+					Settle(action, received, consumeResult, generation);
+					unfinished = null;
+				}
+				finally
 				{
-					RecordBudgetExceeded(received.Id);
-					await RedeliverAsync(received.Id, consumeResult, generation, pace: false, cancellationToken).ConfigureAwait(false);
-					continue;
+					handlerStopping?.Dispose();
 				}
-
-				// The handler reached a decision, so everything below is settlement, not handling. A failure
-				// here must not be treated as a failed handler: the work is done, and seeking back would run it a
-				// second time in this process on top of whatever the broker redelivers.
-				if (action == MessageAction.Reject && !await TryDeadLetterRejectedAsync(received, consumeResult, generation, messageProcessingCts.Token).ConfigureAwait(false))
-				{
-					continue;
-				}
-
-				if (action == MessageAction.Requeue)
-				{
-					await PaceRedeliveryAsync(cancellationToken).ConfigureAwait(false);
-				}
-
-				Settle(action, received, consumeResult, generation);
 			}
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			// Explicit stop can cancel asynchronous poison/dead-letter work as well as a handler.
+		}
+		catch (Exception exception)
+		{
+			try
+			{
+				LogError("subscription", Source, exception);
+			}
+			catch (Exception)
+			{
+				// Preserve the original operational failure when reporting it also fails.
+			}
+			throw;
 		}
 		finally
 		{
 			budgetCts?.Dispose();
-
-			// Cancel in-flight message processing
-			await messageProcessingCts.CancelAsync().ConfigureAwait(false);
-
-			lock (_progress.OperationGate)
+			if (unfinished is not null)
 			{
-				_consumer.Close();
+				try
+				{
+					// The awaited work has ended. Record redelivery before the fallible native seek.
+					SeekBackForRedelivery(unfinished, unfinishedGeneration);
+				}
+				catch (Exception exception)
+				{
+					try
+					{
+						LogRedeliverySeekFailed(unfinished.TopicPartitionOffset.ToString(), Source, exception);
+					}
+					catch (Exception)
+					{
+						// Continue cancellation cleanup without replacing the original subscription failure.
+					}
+				}
 			}
-			LogSubscriptionStopped(Source);
+			try
+			{
+				await messageProcessingCts.CancelAsync().ConfigureAwait(false);
+			}
+			catch (Exception exception)
+			{
+				try
+				{
+					LogError("subscription cancellation", Source, exception);
+				}
+				catch (Exception)
+				{
+					// A callback diagnostic must not replace the original subscription failure.
+				}
+			}
+			try
+			{
+				LogSubscriptionStopped(Source);
+			}
+			catch (Exception)
+			{
+				// The original result remains observable after shutdown diagnostics fail.
+			}
 		}
 	}
 
@@ -344,28 +472,29 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 		ArgumentNullException.ThrowIfNull(serviceType);
 		if (serviceType == typeof(IConsumer<string, byte[]>))
 		{
-			return _consumer;
+			return _session.GetService(serviceType);
 		}
 
 		return null;
 	}
 
 	/// <inheritdoc />
-	public ValueTask DisposeAsync()
+	public async ValueTask DisposeAsync()
 	{
-		if (_disposed)
+		await _lifetime.DisposeAsync().ConfigureAwait(false);
+		if (_ownsSession)
 		{
-			return ValueTask.CompletedTask;
+			await _session.DisposeAsync().ConfigureAwait(false);
 		}
-
-		_disposed = true;
-		lock (_progress.OperationGate)
+		try
 		{
-			_consumer.Dispose();
+			LogDisposed(Source);
 		}
-		LogDisposed(Source);
+		catch (Exception)
+		{
+			// Container disposal must continue to the shared session and native consumer.
+		}
 		GC.SuppressFinalize(this);
-		return ValueTask.CompletedTask;
 	}
 
 	/// <summary>
@@ -401,7 +530,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 			return;
 		}
 
-		_ = _settler.SettleTerminal(consumeResult.TopicPartition, consumeResult.Offset.Value, generation);
+		_ = _session.SettleTerminal(consumeResult.TopicPartition, consumeResult.Offset.Value, generation);
 	}
 
 	/// <summary>
@@ -426,7 +555,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 		{
 			if (!_poison.HasDeadLetterDestination)
 			{
-				LogRejectKept(received.Id, Source);
+				LogRejectKept(received.DeliveryId, Source);
 			}
 			else
 			{
@@ -437,7 +566,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 		}
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
-			LogRejectDeadLetterFailed(received.Id, Source, ex);
+			LogRejectDeadLetterFailed(received.DeliveryId, Source, ex);
 		}
 
 		try
@@ -448,7 +577,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 		catch (Exception seekEx) when (seekEx is not OperationCanceledException)
 		{
 			// Still owed, so no commit can pass it; it is redelivered when the partition moves or the consumer restarts.
-			LogRedeliverySeekFailed(received.Id, Source, seekEx);
+			LogRedeliverySeekFailed(received.DeliveryId, Source, seekEx);
 		}
 
 		return false;
@@ -494,31 +623,31 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 			switch (action)
 			{
 				case MessageAction.Acknowledge:
-					_ = _settler.SettleTerminal(consumeResult.TopicPartition, consumeResult.Offset.Value, generation);
-					LogMessageAcknowledged(received.Id, Source);
+					_ = _session.SettleTerminal(consumeResult.TopicPartition, consumeResult.Offset.Value, generation);
+					LogMessageAcknowledged(received.DeliveryId, Source);
 					break;
 
 				case MessageAction.Reject:
 					// Terminal, and reached only after the record was copied to the dead-letter destination.
-					_ = _settler.SettleTerminal(consumeResult.TopicPartition, consumeResult.Offset.Value, generation);
-					LogMessageRejected(received.Id, Source);
+					_ = _session.SettleTerminal(consumeResult.TopicPartition, consumeResult.Offset.Value, generation);
+					LogMessageRejected(received.DeliveryId, Source);
 					break;
 
 				case MessageAction.Requeue:
 					SeekBackForRedelivery(consumeResult, generation);
-					LogMessageRequeued(received.Id, Source);
+					LogMessageRequeued(received.DeliveryId, Source);
 					break;
 			}
 		}
 		catch (Exception ex) when (action is MessageAction.Requeue && ex is not OperationCanceledException)
 		{
-			LogRedeliverySeekFailed(received.Id, Source, ex);
+			LogRedeliverySeekFailed(received.DeliveryId, Source, ex);
 		}
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
 			// Any failure, not only a broker error: this used to sit inside the handler's catch-all, and a
 			// disposed consumer or a store rejected locally must not end the subscription loop either.
-			LogSettlementCommitFailed(received.Id, Source, ex);
+			LogSettlementCommitFailed(received.DeliveryId, Source, ex);
 		}
 	}
 
@@ -606,7 +735,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 			if (_progress.TryRequeue(consumeResult.TopicPartition, consumeResult.Offset.Value, generation, out var seekOffset)
 				== KafkaRequeueOutcome.Requeued)
 			{
-				_consumer.Seek(new TopicPartitionOffset(consumeResult.TopicPartition, new Offset(seekOffset)));
+				_session.Seek(new TopicPartitionOffset(consumeResult.TopicPartition, new Offset(seekOffset)));
 			}
 		}
 	}
@@ -644,7 +773,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 			// See the note in KafkaTransportReceiver.ConvertToReceivedMessage: the partition KEY is not a
 			// fallback, because it is the entity id and is shared by every message for that entity. The
 			// topic/partition/offset triple IS injective per record, so it is the honest fallback.
-			Id = messageId ?? $"{consumeResult.Topic}:{consumeResult.Partition.Value}:{consumeResult.Offset.Value}",
+			DeliveryId = messageId ?? $"{consumeResult.Topic}:{consumeResult.Partition.Value}:{consumeResult.Offset.Value}",
 			MessageId = messageId
 				?? (properties.TryGetValue("ce_id", out var ceId) ? ceId as string : null)
 				?? string.Create(CultureInfo.InvariantCulture, $"{consumeResult.Topic}:{consumeResult.Partition.Value}:{consumeResult.Offset.Value}"),
@@ -652,7 +781,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 			ContentType = contentType,
 			MessageType = messageType,
 			CorrelationId = correlationId,
-			Source = Source,
+			Source = consumeResult.Topic,
 			PartitionKey = consumeResult.Message.Key,
 			EnqueuedAt = consumeResult.Message.Timestamp.UtcDateTime != DateTime.MinValue
 				? new DateTimeOffset(consumeResult.Message.Timestamp.UtcDateTime, TimeSpan.Zero)
@@ -660,7 +789,7 @@ internal sealed partial class KafkaTransportSubscriber : ITransportSubscriber
 			Properties = properties,
 			ProviderData = new Dictionary<string, object>
 			{
-				["kafka.partition"] = consumeResult.Partition.Value,
+				[TransportOrderingMetadata.KafkaPartitionKey] = consumeResult.Partition.Value,
 				[TransportOrderingMetadata.KafkaOffsetKey] = consumeResult.Offset.Value,
 				["kafka.topic"] = consumeResult.Topic,
 			},

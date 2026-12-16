@@ -38,7 +38,7 @@ public enum OrderStatus
 /// </list>
 /// </para>
 /// </remarks>
-[MessageName("OrderAggregate")]
+[StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
 	private readonly List<OrderItem> _items = [];

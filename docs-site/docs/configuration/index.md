@@ -23,19 +23,29 @@ Excalibur uses Microsoft-style dependency injection with fluent builder patterns
 The `AddExcalibur()` extension method is the primary entry point for configuring all Excalibur subsystems:
 
 ```csharp
+using Excalibur.EventSourcing.SqlServer;
 using Microsoft.Extensions.DependencyInjection;
 
+var services = new ServiceCollection();
+var connectionString = Environment.GetEnvironmentVariable("DATABASE_CONNECTION")
+    ?? throw new InvalidOperationException("Set DATABASE_CONNECTION.");
 services.AddExcalibur(excalibur =>
 {
     excalibur
         .AddEventSourcing(es => es.UseEventStore<SqlServerEventStore>())
-        .AddOutbox(outbox => outbox.UseSqlServer(sql => sql.ConnectionString(connectionString)))
+        .AddOutbox(outbox => outbox
+            .UseSqlServer(sql => sql.ConnectionString(connectionString))
+            // Required to deliver: AddOutbox stages messages durably but starts no
+            // delivery loop, so without this nothing ever drains them.
+            .EnableBackgroundProcessing())
         .AddCdc(cdc => cdc.TrackTable<Order>())
         .AddSagas(saga => saga.WithCoordination().WithTimeouts())
         .AddLeaderElection(le => le
             .UseSqlServer(sql => sql.ConnectionString(connectionString))
             .WithOptions(o => o.LeaseDuration = TimeSpan.FromSeconds(30)));
 });
+
+public sealed record Order(Guid Id);
 ```
 
 `AddExcalibur()` is provided by `Excalibur.Hosting`, while each `.AddXxx(...)` subsystem method is provided by its feature package.
@@ -44,6 +54,44 @@ This automatically:
 - Registers Dispatch primitives (`IDispatcher`, `IMessageBus`, etc.)
 - Sets up the core pipeline with sensible defaults
 - Configures each subsystem you enable
+
+Messaging composes in the same block: `.AddDispatch(dispatch => ...)` is available on the Excalibur
+builder, so no application needs a separate top-level call. Note that when you supply that
+configuration action you must also register handlers in it — the overload registers exactly what you name
+and performs no assembly scanning of its own. Prefer the source-generated `AddDiscoveredHandlers()`,
+which needs no `using` because it is generated into the global namespace, over
+`AddHandlersFromAssembly(...)`, which scans reflectively.
+
+That block publishes clean under trimming and Native AOT. `.AddDispatch(dispatch => ...)` carries no
+trimming or AOT annotation; what carries one is `AddDispatch()` with no action, which discovers handlers
+by scanning the entry assembly. The annotation sits on the call that scans rather than on the pipeline,
+so a diagnostic names the call that actually cost you the guarantee — and what you configure inside the
+block still reports for itself.
+
+> **Changed:** this section previously told you to register Dispatch through the standalone
+> `services.AddDispatch(...)` for trimmed and AOT-published applications, because the builder bridge was
+> annotated unconditionally and warned even when you reflected over nothing. The overload is now split
+> and that workaround is no longer needed.
+
+### Two registration shapes, and the rule behind them
+
+A consumer meeting both vocabularies for the first time cannot tell which applies where. The rule is:
+
+- **A subsystem you choose a backend for is configured through a builder**, because the builder exists to
+  carry that choice: `AddOutbox(o => o.UseSqlServer(...))`,
+  `AddEventSourcing(es => es.UseEventStore<...>())`, `AddLeaderElection(le => le.UseSqlServer(...))`.
+- **A subsystem with no backend to choose is a plain registration**: `services.AddCompliance()`,
+  `services.AddDispatchCaching()`, `services.AddDispatchResilience()`.
+
+This follows the first-party shape, where a builder likewise exists to host a provider pick —
+`AddAuthentication().AddJwtBearer()`, `AddLogging(b => b.AddConsole())`,
+`AddDbContext(o => o.UseSqlServer(cs))`.
+
+Ten subsystems compose directly inside `AddExcalibur(...)`: `AddDispatch`, `AddEventSourcing`,
+`AddOutbox`, `AddSagas`, `AddCdc`, `AddLeaderElection`, `AddIdentityMap`, `AddAudit`, `AddJobs` and
+`AddDataProcessing`. A backend-taking subsystem that is not in that list has its own entry point instead —
+the inbox is configured through `services.AddInbox(...)`, with `UseInbox()` on the dispatch builder
+placing its deduplication middleware in the pipeline.
 
 ## Required NuGet Packages
 

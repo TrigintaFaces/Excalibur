@@ -42,15 +42,17 @@ public sealed class HandlerInvokerPairShould : IDisposable
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public async Task KeepReflectionFallbackOutOfAotRegistrations(bool frozen)
+	public async Task RequireCompiledRegistrationInBothFacades(bool frozen)
 	{
-		HandlerInvokerRegistry.GetInvoker(typeof(Handler)).ShouldNotBeNull();
+		Should.Throw<InvalidOperationException>(() => HandlerInvokerRegistry.GetInvoker(typeof(Handler)));
 		if (frozen)
 		{
 			HandlerInvokerRegistry.FreezeCache();
 		}
 		await Should.ThrowAsync<InvalidOperationException>(async () =>
 			await new HandlerInvokerAot().InvokeAsync(new Handler(), new First(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
+		await Should.ThrowAsync<InvalidOperationException>(async () =>
+			await new HandlerInvoker().InvokeAsync(new Handler(), new First(), new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None));
 	}
 
 	private sealed class First : IDispatchMessage;

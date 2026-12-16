@@ -56,7 +56,7 @@ internal sealed class TransportBindingRegistry : IDisposable
 			// Keep list sorted by descending priority without re-sorting the full list each time.
 			var insertionIndex = FindInsertionIndex(binding.Priority);
 			_orderedBindings.Insert(insertionIndex, binding);
-			_orderedBindingsSnapshot = _orderedBindings.ToArray();
+			_orderedBindingsSnapshot = [.. _orderedBindings];
 		}
 	}
 
@@ -141,7 +141,7 @@ internal sealed class TransportBindingRegistry : IDisposable
 			if (_bindings.TryRemove(name, out var binding))
 			{
 				_ = _orderedBindings.Remove(binding);
-				_orderedBindingsSnapshot = _orderedBindings.ToArray();
+				_orderedBindingsSnapshot = [.. _orderedBindings];
 				return true;
 			}
 

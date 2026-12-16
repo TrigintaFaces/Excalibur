@@ -27,12 +27,16 @@ namespace Excalibur.Outbox.DynamoDb;
 /// </para>
 /// <para>
 /// This is a notification feed, not a delivery guarantee. On the default options each shard is read from
-/// its latest record, so a message stored before the subscription started is not delivered;
-/// <see cref="ChangeFeedStartPosition.Beginning"/> reads what the stream still retains, which DynamoDB
-/// Streams limits to 24 hours. Starting from a continuation token is not supported and fails on the first
-/// read. The subscription holds no lease, so two subscriptions over one table each deliver every message.
-/// A message whose send fails and whose item is not modified afterwards is not delivered again;
-/// <c>GetPendingAsync</c> finds it.
+/// its start, so a message stored before the subscription started is delivered while the stream still
+/// retains its record — DynamoDB Streams limits that to 24 hours, and a record older than the window is
+/// gone. Because nothing is persisted between runs, every start replays the retained window, so an
+/// already-published message is handed to the caller again and the caller must tolerate that;
+/// <see cref="ChangeFeedPosition.Now"/> reads each shard from its latest record instead, which
+/// replays nothing and delivers nothing stored before the subscription started. A timestamp position and a
+/// continuation position are both refused by name — DynamoDB Streams has no instant-based iterator, and
+/// this subscription persists no per-shard position to resume from. The subscription holds no lease, so
+/// two subscriptions over one table each deliver every message. A message whose send fails and whose item
+/// is not modified afterwards is not delivered again; <c>GetPendingAsync</c> finds it.
 /// </para>
 /// </remarks>
 [System.Diagnostics.CodeAnalysis.SuppressMessage(
@@ -508,15 +512,46 @@ public sealed partial class DynamoDbOutboxStreamsSubscription : IChangeFeedSubsc
 		return string.IsNullOrEmpty(rendered) ? "(none)" : rendered;
 	}
 
+	/// <summary>
+	/// Translates the configured position into a shard-iterator type, refusing a position this subscription
+	/// cannot honour.
+	/// </summary>
+	/// <returns>The iterator type to open the first shard at.</returns>
+	/// <exception cref="NotSupportedException">
+	/// The position names a start this subscription does not honour.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// Two kinds are refused, both because the alternative is a silent or obscure loss rather than a
+	/// limitation worth absorbing. <see cref="ChangeFeedPositionKind.Timestamp"/> has no DynamoDB Streams
+	/// equivalent — the service offers no instant-based iterator — and
+	/// <see cref="ChangeFeedPositionKind.Continuation"/> is not implemented here: this subscription persists
+	/// nothing between runs and keeps no per-shard sequence numbers, so it has nothing to resume from.
+	/// Previously the continuation case produced an <c>AFTER_SEQUENCE_NUMBER</c> request with no sequence
+	/// number and failed on the first read; refusing by name says the same thing where the consumer can act
+	/// on it.
+	/// </para>
+	/// <para>
+	/// Refusing rather than substituting matters most for an outbox: a start picked silently skips messages
+	/// that were already staged, and nothing downstream learns they were never delivered.
+	/// </para>
+	/// <para>Cost is per shard open, not per message.</para>
+	/// </remarks>
 	private ShardIteratorType GetShardIteratorType()
 	{
-		return _options.StartPosition switch
+		var position = _options.Position;
+		return position.Kind switch
 		{
-			ChangeFeedStartPosition.Beginning => ShardIteratorType.TRIM_HORIZON,
-			ChangeFeedStartPosition.Now => ShardIteratorType.LATEST,
-			ChangeFeedStartPosition.FromContinuationToken when !string.IsNullOrEmpty(_options.ContinuationToken) =>
-				ShardIteratorType.AFTER_SEQUENCE_NUMBER,
-			_ => ShardIteratorType.LATEST
+			ChangeFeedPositionKind.Beginning => ShardIteratorType.TRIM_HORIZON,
+			ChangeFeedPositionKind.Now => ShardIteratorType.LATEST,
+			_ => throw new NotSupportedException(
+				$"{nameof(DynamoDbOutboxStreamsSubscription)} cannot open the outbox stream at position "
+				+ $"'{position}'. It honours {nameof(ChangeFeedPositionKind.Beginning)} (the start of the "
+				+ $"stream's retained window, about 24 hours) and {nameof(ChangeFeedPositionKind.Now)} (the "
+				+ "stream's latest record). It has no instant-based iterator, and it persists no per-shard "
+				+ "position, so it cannot resume from a continuation token. Choose one of the two it "
+				+ "honours, or drain with GetPendingAsync; this subscription will not open the stream "
+				+ "somewhere else instead."),
 		};
 	}
 }

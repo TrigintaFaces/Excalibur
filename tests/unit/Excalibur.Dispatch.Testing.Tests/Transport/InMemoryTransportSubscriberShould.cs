@@ -77,7 +77,7 @@ public sealed class InMemoryTransportSubscriberShould : IAsyncDisposable
 		await WaitUntilSubscribedAsync(TimeSpan.FromSeconds(2));
 
 		using var pushCts = new CancellationTokenSource();
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 		await _subscriber.PushAsync(msg, CancellationToken.None);
 
 		handlerInvoked.ShouldBeTrue();
@@ -96,7 +96,7 @@ public sealed class InMemoryTransportSubscriberShould : IAsyncDisposable
 
 		await WaitUntilSubscribedAsync(TimeSpan.FromSeconds(2));
 
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 		var action = await _subscriber.PushAsync(msg, CancellationToken.None);
 
 		action.ShouldBe(MessageAction.Reject);
@@ -111,7 +111,7 @@ public sealed class InMemoryTransportSubscriberShould : IAsyncDisposable
 	[Fact]
 	public async Task PushAsync_ThrowsWhenNotSubscribed()
 	{
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 
 		await Should.ThrowAsync<InvalidOperationException>(
 			() => _subscriber.PushAsync(msg, CancellationToken.None));
@@ -133,7 +133,7 @@ public sealed class InMemoryTransportSubscriberShould : IAsyncDisposable
 		await WaitUntilSubscribedAsync(TimeSpan.FromSeconds(2));
 
 		using var pushCts = new CancellationTokenSource();
-		var msg = new TransportReceivedMessage { Id = "msg-1" };
+		var msg = new TransportReceivedMessage { DeliveryId ="msg-1" };
 		await _subscriber.PushAsync(msg, pushCts.Token);
 
 		receivedToken.ShouldBe(pushCts.Token);
@@ -151,7 +151,7 @@ public sealed class InMemoryTransportSubscriberShould : IAsyncDisposable
 			cts.Token);
 
 		await WaitUntilSubscribedAsync(TimeSpan.FromSeconds(2));
-		await _subscriber.PushAsync(new TransportReceivedMessage { Id = "msg-1" }, CancellationToken.None);
+		await _subscriber.PushAsync(new TransportReceivedMessage { DeliveryId ="msg-1" }, CancellationToken.None);
 
 		_subscriber.Clear();
 

@@ -36,7 +36,7 @@ public sealed class EventSourcedRepositoryDisposedOutboxStoreShould
 		public string Payload { get; init; } = string.Empty;
 	}
 
-	[MessageName("OutboxAggregate")]
+	[StreamName("OutboxAggregate")]
 	internal sealed class OutboxAggregate : AggregateRoot
 	{
 		public OutboxAggregate() { }

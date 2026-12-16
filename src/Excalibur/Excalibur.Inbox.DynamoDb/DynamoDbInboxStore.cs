@@ -81,6 +81,7 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 		// below). This store therefore OWNS it and must dispose it -- the symmetric half of not disposing a
 		// consumer-supplied client: dispose exactly what you created.
 		_ownsClient = true;
+		LogDeduplicationWindow();
 	}
 
 	/// <summary>
@@ -114,6 +115,37 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 		// Do NOT mark initialized here: a consumer-supplied client still needs InitializeAsync to run the
 		// table auto-create (CreateTableIfNotExists) + TTL enablement, otherwise the table is never created and
 		// access surfaces as ResourceNotFoundException. InitializeAsync preserves this injected client.
+		LogDeduplicationWindow();
+	}
+
+	/// <summary>
+	/// States the deduplication window once, at construction.
+	/// </summary>
+	/// <remarks>
+	/// The processed mark is what makes a redelivery a duplicate, so a mark that has EXPIRED cannot
+	/// suppress anything: a redelivery arriving after this window is indistinguishable from a first
+	/// delivery and the handler runs again, reporting success. Nothing reports the moment a mark expires,
+	/// which is why the window is disclosed at start-up instead. The store is a singleton, so this runs
+	/// once per process and costs nothing per message.
+	/// </remarks>
+	private void LogDeduplicationWindow()
+	{
+		if (_options.DefaultTtlSeconds <= 0)
+		{
+			_logger.LogInformation(
+				"DynamoDB inbox deduplication marks never expire (DefaultTtlSeconds = {Ttl}), so the duplicate "
+				+ "window is unbounded and marks accumulate until something removes them.",
+				_options.DefaultTtlSeconds);
+			return;
+		}
+
+		_logger.LogInformation(
+			"DynamoDB inbox deduplication marks expire after {Window} (DefaultTtlSeconds = {Ttl}). A "
+			+ "redelivery arriving later than this re-runs the handler and reports success. Raise it above "
+			+ "the longest dead-letter replay, broker redrive or consumer-group offset reset you operate, or "
+			+ "set 0 to disable expiry.",
+			TimeSpan.FromSeconds(_options.DefaultTtlSeconds),
+			_options.DefaultTtlSeconds);
 	}
 
 	/// <summary>
@@ -331,6 +363,7 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 			};
 		}
 
+		updateRequest.UpdateExpression += " REMOVE recovery_disposition, lease_expires_at, lease_token";
 		_ = await _client!.UpdateItemAsync(updateRequest, cancellationToken).ConfigureAwait(false);
 		LogMarkedProcessed(messageId, handlerType);
 	}
@@ -350,7 +383,7 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 		{
 			TableName = _options.TableName,
 			Key = key,
-			UpdateExpression = "SET #status = :status, last_attempt_at = :attempt",
+			UpdateExpression = "SET #status = :status, last_attempt_at = :attempt REMOVE recovery_disposition",
 			// Processed is absorbing: the condition refuses rather than demoting a finalized entry back
 			// to Processing, which would re-admit the message and run the handler again. A refusal and an
 			// absent item raise the same exception, so the item that failed the condition is returned
@@ -542,10 +575,37 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 		string messageId,
 		string handlerType,
 		TimeSpan leaseDuration,
+		CancellationToken cancellationToken) =>
+		(await AcquireLeaseAsync(messageId, handlerType, leaseDuration, null, default, cancellationToken).ConfigureAwait(false))?.Token;
+
+	/// <inheritdoc/>
+	public ValueTask<InboxRetryLease?> TryAcquireRetryLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int maxAttempts,
+		DateTimeOffset lastAttemptBefore,
 		CancellationToken cancellationToken)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxAttempts);
+		return AcquireLeaseAsync(messageId, handlerType, leaseDuration, maxAttempts, lastAttemptBefore, cancellationToken);
+	}
+
+	private async ValueTask<InboxRetryLease?> AcquireLeaseAsync(
+		string messageId,
+		string handlerType,
+		TimeSpan leaseDuration,
+		int? maxAttempts,
+		DateTimeOffset lastAttemptBefore,
+		CancellationToken cancellationToken,
+		bool recoveryOnly = false)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
+
+		ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+		var tenant = TenantTerm;
+		var key = CreateKey(tenant, messageId, handlerType);
 
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -555,14 +615,32 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 		var request = new UpdateItemRequest
 		{
 			TableName = _options.TableName,
-			Key = CreateKey(messageId, handlerType),
+			Key = key,
 			UpdateExpression =
 				"SET #status = :processing, lease_expires_at = :expires, lease_token = :token, "
 				+ "message_id_raw = :raw, tenant_id = :tenant, "
 				+ "message_type = if_not_exists(message_type, :empty), payload = if_not_exists(payload, :emptyPayload), "
-				+ "received_at = if_not_exists(received_at, :now), retry_count = if_not_exists(retry_count, :zero)",
+				+ "received_at = if_not_exists(received_at, :now), retry_count = if_not_exists(retry_count, :zero), recovery_disposition = :zero",
+			// THE FAILED DISJUNCT TESTS THE LEASE, AND THAT TERM IS LOAD-BEARING RATHER THAN DEFENSIVE.
+			// Without it one write of status = Failed admits a second processor while a lease holder is
+			// still inside its handler, whatever that write left behind -- so exactly-one-handler would
+			// rest on having enumerated every writer of Failed and found each one clearing the term.
+			// That is a claim over a population; this is a property of the admit step.
+			//
+			// The state is reachable on THIS store through its own public surface: both MarkFailedAsync
+			// overloads write Failed with "REMOVE recovery_disposition" only, so they leave
+			// lease_expires_at and lease_token standing -- unlike FailLeaseAsync below, which removes all
+			// three. A caller holding a live lease that calls MarkFailedAsync therefore produced a Failed
+			// item carrying a future term, and this condition used to admit it.
+			//
+			// attribute_not_exists is the IS NULL of this engine and must stay admissible: FailLeaseAsync
+			// REMOVEs the attribute rather than nulling it, so dropping that half would strand every
+			// entry failed through the lease-fenced path instead of only refusing the dangerous one.
+			// Both halves are bound by InboxStoreConformanceTestKit
+			// .FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath.
 			ConditionExpression =
-				$"attribute_not_exists({_options.PartitionKeyAttribute}) OR #status = :received OR #status = :failed "
+				$"attribute_not_exists({_options.PartitionKeyAttribute}) OR #status = :received "
+				+ "OR (#status = :failed AND (attribute_not_exists(lease_expires_at) OR lease_expires_at < :nowMs)) "
 				+ "OR (#status = :processing AND lease_expires_at < :nowMs)",
 			ExpressionAttributeNames = new Dictionary<string, string> { ["#status"] = "status" },
 			ExpressionAttributeValues = new Dictionary<string, AttributeValue>
@@ -574,7 +652,7 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 				[":nowMs"] = new() { N = now.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture) },
 				[":token"] = new() { S = token },
 				[":raw"] = new() { S = messageId },
-				[":tenant"] = new() { S = TenantTerm },
+				[":tenant"] = new() { S = tenant },
 				[":empty"] = new() { S = string.Empty },
 				[":emptyPayload"] = new() { B = new MemoryStream([]) },
 				[":now"] = new() { S = now.ToString("O") },
@@ -582,11 +660,34 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 			}
 		};
 
+		if (maxAttempts.HasValue || recoveryOnly)
+		{
+			request.ConditionExpression = "attribute_exists(#status) AND (#status = :failed OR (#status = :processing AND lease_expires_at < :nowMs)) "
+				+ "AND (attribute_not_exists(last_attempt_at) OR attribute_type(last_attempt_at, :nullType) OR last_attempt_at < :lastAttemptBefore)";
+			request.ExpressionAttributeValues.Remove(":received");
+			if (maxAttempts.HasValue)
+			{
+				request.ConditionExpression += " AND retry_count < :maxAttempts";
+				request.ExpressionAttributeValues[":maxAttempts"] = new() { N = maxAttempts.Value.ToString(CultureInfo.InvariantCulture) };
+			}
+
+			if (recoveryOnly)
+			{
+				request.ConditionExpression += " AND (attribute_not_exists(recovery_disposition) OR recovery_disposition = :zero)";
+			}
+			request.ExpressionAttributeValues[":lastAttemptBefore"] = new() { S = lastAttemptBefore.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) };
+			request.ExpressionAttributeValues[":nullType"] = new() { S = "NULL" };
+			request.ReturnValues = ReturnValue.ALL_NEW;
+		}
+
 		try
 		{
-			_ = await _client!.UpdateItemAsync(request, cancellationToken).ConfigureAwait(false);
+			var response = await _client!.UpdateItemAsync(request, cancellationToken).ConfigureAwait(false);
 			LogFirstProcessor(messageId, handlerType);
-			return new LeaseToken(token);
+			var retryCount = maxAttempts.HasValue || recoveryOnly
+				? int.Parse(response.Attributes["retry_count"].N, CultureInfo.InvariantCulture)
+				: 0;
+			return new InboxRetryLease(new LeaseToken(token), retryCount);
 		}
 		catch (ConditionalCheckFailedException)
 		{
@@ -636,7 +737,7 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 			};
 		}
 
-		request.UpdateExpression = setClause + " REMOVE lease_expires_at, lease_token";
+		request.UpdateExpression = setClause + " REMOVE lease_expires_at, lease_token, recovery_disposition";
 
 		try
 		{
@@ -652,26 +753,58 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 	}
 
 	/// <inheritdoc/>
-	public async ValueTask<bool> FailAsync(
+	public ValueTask<bool> FailAsync(
 		string messageId,
 		string handlerType,
 		LeaseToken lease,
 		string errorMessage,
+		CancellationToken cancellationToken) =>
+		FailLeaseAsync(messageId, handlerType, lease, errorMessage, null, cancellationToken);
+
+	/// <inheritdoc/>
+	public ValueTask<bool> FailRetryAsync(
+		string messageId,
+		string handlerType,
+		InboxRetryLease lease,
+		string errorMessage,
+		DateTimeOffset? nextAttemptAt,
+		CancellationToken cancellationToken)
+	{
+		if (nextAttemptAt.HasValue)
+		{
+			throw new NotSupportedException("This inbox store does not persist per-entry retry schedules.");
+		}
+
+		return FailLeaseAsync(messageId, handlerType, lease.Token, errorMessage, lease.RetryCount, cancellationToken);
+	}
+
+	private async ValueTask<bool> FailLeaseAsync(
+		string messageId,
+		string handlerType,
+		LeaseToken lease,
+		string errorMessage,
+		int? expectedRetryCount,
 		CancellationToken cancellationToken)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
 		ArgumentException.ThrowIfNullOrWhiteSpace(handlerType);
 		ArgumentNullException.ThrowIfNull(errorMessage);
+		if (string.IsNullOrEmpty(lease.Value))
+		{
+			return false;
+		}
 
+
+		var key = CreateKey(messageId, handlerType);
 		await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
 		var request = new UpdateItemRequest
 		{
 			TableName = _options.TableName,
-			Key = CreateKey(messageId, handlerType),
+			Key = key,
 			UpdateExpression =
 				"SET #status = :failed, last_error = :error, last_attempt_at = :attempt, retry_count = retry_count + :inc "
-				+ "REMOVE lease_expires_at, lease_token",
+				+ "REMOVE lease_expires_at, lease_token, recovery_disposition",
 			ConditionExpression = "lease_token = :token AND #status = :processing",
 			ExpressionAttributeNames = new Dictionary<string, string> { ["#status"] = "status" },
 			ExpressionAttributeValues = new Dictionary<string, AttributeValue>
@@ -684,6 +817,12 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 				[":token"] = new() { S = lease.Value }
 			}
 		};
+
+		if (expectedRetryCount.HasValue)
+		{
+			request.ConditionExpression += " AND retry_count = :expectedRetryCount";
+			request.ExpressionAttributeValues[":expectedRetryCount"] = new() { N = expectedRetryCount.Value.ToString(CultureInfo.InvariantCulture) };
+		}
 
 		try
 		{
@@ -770,7 +909,7 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 			TableName = _options.TableName,
 			Key = key,
 			UpdateExpression =
-				"SET #status = :status, last_error = :error, last_attempt_at = :attempt, retry_count = retry_count + :inc",
+				"SET #status = :status, last_error = :error, last_attempt_at = :attempt, retry_count = retry_count + :inc REMOVE recovery_disposition",
 			// Processed is absorbing: the condition refuses rather than demoting a finalized entry to
 			// Failed, which would make it re-admittable and run the handler again.
 			ConditionExpression = $"attribute_exists({_options.PartitionKeyAttribute}) AND #status <> :processed",
@@ -839,7 +978,7 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 			TableName = _options.TableName,
 			Key = key,
 			UpdateExpression =
-				"SET #status = :status, last_error = :error, last_attempt_at = :attempt, retry_count = :retryCount",
+				"SET #status = :status, last_error = :error, last_attempt_at = :attempt, retry_count = :retryCount REMOVE recovery_disposition",
 			// Processed is absorbing: the condition refuses rather than demoting a finalized entry to
 			// Failed, which would make it re-admittable and run the handler again.
 			ConditionExpression = $"attribute_exists({_options.PartitionKeyAttribute}) AND #status <> :processed",
@@ -1219,7 +1358,8 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 			["payload"] = new() { B = new MemoryStream(entry.Payload) },
 			["status"] = new() { N = ((int)entry.Status).ToString() },
 			["received_at"] = new() { S = entry.ReceivedAt.ToString("O") },
-			["retry_count"] = new() { N = entry.RetryCount.ToString() }
+			["retry_count"] = new() { N = entry.RetryCount.ToString() },
+			["recovery_disposition"] = new() { N = ((int)entry.RecoveryDisposition).ToString(CultureInfo.InvariantCulture) }
 		};
 
 		// Add metadata as a map
@@ -1259,6 +1399,9 @@ public sealed partial class DynamoDbInboxStore : IInboxStore, IProcessingTrackin
 			Status = item.TryGetValue("status", out var s) ? (InboxStatus)int.Parse(s.N) : InboxStatus.Received,
 			ReceivedAt = item.TryGetValue("received_at", out var ra) ? DateTimeOffset.Parse(ra.S, CultureInfo.InvariantCulture) : DateTimeOffset.UtcNow,
 			RetryCount = item.TryGetValue("retry_count", out var rc) ? int.Parse(rc.N) : 0,
+			RecoveryDisposition = item.TryGetValue("recovery_disposition", out var disposition)
+				? (InboxRecoveryDisposition)int.Parse(disposition.N, CultureInfo.InvariantCulture)
+				: InboxRecoveryDisposition.None,
 			ProcessedAt = item.TryGetValue("processed_at", out var pa) && !string.IsNullOrEmpty(pa.S)
 				? DateTimeOffset.Parse(pa.S, CultureInfo.InvariantCulture)
 				: null,

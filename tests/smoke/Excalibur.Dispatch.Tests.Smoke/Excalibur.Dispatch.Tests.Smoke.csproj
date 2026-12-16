@@ -10,6 +10,13 @@
   <ItemGroup>
     <!-- Dispatch packages -->
     <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.Abstractions/Excalibur.Dispatch.Abstractions.csproj" />
+    <!-- The handler-invoker generator, which a consumer gets automatically: Excalibur.Dispatch bundles it
+         under analyzers/dotnet/cs and references it with PrivateAssets="all", and that flag is exactly what
+         stops an analyzer crossing a ProjectReference. So a project referencing the PACKAGE gets generated
+         invokers and one referencing the PROJECT does not. The message bus validates the whole registry
+         when it is constructed, so a single handler without an invoker stops any service provider in this
+         assembly from being built. -->
+    <ProjectReference Include="../../../src/Dispatch/Excalibur.Dispatch.SourceGenerators/Excalibur.Dispatch.SourceGenerators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../../src/Excalibur/Excalibur.AuditLogging.Aws/Excalibur.AuditLogging.Aws.csproj" />
     <ProjectReference Include="../../../src/Excalibur/Excalibur.AuditLogging.Datadog/Excalibur.AuditLogging.Datadog.csproj" />
     <ProjectReference Include="../../../src/Excalibur/Excalibur.AuditLogging.Elasticsearch/Excalibur.AuditLogging.Elasticsearch.csproj" />

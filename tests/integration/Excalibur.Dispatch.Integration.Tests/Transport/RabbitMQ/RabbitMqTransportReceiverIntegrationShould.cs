@@ -428,7 +428,7 @@ public sealed class RabbitMqTransportReceiverIntegrationShould : IAsyncLifetime
                 (await receiver.ReceiveAsync(1, bounded.Token).ConfigureAwait(false)).SingleOrDefault(),
                 TimeSpan.FromSeconds(5), cancellationToken: bounded.Token).ConfigureAwait(false);
             received.ShouldNotBeNull();
-            received.Id.ShouldBe(targetId);
+            received.DeliveryId.ShouldBe(targetId);
             Encoding.UTF8.GetString(received.Body.Span).ShouldBe(body);
             if (action == "acknowledge")
                 await receiver.AcknowledgeAsync(received, bounded.Token).ConfigureAwait(false);

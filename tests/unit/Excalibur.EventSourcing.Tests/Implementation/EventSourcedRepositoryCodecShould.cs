@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Serialization;
+using Excalibur.Domain.Model;
 using Excalibur.EventSourcing.Implementation;
 using FakeItEasy;
 using Microsoft.Extensions.Options;
@@ -199,7 +200,7 @@ public sealed class EventSourcedRepositoryCodecShould
 		public IDictionary<string, object>? Metadata => null;
 	}
 
-	[MessageName("MutableIdentityAggregate")]
+	[StreamName("MutableIdentityAggregate")]
 	private sealed class MutableIdentityAggregate(string id) : Excalibur.Domain.Model.AggregateRoot(id)
 	{
 		public void Add(IDomainEvent domainEvent) => RaiseEvent(domainEvent);

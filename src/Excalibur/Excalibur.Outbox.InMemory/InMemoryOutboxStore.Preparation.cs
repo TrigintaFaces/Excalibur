@@ -103,7 +103,27 @@ public sealed partial class InMemoryOutboxStore
                         ? OutboxStageResult.AlreadyStaged : OutboxStageResult.Conflict);
                 }
                 if (AdmissionExpiresAt <= now) { return ValueTask.FromResult(OutboxStageResult.AdmissionExpired); }
-                if (_owner._messages.ContainsKey(MessageId)) { return ValueTask.FromResult(OutboxStageResult.Unknown); }
+                if (_owner._messages.TryGetValue(MessageId, out var held))
+                {
+                    // ROLLBACK-AND-PROBE, in its in-memory form. Nothing has been written yet, so there is
+                    // nothing to roll back and the probe IS this read. The answer comes from the row's
+                    // OWNER, read from the store, instead of the abstention this used to return -- which
+                    // every retry repeated identically, so a reconciler that halts on a refusal halted
+                    // here forever and never advanced its checkpoint past this event.
+                    //
+                    //   same tenant  -> this event IS staged. Its receipt was removed by expiry cleanup,
+                    //                   which an unsent row outlives because only a SENT row is purged.
+                    //                   Conflict, which a reconciler accepts as evidence the row is there.
+                    //   other tenant -> the identity is held by someone else and no retry changes that.
+                    //
+                    // Both are TERMINAL because the identity and owner of a durable row never change. An
+                    // ABSENT row still answers Unknown further down, and that Unknown is correct: the
+                    // identity is free, so the next attempt inserts. Transient, not a stall.
+                    var heldTenant = KeyedTenantPartition.FromStoredValue(held.TenantId).TenantId;
+                    return ValueTask.FromResult(string.Equals(heldTenant, TenantId, StringComparison.Ordinal)
+                        ? OutboxStageResult.Conflict
+                        : OutboxStageResult.IdentityNotAvailable);
+                }
                 _owner.CleanupPreparedReceipts(now);
                 if (_owner._options.MaxPreparedSubmissions < 1
                     || _owner._preparedReceipts.Count >= _owner._options.MaxPreparedSubmissions)

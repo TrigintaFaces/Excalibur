@@ -202,10 +202,16 @@ runs:
       if: inputs.results-prefix == 'unit-tests-core' || inputs.results-prefix == 'unit-tests-windows-deterministic' || inputs.results-prefix == 'unit-tests-macos-deterministic'
       shell: pwsh
       run: |
+        ./eng/ci/build-sdk-selection.test.ps1 -RepositoryRoot $env:GITHUB_WORKSPACE
         $hostPath = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
         $resolvedHost = [IO.File]::ResolveLinkTarget($hostPath, $true)
         if ($null -ne $resolvedHost) { $hostPath = $resolvedHost.FullName }
-        $sdkVersion = (Get-Content global.json -Raw | ConvertFrom-Json).sdk.version
+        Push-Location $env:GITHUB_WORKSPACE
+        try { $sdkVersion = & $hostPath --version; $sdkExit = $LASTEXITCODE } finally { Pop-Location }
+        if ($sdkExit -ne 0 -or $sdkVersion -isnot [string] -or [string]::IsNullOrWhiteSpace($sdkVersion) -or
+            $sdkVersion.Contains("`n") -or $sdkVersion.Contains("`r")) {
+          throw 'Cannot resolve the SDK selected by global.json for required-test controls.'
+        }
         $sdkPath = Join-Path ([IO.Path]::GetDirectoryName($hostPath)) "sdk/$sdkVersion"
         $packageCache = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:GITHUB_WORKSPACE '.nuget/packages' }
         ./eng/ci/discover-required-tests.test.ps1 -DotnetPath $hostPath -SdkDirectory $sdkPath -PackageCache $packageCache

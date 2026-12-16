@@ -239,10 +239,14 @@ public record OrderLineState(
 The `ISnapshot` interface uses `ReadOnlyMemory<byte> Data` for serialized state, ensuring immutability. Use the built-in `Snapshot` record:
 
 ```csharp
-[MessageName("Order")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+using System.Text.Json;
+
+[StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
-    public string CustomerId { get; private set; }
+    public string CustomerId { get; private set; } = string.Empty;
     public OrderStatus Status { get; private set; }
     public decimal TotalAmount { get; private set; }
     private readonly List<OrderLine> _lines = [];
@@ -267,14 +271,14 @@ public class Order : AggregateRoot<Guid>
             aggregateId: Id.ToString(),
             version: Version,
             data: JsonSerializer.SerializeToUtf8Bytes(state),
-            aggregateType: nameof(Order));
+            aggregateType: AggregateType);
     }
 
     // Override to restore state from snapshot
     protected override void ApplySnapshot(ISnapshot snapshot)
     {
         // Deserialize state from snapshot Data
-        var state = JsonSerializer.Deserialize<OrderSnapshotState>(snapshot.Data)
+        var state = JsonSerializer.Deserialize<OrderSnapshotState>(snapshot.Data.Span)
             ?? throw new InvalidOperationException("Failed to deserialize snapshot");
 
         Id = state.OrderId;
@@ -286,8 +290,19 @@ public class Order : AggregateRoot<Guid>
             new OrderLine(l.LineId, l.ProductId, l.Quantity, l.UnitPrice)));
     }
 
-    // ... rest of aggregate implementation
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderSubmitted) return false;
+        Status = OrderStatus.Submitted;
+        return true;
+    }
 }
+
+public enum OrderStatus { Draft, Submitted }
+public sealed record OrderLine(Guid Id, string ProductId, int Quantity, decimal UnitPrice);
+
+[MessageName("Contoso.Orders.OrderSubmitted")]
+public sealed record OrderSubmitted(Guid OrderId) : DomainEvent;
 ```
 
 > **Note:** The base `LoadFromSnapshot` method handles version assignment and calls `ApplySnapshot`. Override `ApplySnapshot` (not `LoadFromSnapshot`) to restore your aggregate's state.

@@ -384,6 +384,9 @@ internal static class DataMongoDbEventId
 	/// <summary>CDC resume point was lost from the oplog; the configured recovery strategy reopened the stream.</summary>
 	public const int CdcStalePositionRecovered = 104941;
 
+	/// <summary>CDC checkpoint store did not advance the offered position, so the processor left its published position where it was.</summary>
+	public const int CdcCheckpointNotAdvanced = 104942;
+
 	// ========================================
 	// 104950-104969: Grants
 	// ========================================

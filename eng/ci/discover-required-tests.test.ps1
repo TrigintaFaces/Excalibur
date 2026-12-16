@@ -10,6 +10,16 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'discover-required-tests.functions.ps1')
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+# The public and private repositories track different casing. Enumerate the
+# actual entries so a case-insensitive filesystem cannot count one file twice.
+function Resolve-RepositoryNuGetConfig([string]$Directory) {
+    $configs = @(Get-ChildItem -LiteralPath $Directory -File -Force -ErrorAction Stop |
+        Where-Object { $_.Name -cin @('NuGet.config', 'NuGet.Config') })
+    if ($configs.Count -eq 0) { throw "Missing NuGet.config or NuGet.Config in '$Directory'." }
+    if ($configs.Count -gt 1) { throw "Ambiguous NuGet configuration in '$Directory'. Keep only one spelling." }
+    return $configs[0].FullName
+}
+$nugetConfig = Resolve-RepositoryNuGetConfig $repo
 $root = Join-Path $repo ('artifacts/tools/required-discovery-control-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
 $dotnet = (Resolve-Path -LiteralPath $DotnetPath).Path
@@ -40,7 +50,7 @@ $baseSettings = '<RunSettings><RunConfiguration><TargetPlatform>' +
     [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant() +
     '</TargetPlatform></RunConfiguration><xUnit><PreEnumerateTheories>true</PreEnumerateTheories></xUnit></RunSettings>'
 $baseSettings | Set-Content (Join-Path $root 'fixture.runsettings')
-& $dotnet restore $project --configfile (Join-Path $repo 'NuGet.Config') --packages $PackageCache --source $PackageCache -p:NuGetAudit=false *> (Join-Path $root 'restore.log')
+& $dotnet restore $project --configfile $nugetConfig --packages $PackageCache --source $PackageCache -p:NuGetAudit=false *> (Join-Path $root 'restore.log')
 if ($LASTEXITCODE -ne 0) { throw "Fixture restore failed; see $root/restore.log" }
 & $dotnet build $project -c Release --no-restore -p:BuildExamplesAndTests=true -warnaserror *> (Join-Path $root 'build.log')
 if ($LASTEXITCODE -ne 0) { throw "Fixture build failed; see $root/build.log" }

@@ -77,13 +77,19 @@ Consider Excalibur if you:
 
 | Feature | MassTransit | Excalibur |
 |---------|-------------|-------------------|
-| **Message Transport** | RabbitMQ, Azure Service Bus, Amazon SQS | Database (SQL Server) + optional message bus |
-| **Outbox** | Optional (via Entity Framework) | Built-in, first-class support |
-| **Sagas** | Automatonymous state machines | Simple process managers |
-| **Event Sourcing** | Not included | Built-in with `AggregateRoot` |
-| **Pub/Sub** | Native broker support | Outbox + external publisher |
-| **Request/Response** | Via message broker | Direct dispatcher pattern |
-| **Complexity** | High (full-featured service bus) | Low (focused on core patterns) |
+| **License** | Version 9 is commercial and requires a paid licence, under Massient, Inc.; version 8 remains available under its permissive open-source licence, and commercial support for v8 is offered in the near term. See [MassTransit's site](https://masstransit.io/) for current terms | Your choice of the Excalibur License 1.1, AGPL-3.0-or-later, or SSPL-1.0. No licence key, no activation, and no per-message or per-endpoint metering; the restrictions are on reselling the framework itself, not on what you build with it. See [licensing](../legal/index.md) |
+| **Message transport** | RabbitMQ, Azure Service Bus, Amazon SQS, Kafka and a SQL transport, among others | Nine broker transports — Azure Service Bus, Amazon SQS, RabbitMQ, Kafka, Google Pub/Sub, Pulsar, IBM MQ, MQTT, gRPC — plus in-memory, and a transactional outbox for database-mediated delivery |
+| **Outbox** | Supported, with Entity Framework and MongoDB implementations (`AddEntityFrameworkOutbox`, `UseMongoDbOutbox`), plus an in-memory outbox | Built-in and first-class, over ten durable stores (SQL Server, PostgreSQL, Oracle, MongoDB, Cosmos DB, DynamoDB, Firestore, Marten, Redis, Elasticsearch) plus in-memory for development |
+| **Sagas** | Saga state machines, registered with `AddSagaStateMachine<TStateMachine, TState>()`, with Entity Framework, NHibernate, Marten and MongoDB repositories | Saga state machines with durable timeouts and timer recovery, over seven stores (SQL Server, PostgreSQL, Oracle, MongoDB, Cosmos DB, DynamoDB, Firestore) |
+| **Event sourcing** | Not included | Built-in, with `AggregateRoot` and a pluggable `IEventStore` |
+| **Pub/Sub** | Native broker support | Native broker publish across the nine transports, or the transactional outbox when publication must commit with your data |
+| **Request/Response** | Via the message broker | In-process through the dispatcher, or across a broker transport |
+| **Trimming and Native AOT** | Not a documented capability. In a 2023 project discussion the maintainer said there were no near-term plans, citing heavy reliance on reflection. **We found nothing newer, so treat this as dated rather than current** — verify against their documentation and your own configuration before relying on it | Supported as a primary design goal: source-generated registration and dispatch, with [per-package AOT status](../advanced/aot-compatibility.md) and [measured AOT cost](../performance/competitor-comparison.md#native-aot-dispatch-cost-startup-and-size) published |
+
+Competitor rows were checked against MassTransit's own current documentation, which is v9-era. MassTransit
+is a mature, full-featured service bus with a far larger installed base and ecosystem than this framework;
+the rows above are scope and licensing differences, not a quality ranking. Verify anything that bears on
+your decision against [their documentation](https://masstransit.io/documentation/configuration) directly.
 
 ## Side-by-Side Comparison
 
@@ -571,7 +577,7 @@ public sealed class CreateOrderHandler : IActionHandler<CreateOrderAction>
 }
 
 // Aggregate raises events
-[MessageName("Order")]
+[StreamName("Order")]
 public class Order : AggregateRoot
 {
     public static Order Create(string orderId, string customerId)

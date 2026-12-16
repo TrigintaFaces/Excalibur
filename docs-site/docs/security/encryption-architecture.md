@@ -72,6 +72,48 @@ flowchart TB
     KMP --> MEM2
 ```
 
+## Stored envelope framing
+
+The at-rest field, inbox/outbox, projection and snapshot paths store an `EncryptedData`
+JSON body inside a binary frame. `EncryptedData` owns the frame; each package keeps its
+source-generated JSON serializer.
+
+| Stored form | Reader behavior |
+|---|---|
+| `EXCR` + `00 01` + UTF-8 JSON | The current writer emits frame version 1. |
+| `EXCR` + UTF-8 JSON | Permanently supported for valid existing envelopes, including leading JSON whitespace. |
+| `EXCR` + `00` + another version | Recognized as encrypted; refused as an unsupported frame. |
+
+The bytes `00 01` are hexadecimal. The outer frame version is independent of the
+body's `FormatVersion` and the `EXCR1:` string carrier. Existing append-only events
+do not need a rewrite, and support for their valid unversioned frames has no removal
+window. This does not relax the crypto-shredding checks for a supported body format
+and a key generation.
+
+Use `EncryptedData.WrapEnvelope` and `UnwrapEnvelope` when integrating a serialized
+body with this format. `UnwrapEnvelope` rejects a truncated or unsupported header
+with `EncryptionException`; it does not validate JSON or authenticate ciphertext.
+Consumer deserializers can still report malformed JSON separately. `EncryptedData.TryParse`
+reads envelope metadata without keys and returns `false` with a null result for
+malformed or unsupported input. Existing `ContinueOnError` and encryption-mode
+policies still apply to the higher-level operations.
+
+The discriminator is not authenticated and provides no downgrade resistance:
+removing the two version bytes produces the supported legacy form. Ciphertext
+authentication remains the encryption provider's responsibility.
+
+### Upgrading applications that share encrypted storage
+
+Old binaries cannot read new versioned writes. Quiesce affected writes and reads
+as needed, upgrade every process that can consume the stored values, then resume
+activity. Upgrading a process that both reads and writes immediately enables the
+new writer; there is no separate writer-version switch or mixed-version deployment
+guarantee. Include background jobs and delayed event replay in the reader inventory.
+
+The header adds two bytes per newly encrypted value, which can add four characters
+after Base64 encoding. Check application-defined column limits before upgrading.
+The framework does not migrate databases or rewrite stored events automatically.
+
 ## AES-256-GCM Encryption
 
 The default encryption provider uses AES-256-GCM, providing authenticated encryption with associated data (AEAD).
@@ -313,14 +355,6 @@ its simple name, which matches every type of that name in any namespace; prefer 
 switches off default encryption only. A message that implements `ISensitiveMessage` is always encrypted, whether
 or not its name is listed, and the per-message context item `DisableEncryption` has the same limit.
 
-:::warning The transport body is not encrypted
-A transport serializes the message object it is handed, and a pipeline middleware cannot change those
-bytes. So a message that must be encrypted and is routed to a transport is **refused** with a failed
-result; it is never sent in clear. Encrypting the transport body itself is not provided. Until it is,
-send sensitive data through a transport only over an encrypted channel (TLS) and keep the payload's
-sensitive fields encrypted with field-level encryption, below.
-:::
-
 ### ISensitiveMessage Marker
 
 Mark messages whose content must never cross a process boundary in plaintext:
@@ -349,7 +383,7 @@ public class GetOrderAction : IDispatchAction<Order>
 | Local (no transport endpoint) | any | handled normally |
 | Routed to a transport | yes | sent with its body encrypted |
 | Routed to a transport | no | sent |
-| Received with an encrypted body | any | decrypted by the inbound pump, then handled |
+| Received with an encrypted body | any | envelope admission runs first where supported; continuing deliveries are decrypted before payload deserialization and dispatch |
 | Received in plaintext (context marked `MessageDirection.Inbound`) | `ISensitiveMessage` | refused, unless `AllowPlaintextSensitiveInbound` is set |
 | Received | not sensitive | handled normally |
 
@@ -371,52 +405,131 @@ encrypted. Set it to `false` to restrict encryption to `ISensitiveMessage` types
 sender is given; the inbound pump and those receivers decrypt, and a consumer reading through its own broker
 client gets the encrypted body.
 
+The standard pump defers its outer receiver's decryption until
+[envelope admission](../transports/index.md#envelope-admission-before-payload-restoration) continues.
+Invalid envelope metadata, or a proved absence of handlers in the finite standard local composition,
+can be settled without opening the encrypted body. With `AcknowledgeUnhandledMessages` enabled, a
+proved-unhandled delivery can therefore be acknowledged without authenticating or validating its
+unused payload. Content-dependent authorization remains in the normal pipeline; admission is not a
+replacement for it.
+
+Continuing deliveries use the original receiver restoration routine, preserving the received body,
+the same CloudEvent's data, restoration/failure markers, and the original `tenant-id` property passed
+to the protector. Deferred calls are serialized per receiver wrapper under the per-message timeout and
+delivery-lost cancellation token. Direct receiver calls still restore immediately, opaque outer
+decorators retain their behavior, and serverless retains its processor-owned restoration path.
+
 ## Field-Level Encryption
 
 ### [PersonalData] Attribute
 
-Mark fields for automatic encryption at rest:
+`[PersonalData]` marks fields that are encrypted at rest under the key of the record's **data subject**,
+so destroying that subject's key crypto-shreds their personal fields while the rest of the record stays
+readable. The attribute alone is not sufficient: the record must also name the data subject whose key
+protects it.
 
 ```csharp
 using Excalibur.Compliance;
+using Excalibur.Dispatch;
 
-public class Patient
+// Subject-keyed field encryption applies to events written through the event store,
+// so the annotated type here is an event. See the scope limits below.
+[MessageName("patient.admitted.v1")]
+public sealed record PatientAdmitted : DomainEvent
 {
-    public Guid Id { get; set; }
+    // REQUIRED. Without a [DataSubjectId] member there is no subject key, and a write
+    // through an encrypting store is REFUSED rather than stored in the clear.
+    // May be a string, a Guid, or an integral type; it is formatted invariantly.
+    [DataSubjectId]
+    public Guid PatientId { get; set; }
 
-    [PersonalData]  // Encrypted at rest
-    public string FirstName { get; set; }
+    // Encrypted at rest under the subject's key. Must be a readable AND writable
+    // string or byte[] to hold the ciphertext envelope.
+    [PersonalData]
+    public string FirstName { get; set; } = string.Empty;
 
     [PersonalData]
-    public string LastName { get; set; }
+    public string LastName { get; set; } = string.Empty;
 
     [PersonalData]
-    [Sensitive]  // Additional classification
-    public string SSN { get; set; }
+    [Sensitive]  // Additional classification (masking/redaction); not what encrypts the field
+    public string Ssn { get; set; } = string.Empty;
 
-    public DateTime DateOfBirth { get; set; }  // NOT encrypted
+    public DateTime AdmittedOn { get; set; }  // NOT encrypted
 }
 ```
 
+Destroying this subject's key crypto-shreds `FirstName`, `LastName` and `Ssn` while `PatientId` and
+`AdmittedOn` stay readable, so the event still loads after erasure.
+
+#### Scope limits
+
+These bound what `[PersonalData]` encrypts. Each is enforced, and where a field would otherwise be
+written in the clear the write **fails closed** with an `EncryptionException` naming the type and the
+member — it is never silently skipped.
+
+| Limit | Behavior |
+|---|---|
+| **A data subject must be declared.** A type carrying `[PersonalData]` with no `[DataSubjectId]` member has no key to encrypt under. | Refused at the write, and at startup for registered types. |
+| **One data subject per record.** The first `[DataSubjectId]` property found is the subject. | Additional annotations are not used. |
+| **Only `string` and `byte[]` properties can carry ciphertext**, and each must be readable and writable (`{ get; set; }`). | A `[PersonalData]` member of any other type is refused. |
+| **Only events written through the event store are subject-key encrypted**, and only once `AddEventSourcingCryptoShredding()` is registered. | Everywhere else the attribute selects nothing. |
+
+That last limit is the one most often misread, so it is worth stating plainly: **`[PersonalData]` is
+selected only on the event-store path.** In projections, snapshots, the inbox, the outbox, saga state,
+and any repository of your own, `[PersonalData]` encrypts nothing. Those paths encrypt
+`[EncryptedField]`/`[Sensitive]` properties under a *purpose* key instead — see the next section — and the
+two selections are disjoint: a purpose-keyed field is not bound to a data subject, so erasing that
+subject does not shred it.
+
+`AddInboxEncryption()`, `AddOutboxEncryption()`, `AddProjectionEncryption()` and
+`AddSnapshotEncryption()` protect those stores under a purpose key. They are worth registering — an
+unencrypted inbox or outbox row holds the same payload in the clear — but they are not crypto-shredding,
+and a host that configures crypto-shredding while leaving the inbox or outbox unencrypted is refused at
+startup for that reason.
+
+To store a type's personal data in the clear deliberately, declare it rather than leaving it to the
+refusal:
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.StorePersonalDataUnencrypted<AuditTrailEntry>();
+
+public sealed record AuditTrailEntry(Guid Id);
+```
+
+:::warning A checklist row is only as true as this page
+Field-level encryption is a technical capability this framework provides. It is not, by itself, evidence
+that a given deployment satisfies a regulatory control: that depends on which paths you registered, which
+properties you annotated, and whether your key-management provider is durable.
+:::
+
 ### [EncryptedField] Attribute
 
-For more control over field encryption:
+For encryption under a stated **purpose key** rather than a data subject's key. `[EncryptedField]` and
+`[Sensitive]` select a disjoint set of properties from `[PersonalData]`: purpose-keyed fields are not
+bound to a data subject, so erasing a subject does not shred them.
 
 ```csharp
 using Excalibur.Compliance;
 
 public class PaymentInfo
 {
-    // byte[] only. The encrypting decorators select byte[] properties; the
-    // attribute on a string compiles and is then skipped, so serialize to
-    // bytes yourself before the value is stored.
+    // string and byte[] are both supported, and each must be readable and writable.
+    // An annotation on any other property type is REJECTED at construction rather
+    // than skipped, so it cannot silently leave the value in plaintext.
     [EncryptedField(Purpose = "payment-data")]
-    public byte[] CardNumber { get; set; }
+    public required byte[] CardNumber { get; set; }
 
     [EncryptedField(Purpose = "payment-data")]
-    public byte[] CVV { get; set; }
+    public required string CVV { get; set; }
 }
 ```
+
+A `byte[]` property holds the envelope verbatim; a `string` property holds a versioned prefix followed by
+the Base64 of the same envelope, which is how an already-encrypted value is told apart from plaintext.
 
 ## Encrypting Store Decorators
 

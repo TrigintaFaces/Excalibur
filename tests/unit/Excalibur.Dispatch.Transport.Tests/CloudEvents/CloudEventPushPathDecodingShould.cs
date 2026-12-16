@@ -95,6 +95,7 @@ public sealed class CloudEventPushPathDecodingShould
 		var services = NewServices();
 		_ = services.AddSingleton(consumer);
 		_ = services.AddKafkaTransport(Name, _ => { });
+		_ = services.Configure<KafkaOptions>(Name, options => options.Topic = Name);
 
 		await using var provider = services.BuildServiceProvider();
 		provider.GetRequiredService<KafkaPartitionProgress>()

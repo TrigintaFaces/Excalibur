@@ -46,6 +46,7 @@ namespace Excalibur.Dispatch.Integration.Tests.Transport.Kafka;
 [Trait(TraitNames.Category, TestCategories.Integration)]
 [Trait("Database", "Kafka")]
 [Trait(TraitNames.Component, TestComponents.Transport)]
+[Trait(TraitNames.Pattern, "Regression")]
 public sealed class KafkaTransportDiWiringIntegrationShould
 {
 	private static readonly TimeSpan SubscriptionTimeout = TimeSpan.FromSeconds(30);
@@ -100,10 +101,9 @@ public sealed class KafkaTransportDiWiringIntegrationShould
 		_fixture.DockerAvailable.ShouldBeTrue(
 			_fixture.InitializationError ?? "Kafka container must be available — this lock is never skipped.");
 
-		// Arrange — the DI-wired subscriber's Source is the configured GroupId (see RegisterSubscriber:
-		// source = ConsumerOptions?.GroupId ?? name), and SubscribeAsync subscribes to that Source as the
-		// topic. Use one name for both so the message we publish lands on the topic the subscriber reads.
+		// The subscription topic and consumer group are independent configuration values.
 		var topic = $"kafka-di-e2e-{Guid.NewGuid():N}";
+		var groupId = $"kafka-di-group-{Guid.NewGuid():N}";
 		var transportName = $"kafka-di-{Guid.NewGuid():N}";
 
 		var services = new ServiceCollection();
@@ -113,9 +113,10 @@ public sealed class KafkaTransportDiWiringIntegrationShould
 				// The test container has no TLS listener; opt out explicitly.
 				.RequireTls(false)
 				.ConfigureConsumer(consumer => consumer
-					.GroupId(topic)
+					.GroupId(groupId)
 					.AutoOffsetReset(KafkaOffsetReset.Earliest)
 					.EnableAutoCommit(false)));
+		_ = services.Configure<KafkaOptions>(transportName, options => options.Topic = topic);
 
 		await using var provider = services.BuildServiceProvider();
 
@@ -145,8 +146,18 @@ public sealed class KafkaTransportDiWiringIntegrationShould
 		// Assert — the message produced to the topic was delivered through the DI-wired consumer.
 		received.ShouldNotBeNull();
 		received.Source.ShouldBe(topic);
-		received.Id.ShouldBe("di-msg-1");
+		received.DeliveryId.ShouldBe("di-msg-1");
 		received.Body.ToArray().ShouldBe(expectedBody);
+	}
+
+	[Fact]
+	public async Task ShareThePrefixAndRedeliverInterruptedWork_WithoutReplacingTheConsumer()
+	{
+		_fixture.DockerAvailable.ShouldBeTrue(
+			_fixture.InitializationError ?? "Kafka container must be available — this lock is never skipped.");
+		var checks = await KafkaSharedConsumerExercise.RunAsync(_fixture.BootstrapServers, TestContext.Current.CancellationToken)
+			.ConfigureAwait(false);
+		checks.ShouldBe(59);
 	}
 
 	private async Task ProduceMessageAsync(string topic, string key, string messageId, byte[] body)

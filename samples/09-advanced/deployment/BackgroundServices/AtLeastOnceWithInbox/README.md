@@ -28,14 +28,14 @@ Normal execution performs no DDL. Every run uses new message IDs, so reruns do n
 ## What the executable verifies
 
 - Sixteen attempts begin together for one message and stable handler identity. The winner holds its
-  lease until all competing acquisition calls return: exactly one handler effect and one fenced
+  lease until all competing acquisition calls return: exactly one handler effect and one recorded
   completion must occur.
 - A subsequent delivery is suppressed after processed state has been verified. A fresh service
   provider must independently read that persisted state.
 - `sample-tenant` and `neighbor-tenant` use the same message/handler identity independently. Each
   provider has a fixed tenant context; concurrent calls never mutate a shared context.
 - A simulated handler rejection before any effect is recorded with `FailAsync`. A new lease then
-  admits the retry, and fenced completion must persist successfully.
+  admits the retry, and completion must persist successfully.
 
 Successful output begins with `PASS` and reports each of these checks. These executable assertions
 are acceptance checks, not a throughput benchmark or a broker integration test.
@@ -43,8 +43,15 @@ are acceptance checks, not a throughput benchmark or a broker integration test.
 ## Consumer protocol
 
 Acquire with `TryAcquireLeaseAsync` before executing the handler. Keep the returned lease token and
-pass it to `CompleteAsync` after success, or to `FailAsync` when the handler fails. Check the returned
-boolean: a rejected fence must not be reported as successful processing.
+pass it to `CompleteAsync` after success, or to `FailAsync` when the handler fails. Failure is ownership
+fenced: `FailAsync` returns false when the caller no longer owns the entry. Successful completion is
+deliberately unfenced and records effects that happened even after another caller reclaimed the lease.
+`CompleteAsync` returns false only when the entry no longer exists; its token is not permission to
+discard an already-successful handler outcome. Check both results according to these different meanings.
+
+The embedded creation script includes `RecoveryDisposition`. Provisioning this sample does not upgrade
+existing tables: stop old writers and apply the provider's `003_AddRecoveryDisposition.sql` migration
+after any required lease-token migration before using an existing inbox with the new binaries.
 
 A null acquisition means **not acquired**: the message may already be processed, or another processor
 may still be running. Do not blindly acknowledge a broker delivery on that result. Your transport's

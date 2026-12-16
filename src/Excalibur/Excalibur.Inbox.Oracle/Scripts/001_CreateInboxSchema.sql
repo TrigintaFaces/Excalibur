@@ -53,6 +53,8 @@ CREATE TABLE INBOX_MESSAGES (
     LastAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
     NextAttemptAt      TIMESTAMP(7) WITH TIME ZONE,
     LeaseExpiresAtUtc  TIMESTAMP(7) WITH TIME ZONE,
+    LeaseToken        VARCHAR2(32) NULL,
+    RecoveryDisposition NUMBER(10) DEFAULT 0 NOT NULL,
     CorrelationId      VARCHAR2(255),
     Source             VARCHAR2(255),
 

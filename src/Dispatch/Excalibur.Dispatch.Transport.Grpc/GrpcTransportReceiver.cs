@@ -119,7 +119,7 @@ internal sealed partial class GrpcTransportReceiver : ITransportReceiver
 		{
 			var request = new GrpcAcknowledgeRequest
 			{
-				MessageId = message.Id,
+				MessageId = message.DeliveryId,
 				Action = "acknowledge",
 			};
 
@@ -135,12 +135,12 @@ internal sealed partial class GrpcTransportReceiver : ITransportReceiver
 
 			if (!GrpcSettlement.IsAccepted(response))
 			{
-				var rejection = SettlementRejected(message.Id, "acknowledge");
-				LogAcknowledgeFailed(message.Id, Source, rejection);
+				var rejection = SettlementRejected(message.DeliveryId, "acknowledge");
+				LogAcknowledgeFailed(message.DeliveryId, Source, rejection);
 				throw rejection;
 			}
 
-			LogMessageAcknowledged(message.Id, Source);
+			LogMessageAcknowledged(message.DeliveryId, Source);
 		}
 		catch (TransportSettlementException)
 		{
@@ -148,8 +148,8 @@ internal sealed partial class GrpcTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogAcknowledgeFailed(message.Id, Source, ex);
-			throw SettlementFailed(message.Id, "acknowledge", ex);
+			LogAcknowledgeFailed(message.DeliveryId, Source, ex);
+			throw SettlementFailed(message.DeliveryId, "acknowledge", ex);
 		}
 	}
 
@@ -162,7 +162,7 @@ internal sealed partial class GrpcTransportReceiver : ITransportReceiver
 		{
 			var request = new GrpcAcknowledgeRequest
 			{
-				MessageId = message.Id,
+				MessageId = message.DeliveryId,
 				Action = requeue ? "requeue" : "reject",
 				Reason = reason,
 			};
@@ -179,12 +179,12 @@ internal sealed partial class GrpcTransportReceiver : ITransportReceiver
 
 			if (!GrpcSettlement.IsAccepted(response))
 			{
-				var rejection = SettlementRejected(message.Id, requeue ? "requeue" : "reject");
-				LogRejectFailed(message.Id, Source, rejection);
+				var rejection = SettlementRejected(message.DeliveryId, requeue ? "requeue" : "reject");
+				LogRejectFailed(message.DeliveryId, Source, rejection);
 				throw rejection;
 			}
 
-			LogMessageRejected(message.Id, Source, reason ?? "no reason");
+			LogMessageRejected(message.DeliveryId, Source, reason ?? "no reason");
 		}
 		catch (TransportSettlementException)
 		{
@@ -192,8 +192,8 @@ internal sealed partial class GrpcTransportReceiver : ITransportReceiver
 		}
 		catch (Exception ex)
 		{
-			LogRejectFailed(message.Id, Source, ex);
-			throw SettlementFailed(message.Id, requeue ? "requeue" : "reject", ex);
+			LogRejectFailed(message.DeliveryId, Source, ex);
+			throw SettlementFailed(message.DeliveryId, requeue ? "requeue" : "reject", ex);
 		}
 	}
 
@@ -248,7 +248,13 @@ internal sealed partial class GrpcTransportReceiver : ITransportReceiver
 
 		return new TransportReceivedMessage
 		{
-			Id = grpcMessage.Id,
+			DeliveryId = grpcMessage.Id,
+
+			// The sender puts its own message id on the wire, so this names the same message on every
+			// redelivery and is a sound deduplication key. Reporting null here would not be an absent value
+			// but a false one: null means no identity survives redelivery, and an inbox reading it that way
+			// stops suppressing duplicates with nothing downstream to show it.
+			MessageId = string.IsNullOrEmpty(grpcMessage.Id) ? null : grpcMessage.Id,
 			Body = Convert.FromBase64String(grpcMessage.Body),
 			ContentType = grpcMessage.ContentType,
 			MessageType = grpcMessage.MessageType,

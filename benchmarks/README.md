@@ -26,6 +26,23 @@ This selects a new evidence directory for per-class logs and summary files. Reco
 - Update docs only from dated, reproducible verified runs; keep subset results separate from full-matrix coverage.
 - Keep MediatR-local parity and transport comparison interpretations separate.
 
+## Benchmark runner validation tests
+
+The EventSourcing benchmark tests include checks that invoke the real
+BenchmarkDotNet runner. Run them with an optimized test assembly:
+
+```powershell
+dotnet test tests/unit/Excalibur.EventSourcing.Tests/Excalibur.EventSourcing.Tests.csproj -c Release -p:BuildExamplesAndTests=true -p:UsePackageReferences=false --filter "FullyQualifiedName~Benchmarks"
+```
+
+Six runner cases report an explicit skip when the test assembly disables JIT
+optimization, as a normal Debug build does. The skip reason points to the Release
+command. The gate checks assembly metadata, so an unoptimized Release build also
+skips; BenchmarkDotNet retains its own validation of the workload and dependencies.
+Direct setup and mutation checks still run in Debug. The SQL measurement checks
+use a disposable SQL Server container and require Docker, including fixture setup
+that can occur before a test reports its optimization skip.
+
 ## Leader-election lifecycle observations — October 18, 2026
 
 The original `GracefulShutdown` cases completed after the in-memory resource-bucket

@@ -55,6 +55,8 @@ public sealed class InterfaceOnlyRegistrationAllocationShould
 		Excalibur.Dispatch.Delivery.Handlers.HandlerInvokerRegistry.ClearCache();
 		Excalibur.Dispatch.Delivery.Handlers.HandlerActivator.ClearCache();
 		Excalibur.Dispatch.Delivery.Handlers.FinalDispatchHandler.ClearResultFactoryCache();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ShapeProbeCommand, ShapeProbeCommandHandler>();
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<ShapeProbeCommand, ScopedShapeProbeCommandHandler>();
 	}
 
 	/// <summary>Warmup dispatches, to retire JIT, plan resolution and the scope-verdict cache.</summary>
@@ -194,7 +196,7 @@ public sealed class InterfaceOnlyRegistrationAllocationShould
 		var probe = new ScopePathProbe();
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddSingleton<IDispatchAmbientScopeAccessor>(probe);
 		_ = services.AddScoped<IScopedShapeDependency, ScopedShapeDependency>();
 		_ = services.AddTransient<IActionHandler<ShapeProbeCommand>, ScopedShapeProbeCommandHandler>();
@@ -358,6 +360,7 @@ public sealed class InterfaceOnlyRegistrationAllocationShould
 			_ = services.AddTransient<IActionHandler<ShapeProbeCommand>, ShapeProbeCommandHandler>();
 		}
 
+		Helpers.HandlerCompositionIsolation.RetainHandlerContracts(services, typeof(IActionHandler<ShapeProbeCommand>));
 		return services.BuildServiceProvider();
 	}
 }

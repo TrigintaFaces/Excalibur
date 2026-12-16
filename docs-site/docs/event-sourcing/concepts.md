@@ -138,11 +138,22 @@ stored name. There is no derived default: the name is the stream's identity in t
 change when the class is renamed or moved.
 
 ```csharp
-[MessageName("Sales.Order")]
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
+[StreamName("Sales.Order")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
-    // AggregateType returns "Sales.Order"
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderOpened opened) return false;
+        Id = opened.OrderId;
+        return true;
+    }
 }
+
+[MessageName("Contoso.Orders.OrderOpened")]
+public sealed record OrderOpened(Guid OrderId) : DomainEvent;
 ```
 
 The repository refuses to register an aggregate that declares no name, with a message naming the type.
@@ -168,7 +179,7 @@ not. A key's default `ToString()` is never used, because a `record struct OrderI
 public readonly record struct OrderId(Guid Value) : IFormattable
 {
     public string ToString(string? format, IFormatProvider? formatProvider) =>
-        Value.ToString("D", CultureInfo.InvariantCulture);
+        Value.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
 }
 ```
 

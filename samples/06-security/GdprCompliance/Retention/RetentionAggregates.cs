@@ -11,7 +11,7 @@ namespace GdprCompliance.Retention;
 /// The aggregate that holds a person's identifying data. Nothing declares a retention for it, so an
 /// erasure tombstones every one of its events.
 /// </summary>
-[MessageName("CustomerProfile")]
+[StreamName("CustomerProfile")]
 public sealed class CustomerProfile : AggregateRoot<Guid>
 {
 	/// <summary>Initializes a new instance for rehydration from events.</summary>
@@ -81,7 +81,7 @@ public sealed class CustomerProfile : AggregateRoot<Guid>
 /// <c>salesrecord</c> would not match, and the record would be destroyed.
 /// </para>
 /// </remarks>
-[MessageName("SalesRecord")]
+[StreamName("SalesRecord")]
 public sealed class SalesRecord : AggregateRoot<Guid>
 {
 	/// <summary>Initializes a new instance for rehydration from events.</summary>

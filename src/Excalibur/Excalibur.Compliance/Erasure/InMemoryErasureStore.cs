@@ -662,28 +662,38 @@ internal sealed class InMemoryErasureStore
 		// Resolved before the lookup so that an unresolved tenant fails closed whether or not the row exists.
 		var tenant = AmbientScope;
 
+		// EXISTENCE AND MEMBERSHIP OF THE RUN ARE ASKED SEPARATELY, because they oblige opposite things of
+		// the caller. These three conditions were one predicate with one answer, and folding them meant a
+		// legal sequence -- a hold recorded mid-run -- raised the anomaly reserved for a row that vanished.
+		//
 		// Another tenant's row is treated as absent, so completion against it raises the same not-found
 		// failure as a missing request instead of writing a completion into another tenant's partition.
-		// A completion may only be recorded over a request that is still IN the run. A legal hold or a
-		// cancellation recorded while the contributors were working moves it out of the run deliberately,
-		// and holds are re-checked exactly once, before a contributor pass the design calls long -- so
-		// without this the winner is whoever writes last, and a signed Completed silently overwrites an
-		// Article 17(3) hold. The permitted set is stated positively: a status this store does not
-		// recognise must refuse rather than inherit "fine".
+		// Neither condition is reachable by any race: a completion for a requestId nobody filed, or for
+		// another tenant's, is a caller defect and stays an exception.
 		if (!_requests.TryGetValue(requestId, out var data)
-			|| !MatchesAmbientTenant(tenant, data.TenantId)
-			|| data.Status is not (ErasureRequestStatus.Scheduled or ErasureRequestStatus.InProgress
-				or ErasureRequestStatus.AwaitingKeyDestruction))
+			|| !MatchesAmbientTenant(tenant, data.TenantId))
 		{
 			throw new KeyNotFoundException(
-				$"No erasure request with id '{requestId}' is in a state from which a completion can be "
-				+ "recorded: it does not exist, it belongs to another tenant, or its status changed while "
-				+ "the run was executing. A legal hold or a cancellation recorded mid-run takes the request "
-				+ "out of the run deliberately, and a completion must not overwrite it.");
+				$"No erasure request with id '{requestId}' exists in the ambient tenant, so no completion "
+				+ "can be recorded against it. The two conditions are deliberately indistinguishable: "
+				+ "telling a caller which one applied would let it probe another tenant's requests by id.");
 		}
 
 		lock (data.Transitions)
 		{
+			// A completion may only be recorded over a request that is still IN the run. A legal hold or a
+			// cancellation recorded while the contributors were working moves it out of the run
+			// deliberately and releases custody as it does so, so without this the winner is whoever
+			// writes last and a signed Completed silently overwrites an Article 17(3) hold. The permitted
+			// set is stated positively: a status this store does not recognise must refuse rather than
+			// inherit "fine". Tested INSIDE the lock, and before the fence, so the answer distinguishes
+			// "it left the run" from "a successor took it" rather than reporting the first as the second.
+			if (data.Status is not (ErasureRequestStatus.Scheduled or ErasureRequestStatus.InProgress
+				or ErasureRequestStatus.AwaitingKeyDestruction))
+			{
+				return ErasureWriteOutcome.NoLongerInRun;
+			}
+
 			// THE FENCE, and it compares the identity and ONLY the identity. The expiry is not consulted:
 			// a lapse does not revoke, so a holder nobody superseded still completes its own run. If this
 			// also tested the expiry, an executor that had destroyed a subject's keys and overrun its
@@ -1914,7 +1924,7 @@ internal sealed class InMemoryErasureStore
 		public Guid RequestId { get; init; }
 		public required string DataSubjectIdHash { get; init; }
 		public DataSubjectIdType IdType { get; init; }
-		public string? TenantId { get; init; }
+		public required string TenantId { get; init; }
 		public ErasureScope Scope { get; init; }
 		public ErasureLegalBasis LegalBasis { get; init; }
 		public string? ExternalReference { get; init; }

@@ -202,6 +202,7 @@ public sealed class PromotionNeverSharesPerMessageStateShould
 	private static void Register<THandler>(IServiceCollection services)
 		where THandler : class, IActionHandler<TenantAction>
 	{
+		Excalibur.Dispatch.Delivery.Handlers.PrecompiledDirectDispatchRegistry.RegisterActionHandler<TenantAction, THandler>();
 		_ = services.AddTransient<THandler>();
 		_ = services.AddTransient<IActionHandler<TenantAction>, THandler>();
 	}

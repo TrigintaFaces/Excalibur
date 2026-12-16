@@ -73,7 +73,7 @@ public sealed class SqsPayloadGuardShould
         var messages = await CreateReceiver(sqs).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m2");
+        messages[0].DeliveryId.ShouldBe("m2");
         // NO dead-letter queue is configured on this fixture, so dropping is correct: nothing would
         // catch a redriven message and leaving it would loop forever. Never returned, never deserialized.
         A.CallTo(() => sqs.DeleteMessageAsync(
@@ -105,7 +105,7 @@ public sealed class SqsPayloadGuardShould
 
         // Still not handed to the caller, and still never deserialized - the guard is unchanged.
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m6");
+        messages[0].DeliveryId.ShouldBe("m6");
 
         // The whole point: it survives, so redrive can move it to the DLQ.
         A.CallTo(() => sqs.DeleteMessageAsync(A<DeleteMessageRequest>._, A<CancellationToken>._))
@@ -122,7 +122,7 @@ public sealed class SqsPayloadGuardShould
         var messages = await CreateReceiver(sqs).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m3");
+        messages[0].DeliveryId.ShouldBe("m3");
         A.CallTo(() => sqs.DeleteMessageAsync(A<DeleteMessageRequest>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
@@ -137,7 +137,7 @@ public sealed class SqsPayloadGuardShould
         var messages = await CreateReceiver(sqs, max: null).ReceiveAsync(10, CancellationToken.None);
 
         messages.Count.ShouldBe(1);
-        messages[0].Id.ShouldBe("m4");
+        messages[0].DeliveryId.ShouldBe("m4");
         A.CallTo(() => sqs.DeleteMessageAsync(A<DeleteMessageRequest>._, A<CancellationToken>._))
             .MustNotHaveHappened();
     }
@@ -170,7 +170,7 @@ public sealed class SqsPayloadGuardShould
 
         var handled = new List<string>();
         await CreateSubscriber(sqs).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         // Oversized never deserialized/handled; only the valid message reached the handler.
@@ -212,7 +212,7 @@ public sealed class SqsPayloadGuardShould
 
         var handled = new List<string>();
         await CreateSubscriber(sqs, hasDeadLetterQueue: true).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         handled.ShouldBe(["s5"]);
@@ -248,7 +248,7 @@ public sealed class SqsPayloadGuardShould
 
         var handled = new List<string>();
         await CreateSubscriber(sqs, max: null).SubscribeAsync(
-            (msg, _) => { handled.Add(msg.Id); return Task.FromResult(MessageAction.Acknowledge); },
+            (msg, _) => { handled.Add(msg.DeliveryId); return Task.FromResult(MessageAction.Acknowledge); },
             cts.Token);
 
         handled.ShouldBe(["s3"]); // opt-out: oversized still handled, no ingress rejection

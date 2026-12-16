@@ -30,11 +30,13 @@ namespace Excalibur.Dispatch.Transport.Kafka;
 ///   <item><c>dlq_stack_trace</c> - The exception stack trace (if configured)</item>
 /// </list>
 /// </remarks>
-internal sealed partial class KafkaDeadLetterProducer
+internal sealed partial class KafkaDeadLetterProducer : IDisposable
 {
 	private readonly IProducer<string, byte[]> _producer;
 	private readonly KafkaDeadLetterOptions _options;
 	private readonly ILogger<KafkaDeadLetterProducer> _logger;
+	private readonly bool _ownsProducer;
+	private int _disposed;
 
 	/// <summary>
 	/// Initializes a new instance of the <see cref="KafkaDeadLetterProducer"/> class.
@@ -42,6 +44,11 @@ internal sealed partial class KafkaDeadLetterProducer
 	/// <param name="producer"> The Kafka producer for publishing to DLQ topics. </param>
 	/// <param name="options"> The dead letter queue configuration options. </param>
 	/// <param name="logger"> The logger instance. </param>
+	/// <remarks>
+	/// The supplied producer is borrowed. It must provide reliable delivery reports and must not return
+	/// a delivery that is still subject to an open transaction. Persisted status alone cannot prove that
+	/// an external transaction has committed. Disposing this wrapper does not dispose the supplied client.
+	/// </remarks>
 	public KafkaDeadLetterProducer(
 		IProducer<string, byte[]> producer,
 		IOptions<KafkaDeadLetterOptions> options,
@@ -50,6 +57,18 @@ internal sealed partial class KafkaDeadLetterProducer
 		_producer = producer ?? throw new ArgumentNullException(nameof(producer));
 		_options = options?.Value ?? throw new ArgumentNullException(nameof(options));
 		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+	}
+
+	internal KafkaDeadLetterProducer(
+		IProducer<string, byte[]> producer,
+		KafkaDeadLetterOptions options,
+		ILogger<KafkaDeadLetterProducer> logger,
+		bool ownsProducer)
+	{
+		_producer = producer ?? throw new ArgumentNullException(nameof(producer));
+		_options = options ?? throw new ArgumentNullException(nameof(options));
+		_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+		_ownsProducer = ownsProducer;
 	}
 
 	/// <summary>
@@ -70,6 +89,7 @@ internal sealed partial class KafkaDeadLetterProducer
 		CancellationToken cancellationToken,
 		Exception? exception = null)
 	{
+		ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 		var dlqTopic = _options.GetDeadLetterTopicName(sourceTopic);
 		var headers = BuildHeaders(sourceTopic, reason, deliveryAttempts, exception);
 
@@ -104,6 +124,7 @@ internal sealed partial class KafkaDeadLetterProducer
 			.ProduceAsync(dlqTopic, kafkaMessage, cancellationToken)
 			.ConfigureAwait(false);
 
+		RequirePersisted(deliveryResult);
 		var messageId = $"{deliveryResult.Topic}:{deliveryResult.Partition.Value}:{deliveryResult.Offset.Value}";
 
 		LogMessageMoved(_logger, originalMessage.Id, sourceTopic, dlqTopic, reason);
@@ -124,6 +145,7 @@ internal sealed partial class KafkaDeadLetterProducer
 		string targetTopic,
 		CancellationToken cancellationToken)
 	{
+		ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 		var messageKey = message.Properties.TryGetValue(
 			TransportTelemetryConstants.PropertyKeys.PartitionKey, out var pk)
 			? pk?.ToString() ?? message.Id
@@ -154,11 +176,46 @@ internal sealed partial class KafkaDeadLetterProducer
 			.ProduceAsync(targetTopic, kafkaMessage, cancellationToken)
 			.ConfigureAwait(false);
 
+		RequirePersisted(deliveryResult);
 		var messageId = $"{deliveryResult.Topic}:{deliveryResult.Partition.Value}:{deliveryResult.Offset.Value}";
 
 		LogProducedToOriginalTopic(_logger, message.Id, targetTopic);
 
 		return messageId;
+	}
+
+	/// <inheritdoc />
+	public void Dispose()
+	{
+		// This is once-only ownership cleanup, not a promise to drain concurrent publication calls.
+		if (Interlocked.Exchange(ref _disposed, 1) == 0 && _ownsProducer)
+		{
+			try
+			{
+				_producer.Dispose();
+			}
+			catch (Exception exception)
+			{
+				try
+				{
+					LogDisposeFailed(_logger, exception);
+				}
+				catch (Exception)
+				{
+					// Neither native cleanup nor its diagnostic may abort unrelated DI cleanup.
+				}
+			}
+		}
+	}
+
+	private static void RequirePersisted(DeliveryResult<string, byte[]> result)
+	{
+		if (result.Status != PersistenceStatus.Persisted)
+		{
+			throw new InvalidOperationException(
+				$"Kafka publication was not confirmed (persistence status: {result.Status}). "
+				+ "The destination copy may exist; retrying can publish a duplicate.");
+		}
 	}
 
 	[LoggerMessage(KafkaEventId.DlqMoveFailed, LogLevel.Error,
@@ -172,6 +229,10 @@ internal sealed partial class KafkaDeadLetterProducer
 	[LoggerMessage(KafkaEventId.DlqProducedToOriginalTopic, LogLevel.Information,
 		"Produced reprocessed message {MessageId} to original topic '{TargetTopic}'")]
 	private static partial void LogProducedToOriginalTopic(ILogger logger, string messageId, string targetTopic);
+
+	[LoggerMessage(KafkaEventId.DlqProducerDisposeFailed, LogLevel.Error,
+		"Failed to dispose the privately owned Kafka dead-letter producer; continuing service cleanup.")]
+	private static partial void LogDisposeFailed(ILogger logger, Exception exception);
 
 	private Headers BuildHeaders(
 					string sourceTopic,

@@ -1,5 +1,6 @@
 using Excalibur.Compliance;
 using Excalibur.Compliance.Soc2;
+using Excalibur.Dispatch;
 
 namespace Excalibur.Compliance.Tests.Soc2;
 
@@ -10,7 +11,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Filter_reports_by_tenant_id()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(tenantId: "tenant-1"), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(tenantId: "tenant-2"), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(tenantId: null), CancellationToken.None).ConfigureAwait(false);
@@ -25,7 +26,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Filter_reports_by_generated_after()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var oldDate = DateTimeOffset.UtcNow.AddDays(-10);
 		var newDate = DateTimeOffset.UtcNow;
 
@@ -41,7 +42,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Filter_reports_by_generated_before()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var oldDate = DateTimeOffset.UtcNow.AddDays(-10);
 		var newDate = DateTimeOffset.UtcNow;
 
@@ -57,7 +58,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Filter_reports_by_period_start_after()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(periodStart: DateTimeOffset.UtcNow.AddDays(-60)), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(periodStart: DateTimeOffset.UtcNow.AddDays(-10)), CancellationToken.None).ConfigureAwait(false);
 
@@ -70,7 +71,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Filter_reports_by_period_end_before()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(periodEnd: DateTimeOffset.UtcNow.AddDays(-60)), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(periodEnd: DateTimeOffset.UtcNow), CancellationToken.None).ConfigureAwait(false);
 
@@ -83,7 +84,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Apply_skip_pagination()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		for (var i = 0; i < 5; i++)
 		{
 			await store.SaveReportAsync(CreateReport(), CancellationToken.None).ConfigureAwait(false);
@@ -102,7 +103,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Sort_by_period_end_descending()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var earlier = CreateReport(periodEnd: DateTimeOffset.UtcNow.AddDays(-10));
 		var later = CreateReport(periodEnd: DateTimeOffset.UtcNow);
 
@@ -119,7 +120,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Sort_by_period_end_ascending()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var earlier = CreateReport(periodEnd: DateTimeOffset.UtcNow.AddDays(-10));
 		var later = CreateReport(periodEnd: DateTimeOffset.UtcNow);
 
@@ -136,7 +137,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Sort_by_generated_at_descending_by_default()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var older = CreateReport(generatedAt: DateTimeOffset.UtcNow.AddDays(-5));
 		var newer = CreateReport(generatedAt: DateTimeOffset.UtcNow);
 
@@ -153,7 +154,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Combine_multiple_filters()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeI, ComplianceLevel.FullyCompliant, "t1"), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeI, ComplianceLevel.NonCompliant, "t1"), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeII, ComplianceLevel.FullyCompliant, "t2"), CancellationToken.None).ConfigureAwait(false);
@@ -172,7 +173,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Get_report_count_with_all_filters()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var now = DateTimeOffset.UtcNow;
 
 		await store.SaveReportAsync(CreateReport(Soc2ReportType.TypeI, tenantId: "t1", generatedAt: now), CancellationToken.None).ConfigureAwait(false);
@@ -192,7 +193,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Get_report_count_filtered_by_period_start_after()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(periodStart: DateTimeOffset.UtcNow.AddDays(-60)), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(periodStart: DateTimeOffset.UtcNow.AddDays(-5)), CancellationToken.None).ConfigureAwait(false);
 
@@ -205,7 +206,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Get_report_count_filtered_by_period_end_before()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(periodEnd: DateTimeOffset.UtcNow.AddDays(-60)), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(periodEnd: DateTimeOffset.UtcNow), CancellationToken.None).ConfigureAwait(false);
 
@@ -218,7 +219,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Get_report_count_filtered_by_generated_before()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(generatedAt: DateTimeOffset.UtcNow.AddDays(-10)), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(generatedAt: DateTimeOffset.UtcNow), CancellationToken.None).ConfigureAwait(false);
 
@@ -231,7 +232,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Get_report_count_filtered_by_opinion()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		await store.SaveReportAsync(CreateReport(overallLevel: ComplianceLevel.FullyCompliant), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(overallLevel: ComplianceLevel.NonCompliant), CancellationToken.None).ConfigureAwait(false);
 		await store.SaveReportAsync(CreateReport(overallLevel: ComplianceLevel.FullyCompliant), CancellationToken.None).ConfigureAwait(false);
@@ -245,7 +246,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Report_summary_has_correct_exception_count()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var report = CreateReport() with
 		{
 			Exceptions =
@@ -271,7 +272,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Report_summary_has_categories_included()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var report = CreateReport();
 
 		await store.SaveReportAsync(report, CancellationToken.None).ConfigureAwait(false);
@@ -285,7 +286,7 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 	[Fact]
 	public async Task Overwrite_report_with_same_id()
 	{
-		var store = new InMemorySoc2ReportStore();
+		var store = NewStore();
 		var reportId = Guid.NewGuid();
 		var original = CreateReport() with { ReportId = reportId, Title = "Original" };
 		var updated = CreateReport() with { ReportId = reportId, Title = "Updated" };
@@ -299,6 +300,9 @@ public sealed class InMemorySoc2ReportStoreDepthShould
 		retrieved.Title.ShouldBe("Updated");
 		store.ReportCount.ShouldBe(1);
 	}
+
+	private static InMemorySoc2ReportStore NewStore() =>
+		new(A.Fake<ITenantContext>(), Microsoft.Extensions.Options.Options.Create(new TenantContextOptions()));
 
 	private static Soc2Report CreateReport(
 		Soc2ReportType type = Soc2ReportType.TypeI,

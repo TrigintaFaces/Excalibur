@@ -1286,34 +1286,80 @@ observe its own write does that at the read instead — see
 `IHealthBasedLeaderElection` extends standard elections with health awareness. Unhealthy leaders automatically step down, and only healthy candidates can become leader.
 
 ```csharp
-var election = _electionFactory.CreateHealthBasedElection(
-    resourceName: "critical-processor",
-    candidateId: null);
+using Excalibur.Dispatch.LeaderElection;
 
-await election.StartAsync(ct);
-
-// Report health status
-await election.UpdateHealthAsync(
-    isHealthy: true,
-    metadata: new Dictionary<string, string>
-    {
-        ["cpu"] = "45%",
-        ["memory"] = "2.1GB",
-        ["queue_depth"] = "12"
-    },
-    ct);
-
-// Query all candidates' health
-var candidates = await election.GetCandidateHealthAsync(ct);
-
-foreach (var candidate in candidates)
+public static class HealthPublisher
 {
-    // candidate.CandidateId
-    // candidate.IsHealthy
-    // candidate.HealthScore (0.0 to 1.0)
-    // candidate.IsLeader
-    // candidate.LastUpdated
-    // candidate.Metadata
+    public static async Task PublishHealthAsync(ILeaderElectionFactory electionFactory, CancellationToken ct)
+    {
+        var election = electionFactory.CreateHealthBasedElection(
+            resourceName: "critical-processor",
+            candidateId: null);
+
+        await election.StartAsync(ct);
+
+        // Report health status. The outcome tells you whether it was actually published --
+        // a report can be declined without anything going wrong.
+        var outcome = await election.UpdateHealthAsync(
+            isHealthy: true,
+            metadata: new Dictionary<string, string>
+            {
+                ["cpu"] = "45%",
+                ["memory"] = "2.1GB",
+                ["queue_depth"] = "12"
+            },
+            ct);
+
+        switch (outcome)
+        {
+            case HealthUpdateOutcome.Applied:
+                // Published, and visible to the candidates this provider can observe.
+                break;
+            case HealthUpdateOutcome.NotParticipating:
+                // Never started, stopped, or disposed -- there was nothing to publish against.
+                break;
+            case HealthUpdateOutcome.NotLeader:
+                // This provider can only publish health as the leader (Kubernetes stores it in the
+                // Lease's annotations, and writing the Lease needs ownership proof). Your health is
+                // not observable here, so do not treat its absence as unhealthy.
+                break;
+            case HealthUpdateOutcome.Unknown:
+                // Nobody reported an outcome. Never read this as success.
+                break;
+        }
+    }
+}
+```
+
+:::warning Test for `Applied` by name, not by excluding the refusals
+
+`if (outcome != HealthUpdateOutcome.NotLeader)` is the shape to avoid: a member added in a later
+version begins life as a false success. A store or transport failure is **not** a member here — it
+throws, because your response to it differs in kind (retry, back off, alert) and the exception carries
+the reason.
+
+:::
+
+```csharp
+using Excalibur.Dispatch.LeaderElection;
+
+public static class CandidateHealth
+{
+    public static async Task ReadAsync(IHealthBasedLeaderElection election, CancellationToken ct)
+    {
+        // Query the health of the candidates this provider can observe
+        var candidates = await election.GetCandidateHealthAsync(ct);
+
+        foreach (var candidate in candidates)
+        {
+            // candidate.CandidateId
+            // candidate.IsHealthy
+            // candidate.HealthScore (0.0 to 1.0)
+            // candidate.IsLeader
+            // candidate.LastUpdated
+            // candidate.Metadata
+        }
+    }
 }
 ```
 

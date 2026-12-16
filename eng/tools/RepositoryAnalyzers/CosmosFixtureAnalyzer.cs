@@ -25,7 +25,7 @@ public sealed class CosmosFixtureAnalyzer : DiagnosticAnalyzer
         customTags: [WellKnownDiagnosticTags.CompilationEnd]);
 
     /// <inheritdoc />
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Wiring);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Wiring];
 
     /// <inheritdoc />
     public override void Initialize(AnalysisContext context)

@@ -23,7 +23,7 @@ public enum OrderStatus
 /// <summary>
 /// Order aggregate root demonstrating event sourcing patterns.
 /// </summary>
-[MessageName("Order")]
+[StreamName("Order")]
 public sealed class Order : AggregateRoot
 {
 	private readonly List<OrderItem> _items = [];

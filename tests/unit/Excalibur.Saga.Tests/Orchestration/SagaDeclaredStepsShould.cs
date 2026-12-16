@@ -1,11 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Saga.Orchestration;
+using Excalibur.Saga.Telemetry;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -62,15 +65,16 @@ public sealed class SagaDeclaredStepsShould
 	}
 
 	[Fact]
-	public async Task NeverCompensateAStepThatDidNotComplete()
+	public async Task NeverCompensateAStepWhoseAuthorDeclaredThatAThrowLeavesNothingBehind()
 	{
 		var log = new List<string>();
-		var saga = NewSaga(new StepState(), log, failStep: "Two");
+		var saga = NewSaga(new StepState(), log, failStep: "Two", effectFree: "Two");
 
 		_ = await saga.RunAsync(CancellationToken.None);
 
 		log.ShouldBe(["One", "Two!", "undo One"],
-			"step two failed and step three never ran, so neither owes an undo");
+			"the declaration says step two left nothing behind, and step three never ran, so only step "
+			+ "one's undo is owed");
 	}
 
 	[Fact]
@@ -185,19 +189,487 @@ public sealed class SagaDeclaredStepsShould
 		clock.Advance(TimeSpan.FromSeconds(30));
 
 		(await run).ShouldBe(SagaStepsOutcome.Compensated);
-		log.ShouldBe(["One", "Two…", "undo One"]);
+		log.ShouldBe(["One", "Two…", "undo Two", "undo One"],
+			"the step was cancelled, not proven not to have run, so its own undo is owed with step one's");
+	}
+
+	[Fact]
+	public async Task CompensateAStepThatThrewPartWayThroughItsOwnWork()
+	{
+		var log = new List<string>();
+		var saga = NewSaga(new StepState(), log, failStep: "Two");
+
+		var outcome = await saga.RunAsync(CancellationToken.None);
+
+		outcome.ShouldBe(SagaStepsOutcome.Compensated);
+		log.ShouldBe(["One", "Two!", "undo Two", "undo One"],
+			"step two threw, which says its code failed and not that its external work never happened, "
+			+ "so its own undo runs with the steps before it");
+	}
+
+	[Fact]
+	public async Task RetryAFailedFirstStep_WhenItsAuthorDeclaredThatAThrowLeavesNothingBehind()
+	{
+		var log = new List<string>();
+		var saga = NewSaga(new StepState(), log, failStep: "One", effectFree: "One");
+
+		var failure = await Should.ThrowAsync<InvalidOperationException>(() => saga.RunAsync(CancellationToken.None));
+
+		failure.Message.ShouldBe("One failed");
+		log.ShouldBe(["One!"], "the declaration says the step left nothing behind, so its undo does not run");
+		saga.State.PendingCompensations.ShouldBeEmpty();
+		saga.State.CompensationStarted.ShouldBeFalse(
+			"a transient fault on such a step must be retried, not turned into a terminal compensation");
 	}
 
 	[Fact]
 	public async Task LetTheStepFailurePropagate_WhenNoCompensationIsOwed()
 	{
-		var log = new List<string>();
-		var saga = NewSaga(new StepState(), log, failStep: "One");
+		var script = new Script { FailStep = "One" };
+		var saga = new NoUndoFirstSaga(new StepState(), script);
 
 		var failure = await Should.ThrowAsync<InvalidOperationException>(() => saga.RunAsync(CancellationToken.None));
 
 		failure.Message.ShouldBe("One failed");
 		saga.State.CompensationStarted.ShouldBeFalse();
+		saga.State.UnresumableStep.ShouldBeNull("the step threw in this process; it was never left in flight");
+	}
+
+	[Fact]
+	public async Task ReportUnresumable_WhenTheStepLeftInFlightOwesNothingThatCouldBeUndone()
+	{
+		var script = new Script();
+		var stopped = new StepState { DeclaredStepStarted = "One" };
+		var saga = new NoUndoFirstSaga(Stored(stopped), script);
+
+		var outcome = await saga.RunAsync(CancellationToken.None);
+
+		outcome.ShouldBe(SagaStepsOutcome.Unresumable,
+			"nothing was compensated, so reporting Compensated would assert a pass that never ran");
+		saga.State.UnresumableStep.ShouldBe("One", "the stored state must name the step the saga stopped at");
+		saga.State.CompensationStarted.ShouldBeFalse(
+			"no compensation pass began, and recording one here would make a refusal to act "
+			+ "indistinguishable from a clean compensation");
+		script.Log.ShouldBeEmpty("neither a forward step nor an undo may run");
+	}
+
+	[Fact]
+	public async Task ReportUnresumableOnEveryLaterDelivery_WithoutRunningAnything()
+	{
+		var script = new Script();
+		var saga = new NoUndoFirstSaga(Stored(new StepState { UnresumableStep = "One" }), script);
+
+		(await saga.RunAsync(CancellationToken.None)).ShouldBe(SagaStepsOutcome.Unresumable);
+
+		script.Log.ShouldBeEmpty();
+		saga.State.CompensationStarted.ShouldBeFalse();
+	}
+
+	/// <remarks>
+	/// A frozen saga that nothing counts is invisible: it reports an outcome to one handler, once, and then
+	/// answers every later delivery the same way. The counter is what an operator can alert on.
+	/// It FILTERS ON THE saga_type TAG because this assembly runs collections in parallel, so an assertion
+	/// on the bare total would pass or fail depending on what a sibling class was doing.
+	/// RED-detecting mutant: remove the <c>SagaMetrics.RecordSagaUnresumable</c> call from the runner.
+	/// </remarks>
+	[Fact]
+	public async Task IncrementTheUnresumableCounter_WhenTheSagaStopsAtAStepItCannotResumeOrUndo()
+	{
+		var recorded = new ConcurrentBag<long>();
+		using var listener = ListenForUnresumable(recorded);
+
+		var saga = new NoUndoFirstSaga(Stored(new StepState { DeclaredStepStarted = "One" }), new Script());
+
+		(await saga.RunAsync(CancellationToken.None)).ShouldBe(SagaStepsOutcome.Unresumable);
+
+		recorded.Sum().ShouldBe(1, "an operator cannot act on a saga that stopped silently");
+	}
+
+	/// <remarks>
+	/// THE OVER-COUNT SIDE. Recording on every delivery that finds the saga already stopped would inflate
+	/// the counter for the life of the deployment, turning one stuck saga into an unbounded alert rate.
+	/// RED-detecting mutant: move the recorder into the early-return branch that reads
+	/// <c>State.UnresumableStep</c>.
+	/// </remarks>
+	[Fact]
+	public async Task LeaveTheUnresumableCounterUntouched_OnALaterDeliveryToAnAlreadyStoppedSaga()
+	{
+		var recorded = new ConcurrentBag<long>();
+		using var listener = ListenForUnresumable(recorded);
+
+		var saga = new NoUndoFirstSaga(Stored(new StepState { UnresumableStep = "One" }), new Script());
+
+		(await saga.RunAsync(CancellationToken.None)).ShouldBe(SagaStepsOutcome.Unresumable);
+
+		recorded.ShouldBeEmpty("the saga stopped on an earlier delivery; this one changed nothing");
+	}
+
+	// Observes ONLY this suite's own saga type, for the parallel-collection reason given above.
+	private static MeterListener ListenForUnresumable(ConcurrentBag<long> sink)
+	{
+		var listener = new MeterListener();
+
+		listener.InstrumentPublished = (instrument, l) =>
+		{
+			if (instrument.Meter.Name == SagaMetrics.MeterName
+				&& instrument.Name == "dispatch.saga.unresumable_total")
+			{
+				l.EnableMeasurementEvents(instrument);
+			}
+		};
+
+		listener.SetMeasurementEventCallback<long>((_, measurement, tags, _) =>
+		{
+			foreach (var tag in tags)
+			{
+				if (tag.Key == "saga_type" && (tag.Value as string) == nameof(NoUndoFirstSaga))
+				{
+					sink.Add(measurement);
+					return;
+				}
+			}
+		});
+
+		listener.Start();
+
+		return listener;
+	}
+
+	[Fact]
+	public async Task RefuseToMarkCompleted_WhenTheSagaStoppedAtAnUnresumableStep()
+	{
+		var script = new Script();
+		var saga = new NoUndoFirstSaga(Stored(new StepState { DeclaredStepStarted = "One" }), script);
+		_ = await saga.RunAsync(CancellationToken.None);
+
+		var refusal = Should.Throw<InvalidOperationException>(saga.Complete);
+
+		refusal.Message.ShouldContain("'One'");
+		saga.State.Completed.ShouldBeFalse(
+			"a completed saga is never loaded again, so completing this one would retire it as finished");
+	}
+
+	/// <remarks>
+	/// The framework cannot rely on a consumer noticing a NEW outcome: a switch written before
+	/// <see cref="SagaStepsOutcome.Unresumable"/> existed falls through to its default, which is the
+	/// expected consequence of widening the set rather than a consumer mistake. So the coordinator refuses
+	/// the delivery itself, before any handler runs. Declining is loud and bounded by the consumer's retry
+	/// policy; the alternative — a handler reporting the event handled, the identity retired, the saga
+	/// stuck forever — is unbounded and invisible.
+	/// RED-detecting mutant: delete the unresumable branch from `SagaCoordinator.HandleEventInternalAsync`.
+	/// </remarks>
+	[Fact]
+	public async Task DeclineTheDeliveryInTheCoordinator_WhenTheSagaIsStoppedAtAnUnresumableStep()
+	{
+		await using var host = new CoordinatedHost();
+		await host.SeedAsync(state => state.UnresumableStep = "One");
+
+		await host.DeliverAsync();
+
+		host.Script.Log.ShouldBeEmpty("no handler may run: there is nothing a handler could do");
+		var stored = await host.LoadAsync();
+		stored.Completed.ShouldBeFalse();
+		stored.ProcessedEventIds.ShouldBeEmpty(
+			"the message identity must NOT be retired -- retiring it is what makes a stuck saga permanent "
+			+ "and invisible, because no redelivery can revisit it");
+	}
+
+	/// <remarks>
+	/// THE LIVENESS PARTNER, and without it a coordinator that declined every delivery would satisfy the
+	/// safety arm above. Releasing the stop grants COMPLETION, not resumption — the steps after the one
+	/// the saga stopped at never ran and nothing here may decide to skip them — so the property is that
+	/// the delivery is HANDLED rather than declined, which is what lets the handler finish the saga. A
+	/// declined delivery records nothing; a handled one retires its message identity.
+	/// </remarks>
+	[Fact]
+	public async Task HandTheDeliveryToTheHandler_OnceTheStopHasBeenReleased()
+	{
+		await using var host = new CoordinatedHost();
+		await host.SeedAsync(state =>
+		{
+			state.UnresumableStep = "One";
+			state.UnresumableStepEffectEstablishedBy = "ops@example";
+		});
+
+		await host.DeliverAsync();
+
+		var stored = await host.LoadAsync();
+		stored.ProcessedEventIds.ShouldNotBeEmpty(
+			"the handler ran and reported the event handled, so its identity is retired -- the saga is no "
+			+ "longer refused at the door");
+		host.Script.Log.ShouldBeEmpty(
+			"and still no forward step: release grants completion, not resumption, because the steps after "
+			+ "the stopped one never ran");
+	}
+
+	[Fact]
+	public async Task LetTheSagaBeCompleted_OnceAnOperatorHasEstablishedWhatTheStoppedStepDid()
+	{
+		var saga = new NoUndoFirstSaga(Stored(new StepState { DeclaredStepStarted = "One" }), new Script());
+		(await saga.RunAsync(CancellationToken.None)).ShouldBe(SagaStepsOutcome.Unresumable);
+		saga.CanComplete.ShouldBeFalse("nobody has looked at what step one did yet");
+
+		saga.Establish("One", "ops@example");
+
+		saga.CanComplete.ShouldBeTrue();
+		saga.Complete();
+		saga.State.Completed.ShouldBeTrue();
+		saga.State.UnresumableStep.ShouldBe("One",
+			"which step the saga stopped at is the fact an auditor asks about, so it is kept, not cleared");
+		saga.State.UnresumableStepEffectEstablishedBy.ShouldBe("ops@example",
+			"an operator override of a guard protecting external effects must be durable, not only logged");
+		saga.State.UnresumableStepEffectEstablishedAt.ShouldNotBeNull();
+	}
+
+	[Fact]
+	public async Task RefuseToEstablishAStepTheSagaDidNotStopAt()
+	{
+		var saga = new NoUndoFirstSaga(Stored(new StepState { DeclaredStepStarted = "One" }), new Script());
+		_ = await saga.RunAsync(CancellationToken.None);
+
+		var refusal = Should.Throw<InvalidOperationException>(() => saga.Establish("Two", "ops@example"));
+
+		refusal.Message.ShouldContain("'One'");
+		saga.State.UnresumableStepEffectEstablishedBy.ShouldBeNull(
+			"naming the step is what stops this being used as a blind reset by a caller who established nothing");
+	}
+
+	[Fact]
+	public void RefuseToEstablishAnythingOnASagaThatHasNotStopped()
+	{
+		var saga = new NoUndoFirstSaga(new StepState(), new Script());
+
+		_ = Should.Throw<InvalidOperationException>(() => saga.Establish("One", "ops@example"));
+	}
+
+	[Fact]
+	public async Task StillRefuseCompletionOfADeclaredStepsSagaInItsUndoPhase()
+	{
+		var log = new List<string>();
+		var saga = NewSaga(new StepState(), log, failUndo: "One", failStep: "Three");
+
+		_ = await Should.ThrowAsync<AggregateException>(() => saga.RunAsync(CancellationToken.None));
+
+		saga.CanComplete.ShouldBeFalse();
+		_ = Should.Throw<InvalidOperationException>(saga.Complete);
+	}
+
+	[Fact]
+	public async Task LetADirectApiSagaCompleteAfterAPass_WhenItTookAnAlternativeRouteAndCommittedNewWork()
+	{
+		// No declared steps: this saga is driven through RegisterCompensation and CompensateAsync, so
+		// CompensationStarted never stops it going forward and is not evidence of a terminal undo phase.
+		var saga = new DirectApiSaga(new StepState());
+		saga.Owe("Leg1");
+
+		await saga.CompensateAsync(CancellationToken.None);
+		saga.State.CompensationStarted.ShouldBeTrue("a pass ran, and the latch is never cleared");
+		saga.State.PendingCompensations.ShouldBeEmpty();
+
+		// A later event takes a different route and commits work of its own.
+		saga.Owe("Leg2");
+
+		saga.CanComplete.ShouldBeTrue(
+			"Leg2's undo is an AVAILABLE undo, not one an unfinished pass failed to discharge");
+		saga.Complete();
+		saga.State.Completed.ShouldBeTrue(
+			"reading the lifetime latch here would refuse this saga forever, and the only escape would be "
+			+ "writing to the state to defeat the guard");
+	}
+
+	/// <summary>
+	/// THE MIRROR CASE. A direct-API saga whose compensation pass FAILED still owes those undos, and
+	/// completing it discards them.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// This is the state the declares-steps conjunct lets through. For a direct-API saga the conjunct is
+	/// false, so the guard is skipped — and here `CompensationStarted` is true and the obligation is owed
+	/// for the same reason it would be on a declared-steps saga: the pass ran and the undo threw. The
+	/// obligation is undischarged, not available, and the saga is completed anyway.
+	/// </para>
+	/// <para>
+	/// So neither the two-term predicate nor the three-term one is right. The two-term predicate refuses
+	/// the legitimate direct-API completion in
+	/// <c>LetADirectApiSagaCompleteAfterAPass_WhenItTookAnAlternativeRouteAndCommittedNewWork</c>; the
+	/// three-term predicate admits this. What distinguishes them is neither a lifetime latch nor which API
+	/// is in use — it is whether the LAST pass left obligations undischarged, which is a per-pass fact
+	/// nothing persists.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public async Task RefuseToMarkCompleted_WhenADirectApiSagasCompensationPassLeftAnUndoOwed()
+	{
+		var saga = new DirectApiSaga(new StepState(), failUndoOf: "Leg1");
+		saga.Owe("Leg1");
+
+		_ = await Should.ThrowAsync<AggregateException>(() => saga.CompensateAsync(CancellationToken.None));
+
+		saga.State.CompensationStarted.ShouldBeTrue("the pass began");
+		saga.State.PendingCompensations.ShouldBe(["Leg1"], "and its undo did not succeed, so it stays owed");
+
+		_ = Should.Throw<InvalidOperationException>(saga.Complete);
+
+		saga.State.Completed.ShouldBeFalse(
+			"the undo is owed, not available: completing retires the saga and it never runs");
+	}
+
+	/// <summary>
+	/// THE SUBSTRATE CASE. A saga that DOES declare steps, whose obligation came from an earlier event
+	/// rather than from a step, must still be refused completion while that obligation is owed.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Every state here is reachable through supported API. An earlier event records an obligation with
+	/// <c>RecordPendingCompensation</c>, which the contract explicitly supports for work that did not come
+	/// from a step. A later event runs a compensation pass directly through <c>CompensateAsync</c>; the
+	/// action fails, so the obligation stays owed and <c>CompensationStarted</c> is latched. A third
+	/// delivery loads that state and its handler decides the workflow is over.
+	/// </para>
+	/// <para>
+	/// At that moment nothing available to the completion guard can tell this saga from a direct-API one:
+	/// <c>DeclaredStepsCompleted</c> is empty because no step ever ran, and the declarations have not been
+	/// read on this instance because the handler called neither <c>RunStepsAsync</c> nor
+	/// <c>CompensateAsync</c>. So the guard's declares-steps test reads FALSE for a saga that declares
+	/// three steps, the conjunct is skipped, and an owed obligation is discarded in silence — which is the
+	/// exact outcome the guard exists to prevent.
+	/// </para>
+	/// <para>
+	/// The predicate cannot be computed from the state it is given. "This saga declares steps" is a
+	/// property of the TYPE, fixed at compile time and known to the source generator; inferring it from a
+	/// lazily-read instance field OR'd with a stored step record is what fails here.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void RefuseToMarkCompleted_WhenADeclaredStepsSagaOwesAnObligationFromAnEarlierEvent()
+	{
+		var stopped = new StepState { CompensationStarted = true };
+		stopped.RecordPendingCompensation("Earlier");
+
+		// A fresh instance over that stored state, as a later delivery gets. Its handler completes the
+		// saga without running steps and without attempting compensation.
+		var saga = NewSaga(Stored(stopped), [], alsoRegister: "Earlier");
+
+		saga.State.DeclaredStepsCompleted.ShouldBeEmpty("no step ever ran, so nothing recorded one");
+		saga.State.PendingCompensations.ShouldBe(["Earlier"], "the obligation is owed and undischarged");
+
+		_ = Should.Throw<InvalidOperationException>(saga.Complete);
+
+		saga.State.Completed.ShouldBeFalse(
+			"a completed saga is never loaded again, so completing it here discards the obligation in "
+			+ "silence: the committed work stays and no undo ever runs");
+	}
+
+	/// <summary>
+	/// THE CROSS-PROCESS CASE, which is why the pass's outcome is persisted rather than held on the
+	/// instance that ran it.
+	/// </summary>
+	/// <remarks>
+	/// A saga runs for hours or days across any number of processes, so the delivery that attempts
+	/// completion is routinely not the one whose compensation pass failed. An outcome recorded only in
+	/// memory answers the first case and is gone for this one, which is the case a consumer actually hits.
+	/// </remarks>
+	[Fact]
+	public async Task RefuseToMarkCompleted_WhenAReloadedDirectApiSagaCarriesAFailedPassesObligation()
+	{
+		var original = new DirectApiSaga(new StepState(), failUndoOf: "Leg1");
+		original.Owe("Leg1");
+		_ = await Should.ThrowAsync<AggregateException>(() => original.CompensateAsync(CancellationToken.None));
+
+		// A fresh instance over the stored state, as a later delivery in another process gets it.
+		var reloaded = new DirectApiSaga(Stored(original.State));
+
+		reloaded.State.UndischargedCompensations.ShouldBe(["Leg1"],
+			"the pass's outcome has to survive the serializer, or the next process cannot tell an owed "
+			+ "obligation from an available undo");
+
+		_ = Should.Throw<InvalidOperationException>(reloaded.Complete);
+		reloaded.State.Completed.ShouldBeFalse();
+	}
+
+	/// <summary>
+	/// THE EXISTS-BUT-NEVER-WRITTEN CASE. A stored row whose blob predates the owed set must be read
+	/// conservatively, never as a pass that discharged everything.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Every store persists the whole state as one serialized blob, so a row written before the owed set
+	/// existed carries no value for it and deserializes with none. An empty collection and an absent one
+	/// are the same count, so reading absent as empty asserts that a pass discharged every obligation when
+	/// it may have failed all of them — the same silent read-and-miss the guard exists to prevent,
+	/// arriving through the serializer instead of the predicate.
+	/// </para>
+	/// <para>
+	/// <b>A round trip through current code cannot construct this state and so cannot detect the defect:</b>
+	/// it writes a value for the property, which is exactly what the row in question lacks. The blob is
+	/// therefore built by hand, as a store that has held the row since before the field would hand it back.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void RefuseToMarkCompleted_WhenARowStoredBeforeTheOwedSetExistedStillListsObligations()
+	{
+		// SAFETY. A latched pass with obligations still listed, and no record of any pass's outcome.
+		var saga = new DirectApiSaga(StoredBeforeTheOwedSetExisted(compensationStarted: true, pending: ["Leg1"]));
+
+		saga.State.UndischargedCompensations.ShouldBeNull(
+			"the fixture is not the state under test unless the property is genuinely absent from the blob");
+
+		_ = Should.Throw<InvalidOperationException>(saga.Complete);
+		saga.State.Completed.ShouldBeFalse(
+			"an unrecorded outcome must be read as possibly-owed: refusing a saga whose pass in fact "
+			+ "succeeded is recoverable, retiring committed work whose undo never runs is not");
+	}
+
+	[Fact]
+	public void LetASagaCompleteWhenARowStoredBeforeTheOwedSetExistedOwesNothing()
+	{
+		// LIVENESS, and the arm that stops the conservative reading above from refusing everything. A
+		// latched pass that discharged all of its obligations leaves the log empty, and that saga must
+		// still be allowed to finish -- otherwise its row never leaves the store.
+		var saga = new DirectApiSaga(StoredBeforeTheOwedSetExisted(compensationStarted: true, pending: []));
+
+		saga.CanComplete.ShouldBeTrue();
+		saga.Complete();
+		saga.State.Completed.ShouldBeTrue();
+	}
+
+	[Fact]
+	public void LetASagaCompleteWhenARowStoredBeforeTheOwedSetExistedNeverCompensated()
+	{
+		// LIVENESS. Obligations listed with no pass ever begun are AVAILABLE undos -- a saga that ran every
+		// step still carries them -- so their presence alone must not refuse completion.
+		var saga = new DirectApiSaga(StoredBeforeTheOwedSetExisted(compensationStarted: false, pending: ["Leg1"]));
+
+		saga.CanComplete.ShouldBeTrue();
+		saga.Complete();
+		saga.State.Completed.ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task RefuseToMarkCompleted_WhileACompensatingActionIsStillOwed()
+	{
+		var log = new List<string>();
+		var saga = NewSaga(new StepState(), log, failUndo: "One", failStep: "Three");
+
+		_ = await Should.ThrowAsync<AggregateException>(() => saga.RunAsync(CancellationToken.None));
+		saga.State.PendingCompensations.ShouldBe(["One"]);
+
+		var refusal = Should.Throw<InvalidOperationException>(saga.Complete);
+
+		refusal.Message.ShouldContain("compensating action");
+		saga.State.Completed.ShouldBeFalse("the owed undo would otherwise be discarded in silence");
+	}
+
+	[Fact]
+	public async Task MarkCompleted_WhenNothingIsOwedAndNoStepIsUnresumable()
+	{
+		var log = new List<string>();
+		var saga = NewSaga(new StepState(), log);
+
+		(await saga.RunAsync(CancellationToken.None)).ShouldBe(SagaStepsOutcome.Completed);
+		saga.Complete();
+
+		saga.State.Completed.ShouldBeTrue("the guard must not refuse a saga that genuinely finished");
 	}
 
 	[Fact]
@@ -377,20 +849,40 @@ public sealed class SagaDeclaredStepsShould
 	}
 
 	[Fact]
-	public async Task TryAFailedStepAgainOnRedelivery_WhenNothingWasOwed()
+	public async Task TryAFailedStepAgainOnRedelivery_WhenItsAuthorDeclaredTheThrowLeavesNothingBehind()
 	{
 		await using var host = new CoordinatedHost();
 		host.Script.FailStep = "One";
+		_ = host.Script.EffectFreeSteps.Add("One");
 
 		_ = await Should.ThrowAsync<InvalidOperationException>(() => host.DeliverAsync());
-		(await host.LoadAsync()).DeclaredStepStarted.ShouldBeNull(
-			"the step threw, so it is known not to have completed and must not be left recorded as in flight");
+		var afterFailure = await host.LoadAsync();
+		afterFailure.DeclaredStepStarted.ShouldBeNull(
+			"its author declared the throw leaves nothing behind, so it must not stay recorded as in flight");
+		afterFailure.PendingCompensations.ShouldBeEmpty("there is nothing to undo");
+		afterFailure.CompensationStarted.ShouldBeFalse();
 
 		host.Script.Log.Clear();
 		host.Script.FailStep = null;
 		await host.DeliverAsync();
 
-		host.Script.Log.ShouldBe(["One", "Two", "Three"]);
+		host.Script.Log.ShouldBe(["One", "Two", "Three"], "the saga must still be able to go forward");
+	}
+
+	[Fact]
+	public async Task CompensateAFailedStepOnTheSameDelivery_WhenNothingDeclaresTheThrowEffectFree()
+	{
+		await using var host = new CoordinatedHost();
+		host.Script.FailStep = "One";
+
+		await host.DeliverAsync();
+
+		host.Script.Log.ShouldBe(["One!", "undo One"],
+			"step one may have committed before it threw, so its own undo runs");
+		var stored = await host.LoadAsync();
+		stored.CompensationStarted.ShouldBeTrue();
+		stored.DeclaredStepStarted.ShouldBeNull();
+		stored.PendingCompensations.ShouldBeEmpty();
 	}
 
 	[Fact]
@@ -444,7 +936,8 @@ public sealed class SagaDeclaredStepsShould
 		CancellationTokenSource? cancelDuringUndo = null,
 		string? hangStep = null,
 		TaskCompletionSource? hung = null,
-		TimeProvider? clock = null)
+		TimeProvider? clock = null,
+		string? effectFree = null)
 	{
 		var script = new Script(log)
 		{
@@ -455,6 +948,11 @@ public sealed class SagaDeclaredStepsShould
 			HangStep = hangStep,
 			Hung = hung,
 		};
+		if (effectFree is not null)
+		{
+			_ = script.EffectFreeSteps.Add(effectFree);
+		}
+
 		var saga = new StepSaga(state, script, alsoRegister);
 		if (clock is not null)
 		{
@@ -468,6 +966,24 @@ public sealed class SagaDeclaredStepsShould
 	// What a store hands back: a copy that went through the serializer.
 	private static StepState Stored(StepState state) =>
 		JsonSerializer.Deserialize<StepState>(JsonSerializer.Serialize(state)).ShouldNotBeNull();
+
+	// What a store that has held a row since before the owed set existed hands back. The blob is written by
+	// hand rather than round-tripped BECAUSE current code always writes a value for that property, so a
+	// round trip cannot produce the row this models -- the absence is the whole point of the fixture.
+	private static StepState StoredBeforeTheOwedSetExisted(bool compensationStarted, string[] pending)
+	{
+		var legacyBlob = JsonSerializer.Serialize(new Dictionary<string, object>
+		{
+			["SagaId"] = Guid.NewGuid(),
+			["CompensationStarted"] = compensationStarted,
+			["PendingCompensations"] = pending,
+		});
+
+		legacyBlob.Contains("Undischarged", StringComparison.Ordinal).ShouldBeFalse(
+			"the fixture must carry no value for the owed set, or it is not modelling an older row");
+
+		return JsonSerializer.Deserialize<StepState>(legacyBlob).ShouldNotBeNull();
+	}
 
 	// A real coordinator over the in-memory saga store; every delivery is the same message redelivered.
 	private sealed class CoordinatedHost : IAsyncDisposable
@@ -510,6 +1026,15 @@ public sealed class SagaDeclaredStepsShould
 
 		public Task<StepState?> FindAsync() =>
 			_provider.GetRequiredService<ISagaStore>().LoadAsync<StepState>(_sagaId, CancellationToken.None);
+
+		// Puts a state in the store as a previous run would have left it.
+		public Task SeedAsync(Action<StepState> arrange)
+		{
+			var state = new StepState { SagaId = _sagaId };
+			arrange(state);
+
+			return _provider.GetRequiredService<ISagaStore>().SaveAsync(state, CancellationToken.None);
+		}
 
 		public SagaManager NewManager() => new(
 			_provider.GetRequiredService<ISagaStore>(), _provider, NullLoggerFactory.Instance);
@@ -572,6 +1097,10 @@ public sealed class SagaDeclaredStepsShould
 		public bool TimeoutInSteps { get; set; }
 
 		public bool ThrowAfterRun { get; set; }
+
+		// Steps whose author declares that a throw from them leaves nothing behind, so they are retried
+		// rather than compensated.
+		public HashSet<string> EffectFreeSteps { get; } = new(StringComparer.Ordinal);
 
 		public async Task StepAsync(string name, CancellationToken cancellationToken)
 		{
@@ -660,6 +1189,10 @@ public sealed class SagaDeclaredStepsShould
 
 		public Task<SagaStepsOutcome> RunAsync(CancellationToken cancellationToken) => RunStepsAsync(cancellationToken);
 
+		public void Complete() => MarkCompleted();
+
+		public bool CanComplete => CanMarkCompleted;
+
 		public override bool HandlesEvent(object eventMessage) => true;
 
 		public override async Task<SagaEventOutcome> HandleAsync(object eventMessage, CancellationToken cancellationToken)
@@ -680,10 +1213,14 @@ public sealed class SagaDeclaredStepsShould
 
 		protected override void DeclareSteps(SagaStepDeclarations steps)
 		{
-			steps.Add("One", ct => StepAsync("One", ct), ct => _script.UndoAsync("One", ct), TimeSpan.Zero);
-			steps.Add("Two", ct => StepAsync("Two", ct), ct => _script.UndoAsync("Two", ct), TimeSpan.FromSeconds(30));
-			steps.Add("Three", ct => StepAsync("Three", ct), null, TimeSpan.Zero);
+			steps.Add("One", ct => StepAsync("One", ct), ct => _script.UndoAsync("One", ct), TimeSpan.Zero, Effect("One"));
+			steps.Add("Two", ct => StepAsync("Two", ct), ct => _script.UndoAsync("Two", ct), TimeSpan.FromSeconds(30), Effect("Two"));
+			steps.Add("Three", ct => StepAsync("Three", ct), null, TimeSpan.Zero, Effect("Three"));
 		}
+
+		private SagaStepFailureEffect Effect(string stepName) => _script.EffectFreeSteps.Contains(stepName)
+			? SagaStepFailureEffect.None
+			: SagaStepFailureEffect.Unknown;
 
 		private async Task StepAsync(string name, CancellationToken cancellationToken)
 		{
@@ -697,6 +1234,66 @@ public sealed class SagaDeclaredStepsShould
 	}
 
 	private sealed class CoordinatedSaga(StepState state, Script script) : StepSaga(state, script);
+
+	// The only shape that can reach the nothing-owed branch: the FIRST step declares no undo, so a run
+	// that stops inside it leaves a saga with a step it cannot resume and nothing it could compensate.
+	private sealed class NoUndoFirstSaga : SagaBase<StepState>
+	{
+		private readonly Script _script;
+
+		public NoUndoFirstSaga(StepState state, Script script)
+			: base(state, A.Fake<IDispatcher>(), NullLogger.Instance) => _script = script;
+
+		public Task<SagaStepsOutcome> RunAsync(CancellationToken cancellationToken) => RunStepsAsync(cancellationToken);
+
+		public void Complete() => MarkCompleted();
+
+		public bool CanComplete => CanMarkCompleted;
+
+		public void Establish(string stepName, string by) => RecordStepEffectEstablished(stepName, by);
+
+		public override bool HandlesEvent(object eventMessage) => true;
+
+		public override Task<SagaEventOutcome> HandleAsync(object eventMessage, CancellationToken cancellationToken) =>
+			Task.FromResult(SagaEventOutcome.Handled);
+
+		protected override void DeclareSteps(SagaStepDeclarations steps)
+		{
+			steps.Add("One", ct => _script.StepAsync("One", ct), null, TimeSpan.Zero, SagaStepFailureEffect.Unknown);
+			steps.Add("Two", ct => _script.StepAsync("Two", ct), ct => _script.UndoAsync("Two", ct), TimeSpan.Zero,
+				SagaStepFailureEffect.Unknown);
+		}
+	}
+
+	// Declares NO steps: driven only through RegisterCompensation and CompensateAsync, which is the other
+	// shipped way to use a saga and the one the completion guard must not read the step latch for.
+	private sealed class DirectApiSaga : SagaBase<StepState>
+	{
+		public DirectApiSaga(StepState state, string? failUndoOf = null)
+			: base(state, A.Fake<IDispatcher>(), NullLogger.Instance)
+		{
+			RegisterCompensation("Leg1", _ => Undo("Leg1", failUndoOf));
+			RegisterCompensation("Leg2", _ => Undo("Leg2", failUndoOf));
+		}
+
+		private static Task Undo(string stepName, string? failUndoOf) =>
+			string.Equals(stepName, failUndoOf, StringComparison.Ordinal)
+				? Task.FromException(new InvalidOperationException($"the undo of '{stepName}' failed"))
+				: Task.CompletedTask;
+
+		public bool CanComplete => CanMarkCompleted;
+
+		public void Owe(string stepName) => RecordPendingCompensation(stepName);
+
+		public void Complete() => MarkCompleted();
+
+		public new Task CompensateAsync(CancellationToken cancellationToken) => base.CompensateAsync(cancellationToken);
+
+		public override bool HandlesEvent(object eventMessage) => true;
+
+		public override Task<SagaEventOutcome> HandleAsync(object eventMessage, CancellationToken cancellationToken) =>
+			Task.FromResult(SagaEventOutcome.Handled);
+	}
 
 	private sealed class UndeclaredSaga(StepState state) : SagaBase<StepState>(state, A.Fake<IDispatcher>(), NullLogger.Instance)
 	{

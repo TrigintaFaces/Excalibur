@@ -12,10 +12,15 @@ public interface ITransactionService
 	/// <summary>
 	/// Begins a new transaction with the specified configuration.
 	/// </summary>
-	/// <param name="configuration"> Transaction configuration. </param>
+	/// <param name="configuration">
+	/// The isolation level, timeout and distributed-promotion decision the pipeline resolved for this
+	/// message. Honour these values; an implementation that cannot should throw rather than substitute its
+	/// own, because the isolation level is a correctness property of the handler that runs inside the
+	/// transaction.
+	/// </param>
 	/// <param name="cancellationToken"> Cancellation token. </param>
 	/// <returns> A transaction instance. </returns>
 	Task<ITransaction> BeginTransactionAsync(
-		object configuration,
+		TransactionConfiguration configuration,
 		CancellationToken cancellationToken);
 }

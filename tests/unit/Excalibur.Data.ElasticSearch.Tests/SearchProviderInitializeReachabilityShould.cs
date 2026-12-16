@@ -67,8 +67,6 @@ public sealed class SearchProviderInitializeReachabilityShould : UnitTestBase
 			new SingleNodeConnectionPool(Node),
 			new InMemoryConnection(Body("{}"), statusCode)));
 
-	private static IPersistenceOptions AnyPersistenceOptions() => A.Fake<IPersistenceOptions>();
-
 	private static ElasticsearchPersistenceProvider Elastic(int statusCode) =>
 		new(ElasticClient(statusCode),
 			Options.Create(new ElasticsearchPersistenceOptions()),
@@ -87,7 +85,7 @@ public sealed class SearchProviderInitializeReachabilityShould : UnitTestBase
 		await using var provider = Elastic(statusCode: 500);
 
 		_ = await Should.ThrowAsync<InvalidOperationException>(
-			() => provider.InitializeAsync(AnyPersistenceOptions(), CancellationToken.None));
+			() => provider.InitializeAsync(CancellationToken.None));
 
 		provider.IsAvailable.ShouldBeFalse();
 	}
@@ -99,7 +97,7 @@ public sealed class SearchProviderInitializeReachabilityShould : UnitTestBase
 
 		provider.IsAvailable.ShouldBeFalse("not available before initialization");
 
-		await provider.InitializeAsync(AnyPersistenceOptions(), CancellationToken.None).ConfigureAwait(false);
+		await provider.InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 
 		provider.IsAvailable.ShouldBeTrue();
 	}
@@ -112,7 +110,7 @@ public sealed class SearchProviderInitializeReachabilityShould : UnitTestBase
 		await using var provider = Open(statusCode: 500);
 
 		_ = await Should.ThrowAsync<InvalidOperationException>(
-			() => provider.InitializeAsync(AnyPersistenceOptions(), CancellationToken.None));
+			() => provider.InitializeAsync(CancellationToken.None));
 
 		provider.IsAvailable.ShouldBeFalse();
 	}
@@ -124,7 +122,7 @@ public sealed class SearchProviderInitializeReachabilityShould : UnitTestBase
 
 		provider.IsAvailable.ShouldBeFalse("not available before initialization");
 
-		await provider.InitializeAsync(AnyPersistenceOptions(), CancellationToken.None).ConfigureAwait(false);
+		await provider.InitializeAsync(CancellationToken.None).ConfigureAwait(false);
 
 		provider.IsAvailable.ShouldBeTrue();
 	}

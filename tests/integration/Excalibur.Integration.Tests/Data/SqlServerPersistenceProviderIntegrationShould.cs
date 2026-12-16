@@ -44,7 +44,7 @@ public sealed class SqlServerPersistenceProviderIntegrationShould
 			ConnectionString = _fixture.ConnectionString,
 			Security = { TrustServerCertificate = true }
 		};
-		await provider.InitializeAsync(persistenceOptions, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 		var isAvailable = provider.IsAvailable;
 
 		// Assert
@@ -158,7 +158,7 @@ public sealed class SqlServerPersistenceProviderIntegrationShould
 			ConnectionString = _fixture.ConnectionString,
 			Security = { TrustServerCertificate = true }
 		};
-		await provider.InitializeAsync(persistenceOptions, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 
 		// Act
 		var metrics = await provider.GetMetricsAsync(CancellationToken.None);
@@ -183,7 +183,7 @@ public sealed class SqlServerPersistenceProviderIntegrationShould
 			ConnectionString = _fixture.ConnectionString,
 			Security = { TrustServerCertificate = true }
 		};
-		await provider.InitializeAsync(persistenceOptions, CancellationToken.None);
+		await provider.InitializeAsync(CancellationToken.None);
 
 		// Act
 		var stats = await provider.GetDatabaseStatisticsAsync(CancellationToken.None);

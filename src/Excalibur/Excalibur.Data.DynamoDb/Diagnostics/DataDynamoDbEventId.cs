@@ -183,6 +183,9 @@ internal static class DataDynamoDbEventId
 	/// <summary>DynamoDB SDK error during CDC state store operation.</summary>
 	public const int CdcStateStoreError = 103446;
 
+	/// <summary>CDC checkpoint store did not advance the offered position, so the processor left its published position where it was.</summary>
+	public const int CdcCheckpointNotAdvanced = 103447;
+
 	// ========================================
 	// 103460-103469: Snapshot Store
 	// ========================================

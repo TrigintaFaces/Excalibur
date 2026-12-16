@@ -59,8 +59,12 @@ public sealed class IntegrationEventStagingPerOutboxStoreShould(IntegrationEvent
 	}
 
 	[Theory]
-	[InlineData("InMemory", Outcome.RefusedAtStartUp, "(InMemoryOutboxStore) does not offer IOutboxPreparer")]
-	[InlineData("SqlServer", Outcome.RefusedAtStartUp, "(SqlServerOutboxStore) does not offer IOutboxPreparer")]
+	// These two offer IOutboxPreparer on default configuration, through the framework's default header metadata.
+	// What they still need is a payload serializer to frame the event, and that one is irreducible: the payload
+	// is the consumer's own event type, so no metadata for it can exist in this assembly. The refusal names the
+	// line to add. A reason of "does not offer IOutboxPreparer" here would be the superseded expectation.
+	[InlineData("InMemory", Outcome.RefusedAtStartUp, "no IPayloadSerializer")]
+	[InlineData("SqlServer", Outcome.RefusedAtStartUp, "no IPayloadSerializer")]
 	[InlineData("Postgres", Outcome.RefusedAtStartUp, "(PostgresOutboxStore) does not offer IOutboxPreparer")]
 	[InlineData("Oracle", Outcome.RefusedAtStartUp, "(OracleOutboxStore) does not offer IOutboxPreparer")]
 	[InlineData("MongoDb", Outcome.RefusedAtStartUp, "(MongoDbOutboxStore) does not offer IOutboxPreparer")]
@@ -233,7 +237,10 @@ public sealed class IntegrationEventStagingPerOutboxStoreShould(IntegrationEvent
 			widget.Rename("first");
 			_ = await repository.SaveAsync(widget, CancellationToken.None);
 		}
-		catch (InvalidOperationException ex) when (ex.Message.Contains("raised an integration event", StringComparison.Ordinal))
+		// The property is "the save refused and persisted nothing", which every such refusal states in those
+		// words. Matching one refusal's incidental phrasing instead would classify a NEW refusal on the same
+		// path as missing infrastructure, which is how this arm last reported a pass it had not earned.
+		catch (InvalidOperationException ex) when (ex.Message.Contains("Nothing was saved", StringComparison.Ordinal))
 		{
 			return (Outcome.ThrewAtFirstSave, ex.Message);
 		}
@@ -353,7 +360,7 @@ public sealed class IntegrationEventStagingPerOutboxStoreShould(IntegrationEvent
 	[MessageName("Conformance.WidgetCounted")]
 	internal sealed record WidgetCounted : DomainEvent;
 
-	[MessageName("Conformance.Widget")]
+	[StreamName("Conformance.Widget")]
 	internal sealed class Widget(Guid id) : AggregateRoot<Guid>(id)
 	{
 		public string Name { get; private set; } = string.Empty;

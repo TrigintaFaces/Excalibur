@@ -154,9 +154,10 @@ public interface ICloudNativeOutboxStore
 	/// alone is at-most-once for these messages:
 	/// </para>
 	/// <list type="bullet">
-	/// <item>A message stored while no subscription is running is not delivered by a later Cosmos DB or
-	/// DynamoDB subscription started on the default options, which begin at "now". Firestore delivers every
-	/// unpublished message when a subscription starts.</item>
+	/// <item>A message stored while no subscription is running is delivered by a later subscription started
+	/// on the default options, which begin at the start of the feed. DynamoDB can deliver it only while its
+	/// stream still retains the record, which DynamoDB Streams limits to 24 hours. A subscription started
+	/// with <see cref="ChangeFeedPosition.Now" /> does not deliver it at all.</item>
 	/// <item>A message whose send failed is delivered again only if its document is written again, which
 	/// recording the failure does. A failure that is not recorded is not delivered again by a running
 	/// subscription.</item>

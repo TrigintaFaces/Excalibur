@@ -66,8 +66,7 @@ public sealed class DynamoDbStreamsSubscriptionResumeShould
 
 		var resumed = new Harness
 		{
-			StartPosition = ChangeFeedStartPosition.FromContinuationToken,
-			ContinuationToken = token,
+			Position = ChangeFeedPosition.FromContinuation(token),
 		};
 		resumed.AddShard(ShardA);
 
@@ -99,8 +98,7 @@ public sealed class DynamoDbStreamsSubscriptionResumeShould
 
 		var resumed = new Harness
 		{
-			StartPosition = ChangeFeedStartPosition.FromContinuationToken,
-			ContinuationToken = token,
+			Position = ChangeFeedPosition.FromContinuation(token),
 		};
 		resumed.AddShard(ShardA);
 		resumed.AddShard(ShardB);
@@ -127,8 +125,7 @@ public sealed class DynamoDbStreamsSubscriptionResumeShould
 		// The shard has expired: the stream now reports a different one entirely.
 		var resumed = new Harness
 		{
-			StartPosition = ChangeFeedStartPosition.FromContinuationToken,
-			ContinuationToken = token,
+			Position = ChangeFeedPosition.FromContinuation(token),
 		};
 		resumed.AddShard(ShardB);
 
@@ -153,8 +150,7 @@ public sealed class DynamoDbStreamsSubscriptionResumeShould
 	{
 		var resumed = new Harness
 		{
-			StartPosition = ChangeFeedStartPosition.FromContinuationToken,
-			ContinuationToken = "cosmos:1:eyJhIjoiYiJ9",
+			Position = ChangeFeedPosition.FromContinuation("cosmos:1:eyJhIjoiYiJ9"),
 		};
 		resumed.AddShard(ShardA);
 
@@ -170,8 +166,7 @@ public sealed class DynamoDbStreamsSubscriptionResumeShould
 	{
 		var resumed = new Harness
 		{
-			StartPosition = ChangeFeedStartPosition.FromContinuationToken,
-			ContinuationToken = "ddbstreams:9999:eyJhIjoiYiJ9",
+			Position = ChangeFeedPosition.FromContinuation("ddbstreams:9999:eyJhIjoiYiJ9"),
 		};
 		resumed.AddShard(ShardA);
 
@@ -328,9 +323,7 @@ public sealed class DynamoDbStreamsSubscriptionResumeShould
 
 		public List<GetShardIteratorRequest> IteratorRequests { get; } = [];
 
-		public ChangeFeedStartPosition StartPosition { get; init; } = ChangeFeedStartPosition.Beginning;
-
-		public string? ContinuationToken { get; init; }
+		public ChangeFeedPosition Position { get; init; } = ChangeFeedPosition.Beginning;
 
 		public void AddShard(string shardId)
 		{
@@ -359,8 +352,7 @@ public sealed class DynamoDbStreamsSubscriptionResumeShould
 			var options = A.Fake<IChangeFeedOptions>();
 			A.CallTo(() => options.PollingInterval).Returns(TimeSpan.FromMilliseconds(1));
 			A.CallTo(() => options.MaxBatchSize).Returns(100);
-			A.CallTo(() => options.StartPosition).Returns(StartPosition);
-			A.CallTo(() => options.ContinuationToken).Returns(ContinuationToken);
+			A.CallTo(() => options.Position).Returns(Position);
 
 			return new DynamoDbStreamsSubscription<Doc>(
 				Client, Streams, TableName, "pk", "sk", options, NullLogger.Instance);

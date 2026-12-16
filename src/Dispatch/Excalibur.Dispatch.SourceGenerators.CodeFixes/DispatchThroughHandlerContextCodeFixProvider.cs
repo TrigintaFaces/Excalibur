@@ -34,7 +34,7 @@ public sealed class DispatchThroughHandlerContextCodeFixProvider : CodeFixProvid
 	private const string Title = "Dispatch as a child of the message being handled";
 
 	/// <inheritdoc />
-	public override ImmutableArray<string> FixableDiagnosticIds { get; } = ImmutableArray.Create(DiagnosticId);
+	public override ImmutableArray<string> FixableDiagnosticIds { get; } = [DiagnosticId];
 
 	/// <inheritdoc />
 	public override FixAllProvider GetFixAllProvider() => WellKnownFixAllProviders.BatchFixer;

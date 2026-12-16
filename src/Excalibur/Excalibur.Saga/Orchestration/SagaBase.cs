@@ -250,10 +250,187 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	/// This method does not cancel pending timeouts. For async-friendly completion with timeout cleanup,
 	/// use <see cref="MarkCompletedAsync(CancellationToken)"/>.
 	/// </remarks>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when a compensation pass has begun and has not discharged every obligation, or when the saga
+	/// stopped at a step it could neither resume nor undo. Completion is refused in both cases rather than
+	/// discarding the obligation.
+	/// </exception>
 	protected void MarkCompleted()
 	{
+		ThrowIfNotCompletable();
+
 		State.Completed = true;
 		LogSagaMarkedAsCompleted(State.SagaId);
+	}
+
+	/// <summary>
+	/// Refuses completion while the saga owes work no later delivery will be offered the chance to do.
+	/// </summary>
+	/// <remarks>
+	/// A completed saga is never loaded again, so marking one completed with an obligation outstanding
+	/// discards that obligation in silence: the committed work stays, no undo ever runs, and nothing —
+	/// handler, state, log or counter — can tell it apart from a saga that finished cleanly. Both reachable
+	/// causes are a handler reading an outcome and concluding the process is over, so the refusal is raised
+	/// where the conclusion is acted on. A saga that completed every step is unaffected: it has begun no
+	/// compensation pass, and the undos it carries are the ones a failure would have needed.
+	/// </remarks>
+	private void ThrowIfNotCompletable()
+	{
+		// A PASS IS RUNNING RIGHT NOW, so the state's obligation log has been emptied for its duration and
+		// the checks below cannot see what is owed. Completing here is the one case the rest of this guard
+		// is blind to, and it is reachable: a compensating action or OnCompensationFailedAsync calling
+		// MarkCompleted lands inside the window, the completion is persisted with the obligations the
+		// finally restores, and a completed saga is never loaded again.
+		if (_compensationPassInFlight)
+		{
+			throw new InvalidOperationException(
+				$"Saga '{State.SagaId}' cannot be marked completed from inside a compensation pass: the pass "
+				+ "has not finished deciding which obligations it discharged. Return from the compensating "
+				+ "action or the failure handler and complete the saga from the handler instead.");
+		}
+
+		if (HasUndischargedCompensation)
+		{
+			throw new InvalidOperationException(
+				$"Saga '{State.SagaId}' cannot be marked completed: a compensation pass began and "
+				+ $"{UndischargedCompensationCount} compensating action(s) have still not succeeded. A "
+				+ "completed saga is never loaded again, so completing it now would discard those obligations "
+				+ "and leave the work they undo committed. Let the delivery fail so it is offered again, and "
+				+ "the next pass runs only what is still owed.");
+		}
+
+		if (IsStoppedAtAnUnresumableStep)
+		{
+			throw new InvalidOperationException(
+				$"Saga '{State.SagaId}' cannot be marked completed: it stopped at step "
+				+ $"'{State.UnresumableStep}', which a run recorded as starting and never recorded as "
+				+ "finishing, and which declares no compensating action. Whether that step did its work is "
+				+ "not known here, so the saga is neither complete nor compensated. Once an operator has "
+				+ "established what the step did, record it with RecordStepEffectEstablished and the saga "
+				+ "can be completed.");
+		}
+	}
+
+	/// <summary>
+	/// Gets a value indicating whether a compensation pass left an obligation it did not discharge.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The question is whether anything is OWED, never which authoring API the saga used.</b> A saga
+	/// driven through declared steps and one driven through <see cref="RegisterCompensation"/> and
+	/// <see cref="CompensateAsync"/> reach the identical state by the identical route — a pass ran and an
+	/// undo threw — so a predicate that keys on the authoring style is wrong in both directions at once.
+	/// It lets the whole of one API through while refusing the other for a state that is legitimate: a
+	/// saga whose pass SUCCEEDED, which then takes an alternative route on a later event and records a
+	/// fresh available undo, owes nothing undischarged and must be allowed to finish.
+	/// </para>
+	/// <para>
+	/// <b>The pass's own outcome is read, and the fallback is what makes an unrecorded outcome safe.</b>
+	/// When the state carries no outcome — nothing has run a pass under a version that records one — the
+	/// most conservative reading available from the rest of the row is used: a latched compensation start
+	/// with obligations still listed. That refuses some sagas whose pass actually succeeded, which is the
+	/// wrong answer in the harmless direction; reading an unrecorded outcome as "everything was
+	/// discharged" is the wrong answer in the direction that retires committed work with no undo.
+	/// </para>
+	/// </remarks>
+	private bool HasUndischargedCompensation =>
+		State.UndischargedCompensations is { } undischarged
+			? undischarged.Count != 0
+			: State.CompensationStarted && State.PendingCompensations.Count != 0;
+
+	/// <summary>
+	/// Gets how many compensating actions a pass left undischarged, for the refusal's own message.
+	/// </summary>
+	private int UndischargedCompensationCount =>
+		State.UndischargedCompensations?.Count ?? State.PendingCompensations.Count;
+
+	/// <summary>
+	/// Gets a value indicating whether the saga has stopped at a step that can be neither resumed nor
+	/// undone and whose effect no operator has established yet.
+	/// </summary>
+	private bool IsStoppedAtAnUnresumableStep =>
+		State.UnresumableStep is not null && State.UnresumableStepEffectEstablishedBy is null;
+
+	/// <summary>
+	/// Gets a value indicating whether <see cref="MarkCompleted"/> would succeed.
+	/// </summary>
+	/// <value>
+	/// <see langword="true"/> when the saga owes nothing a later delivery must be offered the chance to
+	/// do; otherwise <see langword="false"/>.
+	/// </value>
+	/// <remarks>
+	/// Ask this rather than catching the <see cref="InvalidOperationException"/>: that exception cannot be
+	/// told apart from any other invalid operation, so a handler deciding what to do next needs the
+	/// question answered rather than the failure caught. A handler reading
+	/// <see cref="SagaStepsOutcome.Unresumable"/> uses it to choose between completing the saga, once an
+	/// operator has established the step's effect, and declining the delivery so it stays visible.
+	/// </remarks>
+	protected bool CanMarkCompleted =>
+		!_compensationPassInFlight
+		&& !IsStoppedAtAnUnresumableStep
+		&& !HasUndischargedCompensation;
+
+	/// <summary>
+	/// Records that an operator has established what the step the saga stopped at actually did outside the
+	/// saga, which releases the saga to be completed.
+	/// </summary>
+	/// <param name="stepName">
+	/// The step whose effect was established. It must be the step the saga stopped at, named in the
+	/// state's <c>UnresumableStep</c>.
+	/// </param>
+	/// <param name="establishedBy">The operator or process that established it. Recorded with the saga.</param>
+	/// <exception cref="ArgumentException">
+	/// <paramref name="stepName"/> or <paramref name="establishedBy"/> is <see langword="null"/>, empty or
+	/// whitespace.
+	/// </exception>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when the saga has not stopped at an unresumable step, or when <paramref name="stepName"/> is
+	/// not the step it stopped at.
+	/// </exception>
+	/// <remarks>
+	/// <para>
+	/// A saga that stopped at a step it could neither resume nor undo needs someone to go and look at what
+	/// that step did outside the saga; nothing inside the framework can find out. This records that
+	/// somebody did, durably on the saga state, and the saga can then be completed.
+	/// </para>
+	/// <para>
+	/// <b>It does not resume the saga.</b> Steps after the one it stopped at never ran and are not run by
+	/// this: the saga's remaining work, if any, is the operator's to arrange. What this grants is
+	/// completion, so a saga whose business process is finished by hand can leave the store rather than
+	/// being answered forever.
+	/// </para>
+	/// <para>
+	/// <b>Naming the step is the guard, not a formality.</b> It is what keeps this from being used as a
+	/// blind reset by a handler that has established nothing: a caller must have read the state and know
+	/// which step is in question.
+	/// </para>
+	/// </remarks>
+	protected void RecordStepEffectEstablished(string stepName, string establishedBy)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(stepName);
+		ArgumentException.ThrowIfNullOrWhiteSpace(establishedBy);
+
+		if (State.UnresumableStep is not { } stopped)
+		{
+			throw new InvalidOperationException(
+				$"Saga '{State.SagaId}' has not stopped at an unresumable step, so there is no step whose "
+				+ "effect needs establishing. This records an operator's finding about a saga that stopped; "
+				+ "it is not a way to clear saga state.");
+		}
+
+		if (!string.Equals(stepName, stopped, StringComparison.Ordinal))
+		{
+			throw new InvalidOperationException(
+				$"Saga '{State.SagaId}' stopped at step '{stopped}', not at '{stepName}'. Name the step the "
+				+ "saga actually stopped at, so that establishing an effect cannot be done without having "
+				+ "read which step is in question.");
+		}
+
+		State.UnresumableStepEffectEstablishedBy = establishedBy;
+		State.UnresumableStepEffectEstablishedAt = _clock.GetUtcNow();
+
+		SagaMetrics.RecordSagaUnresumableReleased(GetType().Name);
+		LogStepEffectEstablished(Logger, State.SagaId, stopped, establishedBy);
 	}
 
 	/// <summary>
@@ -262,9 +439,16 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	/// </summary>
 	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
 	/// <returns>A task representing the asynchronous operation.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when a compensation pass has begun and has not discharged every obligation, or when the saga
+	/// stopped at a step it could neither resume nor undo. Completion is refused in both cases rather than
+	/// discarding the obligation.
+	/// </exception>
 	protected Task MarkCompletedAsync(CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
+
+		ThrowIfNotCompletable();
 
 		// Buffered, not applied -- see _pendingTimerIntents. Completion is the same hazard from a third
 		// side: this retires EVERY pending row, so running it before the save that records the completion
@@ -448,7 +632,20 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 			}
 		}
 
-		var owed = State.TakePendingCompensations();
+		// FROM HERE UNTIL THE finally, THE STATE'S OBLIGATION LOG IS NOT THE TRUTH. TakePendingCompensations
+		// empties it and the truth lives in `unsettled` below, so a completion guard that reads the state
+		// inside this window sees a saga that owes nothing when it owes several. The window is reachable by
+		// consumer code — a compensating action, and OnCompensationFailedAsync, both run inside it — so the
+		// window itself is marked rather than inferred, and completion is refused for all of it.
+		_compensationPassInFlight = true;
+
+		// RECORDING THE PASS'S OWED SET IS UNCONDITIONAL AND SITS HERE RATHER THAN WITH THE CHECKPOINT
+		// ABOVE ON PURPOSE. The checkpoint's job is to make the fact that compensation started durable, and
+		// it runs only for the FIRST pass. This records WHAT THIS PASS OWES, and every pass owes something
+		// of its own: a later pass over obligations recorded after an earlier one has its own outcome, and
+		// hanging this off the checkpoint would skip it for every pass but the first -- leaving the state
+		// describing a pass that is over while a current one runs.
+		var owed = State.BeginCompensationPass();
 
 		List<Exception>? failures = null;
 
@@ -474,6 +671,13 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 				{
 					await compensate(cancellationToken).ConfigureAwait(false);
 					_ = unsettled.Remove(stepName);
+
+					// An obligation leaves the STORED set for the same reason it leaves the local one and
+					// at the same moment: its action succeeded. Discharging it here rather than
+					// reconciling the two at the end of the pass is what keeps the stored set truthful
+					// WHILE the pass runs, so a completion attempt from inside a compensating action or a
+					// failure hook sees what is still owed rather than an emptied log.
+					_ = State.DischargeCompensation(stepName);
 				}
 				catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
 				{
@@ -484,6 +688,25 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 #pragma warning restore CA1031
 				{
 					(failures ??= []).Add(ex);
+
+					// The obligation stays owed and a later pass retries it, so this is the one point at
+					// which a consumer can alert, quarantine or escalate while the step name and the
+					// failure are both in hand. A hook that throws does not displace the action's own
+					// failure: both are reported.
+					try
+					{
+						await OnCompensationFailedAsync(stepName, ex, cancellationToken).ConfigureAwait(false);
+					}
+					catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+					{
+						throw;
+					}
+#pragma warning disable CA1031 // The hook's own failure is reported alongside the action's.
+					catch (Exception hookFailure)
+#pragma warning restore CA1031
+					{
+						failures.Add(hookFailure);
+					}
 				}
 			}
 		}
@@ -496,6 +719,7 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 			}
 
 			CompensationUnsettled = unsettled.Count != 0;
+			_compensationPassInFlight = false;
 		}
 
 		// THE COMPENSATED METRIC, recorded HERE and deliberately BEFORE the failure check below.
@@ -519,10 +743,56 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	}
 
 	/// <summary>
+	/// Called once for each compensating action that failed during a pass, before the aggregate failure is
+	/// thrown.
+	/// </summary>
+	/// <param name="stepName">The step whose compensating action failed. Its obligation is still owed.</param>
+	/// <param name="error">The exception the compensating action threw.</param>
+	/// <param name="cancellationToken">Token to monitor for cancellation requests.</param>
+	/// <returns>A task representing the asynchronous operation.</returns>
+	/// <remarks>
+	/// <para>
+	/// Override it to alert, quarantine or escalate an undo that is not succeeding. The default does
+	/// nothing.
+	/// </para>
+	/// <para>
+	/// <b>The obligation stays owed either way.</b> This is a notification, not a disposition: nothing the
+	/// override does discharges the step's undo, and any later pass runs only what has still not
+	/// succeeded. Overriding it therefore cannot turn a failed compensation into a successful one, which is
+	/// deliberate — an obligation leaves the state only when its action succeeds.
+	/// </para>
+	/// <para>
+	/// It is called once per failed action per pass, so a persistently failing undo calls it once on every
+	/// pass. Keep it cheap and make it tolerate being called repeatedly for the same step. An exception
+	/// from it is collected and reported alongside the action's own failure rather than replacing it —
+	/// except under cancellation of <paramref name="cancellationToken"/>, which propagates on its own and
+	/// carries no aggregate.
+	/// </para>
+	/// <para>
+	/// <b>It runs while the pass still holds the obligation log, so the saga's stored state does not yet
+	/// say what is owed.</b> An override must not write to <c>State</c>, and must not call
+	/// <see cref="MarkCompleted"/>, <see cref="MarkCompletedAsync"/> or
+	/// <see cref="CompensateAsync"/> — the first two are refused with an
+	/// <see cref="InvalidOperationException"/> for exactly this reason. Report, record elsewhere, or raise
+	/// an alert; decide the saga's fate from the handler, after the pass has returned.
+	/// </para>
+	/// <para>
+	/// It must also not assume a later pass will happen: whether the delivery is offered again is the
+	/// handler's and the transport's business, and a handler that catches the aggregate and reports the
+	/// event handled ends the matter.
+	/// </para>
+	/// </remarks>
+	protected virtual Task OnCompensationFailedAsync(string stepName, Exception error, CancellationToken cancellationToken) =>
+		Task.CompletedTask;
+
+	/// <summary>
 	/// Gets a value indicating whether the most recent compensation pass on this instance left an
 	/// obligation owed. The coordinator reads it to save that state before the failure propagates.
 	/// </summary>
 	internal bool CompensationUnsettled { get; private set; }
+
+	// True only while CompensateAsync holds the obligation log in a local. See ThrowIfNotCompletable.
+	private bool _compensationPassInFlight;
 
 	/// <summary>
 	/// Gets or sets the save the saga's driver supplies for use while a handler is still running: it
@@ -718,6 +988,12 @@ public abstract partial class SagaBase<TSagaState>(TSagaState initialState, IDis
 	[LoggerMessage(SagaEventId.SagaHandlingCompleted, LogLevel.Information,
 		"Saga {SagaId} marked as completed")]
 	private static partial void LogSagaMarkedAsCompletedCore(ILogger logger, Guid sagaId);
+
+	[LoggerMessage(SagaEventId.SagaStepEffectEstablished, LogLevel.Warning,
+		"Saga {SagaId} was stopped at step {StepName}; {EstablishedBy} established what that step did and "
+		+ "released the saga to be completed. This is an operator override of a guard protecting external "
+		+ "effects and is recorded with the saga state")]
+	private static partial void LogStepEffectEstablished(ILogger logger, Guid sagaId, string stepName, string establishedBy);
 
 	[LoggerMessage(SagaEventId.SagaInitializationStarted, LogLevel.Debug,
 		"Saga {SagaId} scheduled timeout {TimeoutId} for delivery in {Delay}")]

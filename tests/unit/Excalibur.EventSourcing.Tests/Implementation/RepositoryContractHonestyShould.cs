@@ -68,7 +68,7 @@ public sealed class RepositoryContractHonestyShould
 			Microsoft.Extensions.Options.Options.Create(new EventSourcedRepositoryOptions()),
 			tenantContext: TestTenantContext.SingleTenantDefault);
 
-	[MessageName("ProbeAggregate")]
+	[StreamName("ProbeAggregate")]
 	internal sealed class ProbeAggregate : AggregateRoot<string>
 	{
 		public ProbeAggregate(string id) : base(id) { }

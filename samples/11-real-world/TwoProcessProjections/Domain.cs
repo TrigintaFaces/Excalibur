@@ -48,7 +48,7 @@ public sealed record OrderLineAdded : DomainEvent
 }
 
 /// <summary>The write model.</summary>
-[MessageName("Order")]
+[StreamName("Order")]
 public sealed class Order : AggregateRoot
 {
 	/// <summary>Initializes a new order that receives its identifier from its first event.</summary>

@@ -623,7 +623,26 @@ public sealed partial class SqlServerErasureStore
 
 		/// <summary>One when the request still carries the identity this caller presented.</summary>
 		public long ClaimHeld { get; init; }
+
+		/// <summary>
+		/// One when the request's status is still one a completion may be recorded over, zero when a hold
+		/// or a cancellation has taken it out of the run.
+		/// </summary>
+		public long InRun { get; init; }
 	}
+
+	/// <summary>
+	/// The statuses a completion may be recorded over, as a SQL <c>IN</c> list.
+	/// </summary>
+	/// <remarks>
+	/// One copy, because the completion UPDATE and the diagnostic query that explains its refusal must ask
+	/// the same question. Two literals would be free to drift, and a drift here is silent: the UPDATE
+	/// would refuse a status the diagnostic still counted as in-run, so the refusal would be reported as a
+	/// lost claim and the caller would wait for a successor that does not exist.
+	/// </remarks>
+	private static readonly string InRunStatusList =
+		$"{(int)ErasureRequestStatus.Scheduled}, {(int)ErasureRequestStatus.InProgress}, "
+		+ $"{(int)ErasureRequestStatus.AwaitingKeyDestruction}";
 
 	/// <summary>The three counts a status write reports.</summary>
 	private sealed class StatusWriteVerdict
@@ -1565,7 +1584,6 @@ public sealed partial class SqlServerErasureStore
 
 		var tenant = AmbientScope;
 		var tenantPredicate = _requireTenant ? " AND r.TenantId = @AmbientTenantId AND DATALENGTH(r.TenantId) = DATALENGTH(@AmbientTenantId)" : string.Empty;
-		var inRun = $"({(int)ErasureRequestStatus.Scheduled}, {(int)ErasureRequestStatus.InProgress}, {(int)ErasureRequestStatus.AwaitingKeyDestruction})";
 
 		var parameters = new
 		{
@@ -1624,7 +1642,7 @@ public sealed partial class SqlServerErasureStore
 							UpdatedAt = @Now
 						FROM {_options.FullRequestsTableName} r
 						WHERE r.RequestId = @RequestId{tenantPredicate}
-						  AND r.Status IN {inRun}
+						  AND r.Status IN ({InRunStatusList})
 						  AND r.ClaimIdentity = @ClaimIdentity
 						  AND DATALENGTH(r.ClaimIdentity) = DATALENGTH(@ClaimIdentity)",
 					parameters,
@@ -1641,9 +1659,12 @@ public sealed partial class SqlServerErasureStore
 			await transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
 		}
 
-		// Nothing was written. These reads only say WHY.
-		var (sealHeld, requestExists, claimHeld, pending) =
-			await connection.QuerySingleAsync<(int SealHeld, int RequestExists, int ClaimHeld, int Pending)>(new CommandDefinition(
+		// Nothing was written. These reads only say WHY. The in-run count is here for the same reason it is
+		// on the unsealed overload: a hold does not touch the seal, so after one the seal is still held and
+		// the claim is not, and without a status term this path reports a request nobody holds as one a
+		// successor took over.
+		var (sealHeld, requestExists, claimHeld, pending, inRunCount) =
+			await connection.QuerySingleAsync<(int SealHeld, int RequestExists, int ClaimHeld, int Pending, int InRun)>(new CommandDefinition(
 				$@"SELECT
 					(SELECT COUNT(1) FROM {_options.FullSubjectSealsTableName} s{SealHeldPredicate}) AS SealHeld,
 					(SELECT COUNT(1) FROM {_options.FullRequestsTableName} r
@@ -1652,7 +1673,10 @@ public sealed partial class SqlServerErasureStore
 					 WHERE r.RequestId = @RequestId{tenantPredicate}
 					   AND r.ClaimIdentity = @ClaimIdentity
 					   AND DATALENGTH(r.ClaimIdentity) = DATALENGTH(@ClaimIdentity)) AS ClaimHeld,
-					CASE WHEN EXISTS ({pendingPredicate}) THEN 1 ELSE 0 END AS Pending",
+					CASE WHEN EXISTS ({pendingPredicate}) THEN 1 ELSE 0 END AS Pending,
+					(SELECT COUNT(1) FROM {_options.FullRequestsTableName} r
+					 WHERE r.RequestId = @RequestId{tenantPredicate}
+					   AND r.Status IN ({InRunStatusList})) AS InRun",
 				parameters,
 				cancellationToken: cancellationToken,
 				commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
@@ -1664,7 +1688,9 @@ public sealed partial class SqlServerErasureStore
 
 		if (requestExists > 0 && claimHeld == 0)
 		{
-			return ErasureWriteOutcome.ClaimLost;
+			return inRunCount > 0
+				? ErasureWriteOutcome.ClaimLost
+				: ErasureWriteOutcome.NoLongerInRun;
 		}
 
 		if (pending > 0)
@@ -1673,10 +1699,9 @@ public sealed partial class SqlServerErasureStore
 		}
 
 		throw new KeyNotFoundException(
-			$"No erasure request with id '{requestId}' is in a state from which a completion can be "
-			+ "recorded: it does not exist, it belongs to another tenant, or its status changed while "
-			+ "the run was executing. A legal hold or a cancellation recorded mid-run takes the request "
-			+ "out of the run deliberately, and a completion must not overwrite it.");
+			$"No erasure request with id '{requestId}' exists in the ambient tenant, so no completion can "
+			+ "be recorded against it. The two conditions are deliberately indistinguishable: telling a "
+			+ "caller which one applied would let it probe another tenant's requests by id.");
 	}
 
 	/// <inheritdoc />
@@ -1880,7 +1905,7 @@ public sealed partial class SqlServerErasureStore
 				CompletedAt = @Now,
 				UpdatedAt = @Now
 			WHERE RequestId = @RequestId{tenantPredicate}
-			  AND Status IN ({(int)ErasureRequestStatus.Scheduled}, {(int)ErasureRequestStatus.InProgress}, {(int)ErasureRequestStatus.AwaitingKeyDestruction})
+			  AND Status IN ({InRunStatusList})
 			  AND ClaimIdentity = @ClaimIdentity
 			  AND DATALENGTH(ClaimIdentity) = DATALENGTH(@ClaimIdentity)";
 
@@ -1916,11 +1941,17 @@ public sealed partial class SqlServerErasureStore
 			return ErasureWriteOutcome.Applied;
 		}
 
-		// ABSENCE AND SUPERSESSION BOTH YIELD ZERO FROM A SINGLE QUERY THAT FILTERS ON BOTH COLUMNS, and
-		// they oblige OPPOSITE things of the caller, so they are asked separately. A superseded claim is
-		// an ordinary race the caller stands down from silently. An ABSENT request is the anomaly this
-		// member has always thrown for, and its contract still states that. Asking one combined question
-		// reported every absent request as a lost claim, so a caller swallowed a defect as a race.
+		// ABSENCE, SUPERSESSION AND LEAVING THE RUN ALL YIELD ZERO FROM A SINGLE QUERY THAT FILTERS ON ALL
+		// THREE COLUMNS, and they oblige DIFFERENT things of the caller, so they are asked separately. A
+		// superseded claim is an ordinary race the caller stands down from silently, expecting the
+		// successor to finish. An ABSENT request is the anomaly this member has always thrown for. A
+		// request that LEFT THE RUN -- a legal hold or a cancellation recorded mid-run, which releases
+		// custody as it writes -- is also stood down from, but no successor exists, so reporting it as a
+		// lost claim tells an operator the request is in hand when it is parked until a human acts.
+		//
+		// THE IN-RUN TERM IS WHY THIS QUERY SELECTS THE STATUS COLUMN AT ALL. Without it the second and
+		// third cases are structurally indistinguishable here, and an outcome naming the third would have
+		// no information to be produced from.
 		//
 		// The DATALENGTH term stays on the claim half only: SQL Server compares char data ignoring
 		// trailing spaces, so without it an identity differing only by padding compares equal.
@@ -1931,20 +1962,24 @@ public sealed partial class SqlServerErasureStore
 				(SELECT COUNT(*) FROM {_options.FullRequestsTableName}
 				 WHERE RequestId = @RequestId{tenantPredicate}
 				   AND ClaimIdentity = @ClaimIdentity
-				   AND DATALENGTH(ClaimIdentity) = DATALENGTH(@ClaimIdentity)) AS ClaimHeld",
+				   AND DATALENGTH(ClaimIdentity) = DATALENGTH(@ClaimIdentity)) AS ClaimHeld,
+				(SELECT COUNT(*) FROM {_options.FullRequestsTableName}
+				 WHERE RequestId = @RequestId{tenantPredicate}
+				   AND Status IN ({InRunStatusList})) AS InRun",
 			new { RequestId = requestId, ClaimIdentity = claimIdentity, AmbientTenantId = tenant.TenantId },
 			cancellationToken: cancellationToken, commandTimeout: _options.CommandTimeoutSeconds)).ConfigureAwait(false);
 
 		if (presence.RequestExists > 0 && presence.ClaimHeld == 0)
 		{
-			return ErasureWriteOutcome.ClaimLost;
+			return presence.InRun > 0
+				? ErasureWriteOutcome.ClaimLost
+				: ErasureWriteOutcome.NoLongerInRun;
 		}
 
 		throw new KeyNotFoundException(
-			$"No erasure request with id '{requestId}' is in a state from which a completion can be "
-			+ "recorded: it does not exist, it belongs to another tenant, or its status changed while "
-			+ "the run was executing. A legal hold or a cancellation recorded mid-run takes the request "
-			+ "out of the run deliberately, and a completion must not overwrite it.");
+			$"No erasure request with id '{requestId}' exists in the ambient tenant, so no completion can "
+			+ "be recorded against it. The two conditions are deliberately indistinguishable: telling a "
+			+ "caller which one applied would let it probe another tenant's requests by id.");
 	}
 
 	/// <inheritdoc />
@@ -3160,10 +3195,17 @@ public sealed partial class SqlServerErasureStore
 			RequestId = RequestId,
 			DataSubjectIdHash = DataSubjectIdHash,
 			IdType = (DataSubjectIdType)IdType,
-			TenantId = TenantId,
+			TenantId = TenantId is { Length: > 0 } storedOwner
+				? storedOwner
+				: throw new ErasureStoreNotProvisionedException(
+					"The erasure request row carries no TenantId. The column is NOT NULL in the shipped "
+					+ "schema and every query selects it, so an absent value means this row predates it or "
+					+ "the query was narrowed. Refusing rather than assuming an owner: the owner is the term "
+					+ "the per-subject key handle is composed from, so a substituted one names a different "
+					+ "key and the erasure would destroy nothing while attesting completion."),
 			TenantPartition = TenantPartition is { Length: > 0 } storedPartition
 				? KeyedTenantPartition.FromStoredValue(storedPartition)
-				: throw new InvalidOperationException(
+				: throw new ErasureStoreNotProvisionedException(
 					"The erasure request row carries no TenantPartition. The column exists in the shipped "
 					+ "schema and every query selects it, so an absent value means this row predates it or "
 					+ "the query was narrowed. Refusing rather than assuming a partition: the wrong answer "

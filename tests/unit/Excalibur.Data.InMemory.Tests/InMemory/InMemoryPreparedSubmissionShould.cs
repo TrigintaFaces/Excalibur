@@ -121,7 +121,8 @@ public sealed class InMemoryPreparedSubmissionShould
             message.TenantId = "Tenant";
         }
         var other = await Prepare(store, message, clock.Now.AddHours(1));
-        (await other.StageAsync(CancellationToken.None)).ShouldBe(OutboxStageResult.Unknown);
+        (await other.StageAsync(CancellationToken.None)).ShouldBe(
+            legacy ? OutboxStageResult.Conflict : OutboxStageResult.IdentityNotAvailable);
     }
 
     [Fact]

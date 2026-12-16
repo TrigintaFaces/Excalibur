@@ -2,6 +2,13 @@
 
 This example demonstrates the **Anti-Corruption Layer (ACL)** pattern for Change Data Capture (CDC) integration using the Excalibur framework.
 
+The historical handler in this sample uses ordinary `IRecordHandler<T>` replay. It does not opt into
+the shared cutoff or missing-only target protocol. For concurrent CDC and backfill, follow the
+[shared cutoff guide](https://docs.excalibur-dispatch.dev/docs/patterns/cdc#run-cdc-alongside-historical-backfill)
+and the adjacent [SqlServerBackfill consumer sample](../SqlServerBackfill/README.md). That sample
+uses reusable batch coverage and atomic insertion helpers with a complete tenant key and retained
+tombstones; do not assume an ordinary replay handler supplies those guarantees.
+
 ## Architecture Overview
 
 ```

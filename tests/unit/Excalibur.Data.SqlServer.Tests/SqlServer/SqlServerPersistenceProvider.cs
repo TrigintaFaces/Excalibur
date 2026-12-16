@@ -166,9 +166,7 @@ public class SqlServerPersistenceProvider : IPersistenceProvider
 	}
 
 	/// <inheritdoc/>
-	public Task InitializeAsync(
-		IPersistenceOptions options,
-		CancellationToken cancellationToken = default)
+	public Task InitializeAsync(CancellationToken cancellationToken = default)
 	{
 		_logger.LogDebug("Initializing SQL Server provider");
 		return Task.CompletedTask;

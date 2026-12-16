@@ -149,12 +149,81 @@ public sealed class ADeclaredRetentionNothingWillPublishRefusesToStartShould
 			+ "unverified assumption as a verified one, about a destruction that cannot be undone.");
 	}
 
+	/// <summary>
+	/// SAFETY: the scheduler registered and DISABLED is refused, because a disabled scheduler never polls
+	/// and the poll is what advances the record.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// <b>The arm that shows registration is not the property.</b>
+	/// <c>ErasureSchedulerBackgroundService.ExecuteAsync</c> returns at its first statement when
+	/// <c>Enabled</c> is false, BEFORE the advance, so this host reaches the exact state the safety arm
+	/// above describes — a record present, readable and empty forever — while a registration probe reports
+	/// success. The guard existed, was correct about what it measured, and could not fail for this
+	/// configuration. <c>Enabled</c> is public, settable and shipped, and no options validator constrains
+	/// it, so the configuration is one line of a consumer's composition.
+	/// </para>
+	/// <para>
+	/// RED-detecting mutant: drop the <c>Enabled</c> read, or compare it the other way round.
+	/// </para>
+	/// </remarks>
+	[Fact]
+	public void RefuseADeclaredRetentionWhoseSchedulerIsRegisteredButDisabled()
+	{
+		var result = Validate(
+			declarations: 1,
+			registerLedger: true,
+			registerScheduler: true,
+			schedulerEnabled: false);
+
+		result.Failed.ShouldBeTrue(
+			"a disabled scheduler does not poll, and the poll is the only thing that advances the record. "
+			+ "This is the same end state as registering no scheduler at all, so it must have the same "
+			+ "verdict -- and it is more dangerous, because the registration looks correct.");
+
+		result.FailureMessage.ShouldContain(
+			nameof(ErasureSchedulerOptions.Enabled),
+			Case.Sensitive,
+			"the refusal must name the flag that caused it. An operator who registered the scheduler and "
+			+ "reads a message about adding the scheduler will conclude the validator is wrong.");
+	}
+
+	/// <summary>
+	/// LIVENESS: the scheduler registered and explicitly ENABLED starts.
+	/// </summary>
+	/// <remarks>
+	/// Without this arm the safety arm above is satisfied by a validator that refuses every host which
+	/// registers scheduler options at all, which would make the correct configuration unreachable.
+	/// </remarks>
+	[Fact]
+	public void AllowADeclaredRetentionWhoseSchedulerIsRegisteredAndEnabled()
+	{
+		Validate(
+			declarations: 1,
+			registerLedger: true,
+			registerScheduler: true,
+			schedulerEnabled: true)
+			.Succeeded.ShouldBeTrue(
+				"this is the configuration the refusal tells an operator to reach. If it does not start, "
+				+ "the guard has no permitted state and the subsystem is unusable.");
+	}
+
 	private static Microsoft.Extensions.Options.ValidateOptionsResult Validate(
 		int declarations,
 		bool registerLedger,
-		bool registerScheduler)
+		bool registerScheduler,
+		bool? schedulerEnabled = null)
 	{
 		var services = new ServiceCollection();
+
+		// Null means the host registered no scheduler options at all, which is the shape every arm
+		// written before the Enabled read used. It must keep behaving as "not disabled": the option
+		// defaults to true, so an absent binding is an enabled scheduler and refusing it would refuse
+		// every host that never touched the options.
+		if (schedulerEnabled is { } enabled)
+		{
+			_ = services.Configure<ErasureSchedulerOptions>(o => o.Enabled = enabled);
+		}
 
 		// Registration is all this validator probes, so a descriptor is enough and nothing needs to be
 		// constructible. That is the point of probing registration rather than resolving: a singleton

@@ -126,7 +126,7 @@ public sealed class CloudEventDecodingTransportReceiverShould
 
         var receiver = Decorate(
             [first, poison, last],
-            message => message.Id == "m-2"
+            message => message.DeliveryId == "m-2"
                 ? throw new JsonException("structured body is not valid JSON")
                 : decoded);
 
@@ -218,7 +218,7 @@ public sealed class CloudEventDecodingTransportReceiverShould
     {
         var message = new TransportReceivedMessage
         {
-            Id = "m-1",
+            DeliveryId = "m-1",
             Body = Encoding.UTF8.GetBytes("an ordinary business message"),
             Properties = new Dictionary<string, object>
             {
@@ -247,7 +247,7 @@ public sealed class CloudEventDecodingTransportReceiverShould
         new() { Id = id, Type = type, Source = new Uri("https://example.test/orders") };
 
     private static TransportReceivedMessage MessageWithPayload(string id) =>
-        new() { Id = id, Body = PayloadBytes };
+        new() { DeliveryId = id, Body = PayloadBytes };
 
     private static CloudEventDecodingTransportReceiver Decorate(
         IReadOnlyList<TransportReceivedMessage> batch,

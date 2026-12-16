@@ -70,7 +70,9 @@ internal sealed partial class CdcChangeApplier
 		IMessageFailureClassifier? failureClassifier = null)
 	{
 		_dbConfig = dbConfig;
-		_consumer = new CdcConsumerIdentity(dbConfig.DatabaseConnectionIdentifier, dbConfig.DatabaseName);
+        _consumer = new CdcConsumerIdentity(
+            (dbConfig as ISqlServerCdcCutoverOptions)?.GetCutover()?.CheckpointIdentifier ?? dbConfig.DatabaseConnectionIdentifier,
+            dbConfig.DatabaseName);
 		_policyFactory = policyFactory;
 		_checkpointManager = checkpointManager;
 		_orderedEventProcessor = orderedEventProcessor;

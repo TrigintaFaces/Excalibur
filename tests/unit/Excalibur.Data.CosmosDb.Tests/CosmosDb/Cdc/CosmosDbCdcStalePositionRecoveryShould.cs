@@ -5,6 +5,7 @@ using System.Net;
 using System.Text.Json;
 
 using Excalibur.Cdc;
+using Excalibur.Dispatch;
 
 using Microsoft.Azure.Cosmos;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -106,7 +107,7 @@ public sealed class CosmosDbCdcStalePositionRecoveryShould
 		A.CallTo(() => state.GetPositionAsync("poll", A<CancellationToken>._)).Returns(Task.FromResult<CosmosDbCdcPosition?>(stored));
 		A.CallTo(() => state.SavePositionAsync("poll", A<CosmosDbCdcPosition>._, A<CancellationToken>._))
 			.Invokes((string _, CosmosDbCdcPosition p, CancellationToken _) => saved.Add(p))
-			.Returns(Task.CompletedTask);
+			.Returns(CdcPositionSaveOutcome.Advanced);
 
 		return (client, state, saved);
 	}

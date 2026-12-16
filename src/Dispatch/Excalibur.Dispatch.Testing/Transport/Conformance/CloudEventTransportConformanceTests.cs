@@ -247,7 +247,7 @@ public abstract class CloudEventTransportConformanceTests
 
 		var plain = new TransportReceivedMessage
 		{
-			Id = "plain-1",
+			DeliveryId = "plain-1",
 			Body = Payload,
 			EnqueuedAt = DateTimeOffset.UtcNow,
 			Properties = new Dictionary<string, object>(StringComparer.Ordinal),

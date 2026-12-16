@@ -54,7 +54,7 @@ internal static class KeyedStoreTypeActivator
                     selectedArguments = arguments;
                     continue;
                 }
-                var compatibleTypes = selectedTypes ??= new HashSet<Type>(selected.GetParameters().Select(static parameter => parameter.ParameterType));
+                var compatibleTypes = selectedTypes ??= [.. selected.GetParameters().Select(static parameter => parameter.ParameterType)];
                 if (parameters.Any(parameter => !compatibleTypes.Contains(parameter.ParameterType)))
                 {
                     throw new InvalidOperationException($"More than one public constructor can activate '{implementationType}': '{selected}' and '{constructor}'.");

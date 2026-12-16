@@ -33,7 +33,9 @@ public sealed class ElasticsearchMetricsShould : IDisposable
 	[Fact]
 	public void CreateWithCustomHistogramBuckets()
 	{
-		using var metrics = new ElasticsearchMetrics(new global::Tests.Shared.Helpers.TestMeterFactory(), durationHistogramBuckets: [1, 5, 10, 50, 100, 500]);
+		using var metrics = new ElasticsearchMetrics(
+			new global::Tests.Shared.Helpers.TestMeterFactory(),
+			metrics: new MetricsOptions { DurationHistogramBuckets = [1, 5, 10, 50, 100, 500] });
 		metrics.ShouldNotBeNull();
 	}
 

@@ -320,6 +320,66 @@ public abstract class SagaState
 	public string? DeclaredStepStarted { get; set; }
 
 	/// <summary>
+	/// Gets or sets the name of the declared step the saga stopped at because it could neither be resumed
+	/// nor undone.
+	/// </summary>
+	/// <value>
+	/// The step name, or <see langword="null"/> when the saga has not stopped for this reason.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// Set by the step runner when a state loaded with <see cref="DeclaredStepStarted"/> set names a step
+	/// that declares no compensating action while nothing else is owed. The step may have committed its
+	/// work, so it is not run again; there is no undo to run instead. Once set it is never cleared by the
+	/// framework and the runner advances no further: every later run reports the same thing.
+	/// </para>
+	/// <para>
+	/// <b>It is deliberately distinct from <see cref="CompensationStarted"/>.</b> Recording this case there
+	/// would assert that a compensation pass began for the saga when none did, leaving nothing in the
+	/// stored state able to tell a saga that refused to act from one that compensated cleanly.
+	/// </para>
+	/// <para>
+	/// <b>It is not cleared when the stop is released.</b> Which step the saga stopped at is the fact an
+	/// auditor asks about afterwards, so it is kept and
+	/// <see cref="UnresumableStepEffectEstablishedBy"/> records the release beside it.
+	/// </para>
+	/// </remarks>
+	public string? UnresumableStep { get; set; }
+
+	/// <summary>
+	/// Gets or sets who established what the step named in <see cref="UnresumableStep"/> actually did.
+	/// </summary>
+	/// <value>
+	/// The operator or process that established the step's effect, or <see langword="null"/> while the
+	/// saga is still stopped at that step.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// While <see cref="UnresumableStep"/> is set and this is <see langword="null"/>, the saga is stopped:
+	/// no forward step runs and it cannot be marked completed. Setting this is what releases it, and only
+	/// an operator can, because only an operator can go and look at what the step did outside the saga.
+	/// </para>
+	/// <para>
+	/// <b>It is recorded here rather than only in a log because it is an override of a guard protecting
+	/// external effects.</b> That is the thing an auditor asks about afterwards, and logs rotate while
+	/// saga state persists.
+	/// </para>
+	/// </remarks>
+	public string? UnresumableStepEffectEstablishedBy { get; set; }
+
+	/// <summary>
+	/// Gets or sets when the effect of the step named in <see cref="UnresumableStep"/> was established.
+	/// </summary>
+	/// <value>
+	/// The instant the stop was released, or <see langword="null"/> while the saga is still stopped.
+	/// </value>
+	/// <remarks>
+	/// Written together with <see cref="UnresumableStepEffectEstablishedBy"/>, from the saga's own clock,
+	/// so the audit record carries when as well as who.
+	/// </remarks>
+	public DateTimeOffset? UnresumableStepEffectEstablishedAt { get; set; }
+
+	/// <summary>
 	/// Records that <paramref name="stepName"/> completed work that a later failure must undo.
 	/// </summary>
 	/// <param name="stepName">The step name whose compensating action is now owed.</param>
@@ -365,5 +425,102 @@ public abstract class SagaState
 		owed.Reverse();
 		_pendingCompensations.Clear();
 		return owed;
+	}
+
+	/// <summary>
+	/// Gets the compensating actions a pass attempted and did not discharge, in the order they must run —
+	/// most recent first — or <see langword="null"/> when no pass has recorded its outcome on this state.
+	/// </summary>
+	/// <value>
+	/// The undischarged step names, newest first; an empty collection when a pass ran and discharged every
+	/// obligation; or <see langword="null"/> when no pass has recorded an outcome here.
+	/// </value>
+	/// <remarks>
+	/// <para>
+	/// <b>This answers a question <see cref="PendingCompensations"/> cannot.</b> That log holds two
+	/// different things at different times: before a pass it holds the undos AVAILABLE should a later step
+	/// fail, and after a failed pass it holds obligations that pass did not discharge. Those demand
+	/// opposite answers when a handler asks to complete the saga — an available undo is work that may never
+	/// be needed, an undischarged one is work that is owed and that no later delivery will be offered the
+	/// chance to do — and the two are indistinguishable by inspecting that log. This records which of them
+	/// is the case, so the question is answered from the stored row rather than inferred from a proxy.
+	/// </para>
+	/// <para>
+	/// <b>Null means NOT DETERMINED, and it is deliberately distinct from empty.</b> An empty collection is
+	/// a positive statement — a pass ran and discharged everything it attempted. Null says only that
+	/// nothing has recorded an outcome here: either no pass has ever run, or the row was persisted before
+	/// this was recorded at all. Collapsing those into one value is the failure this property exists to
+	/// prevent: an empty collection read in place of an absent one asserts that a pass discharged every
+	/// obligation when it may have failed every one of them, which is precisely the state completion must
+	/// be refused in. The same reasoning keeps <see cref="UnresumableStep"/> distinct from
+	/// <see cref="CompensationStarted"/> — a field must not assert something about a saga that did not
+	/// happen.
+	/// </para>
+	/// <para>
+	/// <b>A null is therefore not a safe default and must never be read as one.</b> A reader that cannot
+	/// establish an outcome has to fall back to the most conservative reading available from the rest of
+	/// the row and refuse, not permit. The initializer deliberately preserves a null rather than coercing
+	/// it to an empty collection, and deliberately does not reject one: a stored row that carries no value
+	/// here is an ordinary row to be read conservatively, never one to be made unloadable.
+	/// </para>
+	/// </remarks>
+	public IList<string>? UndischargedCompensations
+	{
+		get => _undischargedCompensations;
+		init => _undischargedCompensations = value is null ? null : [.. value];
+	}
+
+	private List<string>? _undischargedCompensations;
+
+	/// <summary>
+	/// Records that a compensation pass is beginning over everything currently owed, and hands the caller
+	/// the actions to run, most recent first.
+	/// </summary>
+	/// <returns>The owed step names, newest first — the same order and contents as the recorded set.</returns>
+	/// <remarks>
+	/// <para>
+	/// This is a pass's opening act and it both takes from <see cref="PendingCompensations"/> and records
+	/// what it took in <see cref="UndischargedCompensations"/>, so the state cannot hold one without the
+	/// other. Calling it is what moves this state from "no outcome recorded" to a definite one: afterwards
+	/// <see cref="UndischargedCompensations"/> is non-null for the rest of the saga's life, and its
+	/// contents are the obligations still owed.
+	/// </para>
+	/// <para>
+	/// <b>It is unconditional and belongs at the start of EVERY pass, not only the first.</b> A later pass
+	/// over obligations recorded after an earlier one must record its own outcome; skipping it because some
+	/// earlier pass already ran would leave this state describing the wrong pass, which is the same absent
+	/// outcome read as a safe one that the property exists to prevent.
+	/// </para>
+	/// </remarks>
+	public IReadOnlyList<string> BeginCompensationPass()
+	{
+		var owed = TakePendingCompensations();
+
+		_undischargedCompensations = [.. owed];
+
+		return owed;
+	}
+
+	/// <summary>
+	/// Records that a compensating action succeeded, so its obligation is no longer owed.
+	/// </summary>
+	/// <param name="stepName">The step whose compensating action succeeded.</param>
+	/// <returns>
+	/// <see langword="true"/> if the obligation was owed and has been discharged; <see langword="false"/>
+	/// if it was not owed here, which means no pass recorded it.
+	/// </returns>
+	/// <remarks>
+	/// An obligation leaves this set when its action SUCCEEDED and for no other reason, so a failure, a
+	/// cancellation or a missing registration leaves it owed. One occurrence is discharged per call,
+	/// because two executions of a step that each committed something owe two undos. The outcome is
+	/// returned rather than silently absorbed: a caller discharging something this state never recorded has
+	/// a defect worth seeing, and a <see langword="void"/> result would make that indistinguishable from
+	/// success.
+	/// </remarks>
+	public bool DischargeCompensation(string stepName)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(stepName);
+
+		return _undischargedCompensations?.Remove(stepName) ?? false;
 	}
 }

@@ -172,7 +172,7 @@ public sealed partial class RedisPersistenceProvider : IPersistenceProvider, IPe
 	}
 
 	/// <inheritdoc />
-	public Task InitializeAsync(IPersistenceOptions options, CancellationToken cancellationToken)
+	public Task InitializeAsync(CancellationToken cancellationToken)
 	{
 		LogInitializing(_logger, Name, _options.DatabaseId);
 

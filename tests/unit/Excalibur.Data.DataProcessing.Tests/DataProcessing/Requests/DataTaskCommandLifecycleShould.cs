@@ -170,6 +170,9 @@ public sealed class DataTaskCommandLifecycleShould
         table.Columns.Add("CompletedCount", typeof(long));
         table.Columns.Add("FetchCursor", typeof(string));
         table.Columns.Add("ProcessedCursor", typeof(string));
+        table.Columns.Add("BackfillOperationId", typeof(Guid));
+        table.Columns.Add("BackfillCutoffUtc", typeof(DateTimeOffset));
+        table.Columns.Add("BackfillFromUtc", typeof(DateTimeOffset));
         var id = Guid.NewGuid();
         var at = DateTimeOffset.UtcNow;
         table.Rows.Add(id, at, badRecordType ? (object)42 : "雪-record", 2, 9, 123L, DBNull.Value, "resume-α");

@@ -24,12 +24,13 @@ namespace Excalibur.Cdc.SqlServer;
 /// Keep the input configuration stable while constructing a processor.
 /// </para>
 /// </remarks>
-public sealed class DatabaseOptions : IDatabaseOptions
+public sealed class DatabaseOptions : IDatabaseOptions, ISqlServerCdcCutoverOptions
 {
 	private Collection<CdcTableConfig> _tables = [];
 	private int _queueSize = CdcDefaultQueueSize;
 	private int _producerBatchSize = CdcDefaultProducerBatchSize;
 	private int _consumerBatchSize = CdcDefaultConsumerBatchSize;
+    private SqlServerCdcCutover? _cutover;
 
 	/// <summary>Initializes database configuration with the standard processing defaults.</summary>
 	public DatabaseOptions()
@@ -125,6 +126,22 @@ public sealed class DatabaseOptions : IDatabaseOptions
 
 	/// <inheritdoc />
 	public CdcRecoveryOptions? RecoveryOptions { get; set; }
+
+    SqlServerCdcCutover? ISqlServerCdcCutoverOptions.GetCutover() => _cutover;
+
+    /// <summary>Attaches a persisted shared CDC/backfill cutover before constructing the processor.</summary>
+    /// <param name="cutover">The coordinator's committed initialization for this source and capture set.</param>
+    /// <returns>This database configuration.</returns>
+    /// <remarks>Attach programmatically after configuration binding. The persisted proof cannot be constructed
+    /// from configuration values. Saved delivery checkpoints take precedence over the initial position.
+    /// Cutover processing refuses lost history instead of resetting.</remarks>
+    public DatabaseOptions UseCutover(SqlServerCdcCutover cutover)
+    {
+        ArgumentNullException.ThrowIfNull(cutover);
+        cutover.Validate(this);
+        _cutover = cutover;
+        return this;
+    }
 
 	/// <inheritdoc />
 	/// <remarks>Derived from <see cref="Tables"/>.</remarks>

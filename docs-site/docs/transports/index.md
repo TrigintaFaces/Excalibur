@@ -128,6 +128,56 @@ services.AddTransportInboundPump("orders", consumer =>
 
 The decoded CloudEvent of a message, when there is one, is placed where `CloudEventMiddleware` reads it.
 
+### Envelope admission before payload restoration
+
+With the standard outer protected receiver, the pump checks CloudEvent decode errors, the registered
+message type, and endpoint tenancy before decrypting or deserializing the payload. Structured
+CloudEvents still require envelope parsing. Direct receiver calls retain their restoration behavior;
+a custom outer receiver decorator may already have restored the body before these checks.
+
+A standard local endpoint can also settle a message with no handler without opening its body, but only
+with no router, operative/custom middleware, local retries, upcasting, or dispatch behaviors, and with
+the standard dispatcher, local bus, and registry. Its declared type must be sealed or a value type with
+exactly one supported action/event/document kind. Base/interface event handlers count as handlers;
+nonsealed declarations and uncertain compositions continue through normal deserialization and dispatch.
+Inbox and routing pipelines therefore retain their normal body-dependent processing.
+
+Register required handlers before admission. Absence is judged from the live registry at that point,
+using registry-owned lookup data kept current by handler registration. A completed registration is
+visible to a subsequent admission. Side effects of skipped deserialization, converters, or message
+constructors—including registering a handler—are not preserved. Custom serializers must honor the
+existing contract of returning an object assignable to the requested type.
+
+The existing `AcknowledgeUnhandledMessages` option still decides whether an unhandled message is
+dead-lettered or acknowledged. When early absence is proved, that decision can precede payload
+validation: enabling the option can acknowledge an unused malformed or unreadable body. This does not
+prove those bytes were valid or authenticated, and it does not mark an inbox record processed.
+
+After valid envelope checks, the selected dispatcher is resolved once in the message's scope, before
+payload validation. DI constructors and factories can therefore run earlier. Continuing messages reuse
+that dispatcher/scope and retain the receiver's original body, CloudEvent, and restoration markers.
+Deferred restoration is serialized per receiver wrapper and counts toward the message's processing
+timeout and delivery-lost cancellation; the whole batch need not be restored before a handler starts.
+Scope initialization/disposal failures retain retry handling and are not treated as handler absence.
+
+Preparation can overlap an earlier message's handler. Outstanding deliveries and preparation scopes
+are bounded by twice `MaxConcurrentMessages`; payload deserialization, fallback protection, handlers,
+and settlement keep the configured concurrency limit. Preparation and processing share one timeout
+budget, excluding time waiting for a processing turn or permit. Messages with the same ordering key retain
+their key through settlement, and successful shutdown waits for their queued successors too.
+
+With `MaxConcurrentMessages = 1`, deliveries enter payload processing and settlement in admitted receive
+order, including deliveries without an ordering key. A later delivery can prepare first, but it cannot
+deserialize, invoke a handler, or settle before an earlier live admission finishes. This also orders
+early envelope refusals. Preparation and decryption themselves need not follow receive order. Shutdown
+still waits for ordered settlement; losing a delivery releases its place and buffer capacity without
+allowing later work to pass an earlier live delivery. This guarantee is about deliveries admitted by one
+pump, not original publication order across retries or redelivery. At greater concurrency, only matching
+ordering keys impose an order.
+
+Avoided payload work does not guarantee lower latency for every workload. Accepted traffic and a large
+handler registry can cost more; measure your endpoint's message sizes, registry, and concurrency.
+
 ### Serverless triggers
 
 On AWS Lambda and Azure Functions the platform receives the messages, so there is no pump. Register an
@@ -369,6 +419,18 @@ Each returns the builder, so they compose in any order; `Build()` returns an `IT
 `DelegatingTransportSender` or `DelegatingTransportReceiver` — both are public — and add it with `Use(...)`.
 
 :::note CloudEvents
+**CloudEvents ships as its own package.** Install it alongside the transport you publish through:
+
+```bash
+dotnet add package Excalibur.Dispatch.CloudEvents
+```
+
+`Excalibur.Dispatch` itself carries no CloudEvents dependency, so a consumer using it as an in-process
+mediator pays nothing for an encoding they do not use — neither in deployed size nor in the startup cost
+of rooted serialization metadata, which matters most on a serverless or edge instance that pays startup
+on every scale-out. Nothing else changes: `UseCloudEvents()` is still one call on the transport's
+registration, and the attribute names on the wire are unchanged.
+
 The two directions are not symmetric.
 
 **Inbound decoding is applied for you, on both receive paths.** Each transport's own registration wraps its

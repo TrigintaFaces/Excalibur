@@ -220,12 +220,37 @@ public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>, IAggregateSnap
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// The name declared with <c>[MessageName]</c> on the aggregate type. It is the stream's identity in the
-	/// event store, so it is declared rather than derived from the CLR name, which changes when the class is
-	/// renamed or moved. Override this property to supply the name another way.
+	/// <para>
+	/// The name declared with <see cref="StreamNameAttribute"/> on the aggregate type. It is the stream's
+	/// identity in the event store, so it is declared rather than derived from the CLR name, which changes
+	/// when the class is renamed or moved.
+	/// </para>
+	/// <para>
+	/// <b>It names a CATEGORY, not a stream.</b> A stream is addressed by this name together with the
+	/// aggregate's own key, so two instances of one type already occupy different streams.
+	/// </para>
+	/// <para>
+	/// <b>The source of the value cannot be replaced.</b> It resolves from the attribute declared on this
+	/// instance's RUNTIME type, and the attribute is not inherited — so a subclass declaring its own name
+	/// genuinely reports a different category, and this property being non-virtual does not prevent that.
+	/// What it prevents is another SOURCE being substituted for the declaration. A repository is what
+	/// refuses an instance whose category is not the one it addresses; do not read this property as
+	/// guaranteeing uniformity across a type hierarchy, because it does not.
+	/// Optimistic concurrency is scoped
+	/// to a stream: the expected version a save presents is only meaningful against the stream the events
+	/// were read from. A name that varied per call, per request or per ambient state would compare a version
+	/// against a different stream, and the check would stop protecting anything while still appearing to
+	/// run. The property was virtual, which left that failure to a documented warning; because the attribute
+	/// validates its value as it is constructed and nothing can substitute another source, it is now not
+	/// expressible instead.
+	/// </para>
 	/// </remarks>
-	/// <exception cref="InvalidOperationException">The aggregate type declares no name and does not override this property.</exception>
-	public virtual string AggregateType => MessageNameHelper.GetDeclaredName(GetType())
+	/// <exception cref="InvalidOperationException">
+	/// The aggregate type declares no <see cref="StreamNameAttribute"/>, or it is a constructed generic
+	/// type. Registering a repository refuses the first case before any instance exists, so this is
+	/// reachable only for an aggregate used without being registered.
+	/// </exception>
+	public string AggregateType => StreamNameAttribute.GetDeclaredName(GetType())
 		?? throw new InvalidOperationException(StreamKey.MissingNameMessage(GetType()));
 
 	/// <inheritdoc/>

@@ -14,6 +14,8 @@ using Polly;
 namespace Excalibur.LeaderElection.Consul;
 
 /// <summary>Consul session/KV election with owned RPC lifetimes and an independent local deadline.</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1506:AvoidExcessiveClassCoupling",
+	Justification = "Coordinates the Consul session, KV, health and fencing contracts in one election; these dependencies belong to that composition boundary. The class sat at the analyzer's limit before the health-outcome contract added its outcome enum and read-only metadata type, and shedding two types would mean splitting the election across a seam the Consul protocol does not have.")]
 public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, IFencingTokenFloor, IDisposable, IAsyncDisposable
 {
     private readonly Lock _runGate = new();
@@ -492,7 +494,7 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
     }
 
     /// <inheritdoc/>
-    public async Task UpdateHealthAsync(bool isHealthy, IDictionary<string, string>? metadata, CancellationToken cancellationToken)
+    public async Task<HealthUpdateOutcome> UpdateHealthAsync(bool isHealthy, IReadOnlyDictionary<string, string>? metadata, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var lease = EnterPublicOperation();
@@ -512,6 +514,12 @@ public sealed partial class ConsulLeaderElection : IHealthBasedLeaderElection, I
         }
         await WriteHealthAsync(health, cancellationToken).ConfigureAwait(false);
         if (retirement is not null) { await retirement.WaitAsync(cancellationToken).ConfigureAwait(false); }
+        // Always Applied when it returns, and that is a real capability difference rather than an
+        // optimistic default: Consul stores each candidate's health under its own KV key, so a competing
+        // FOLLOWER can publish -- there is no ownership proof to require and so no NotLeader case here.
+        // A store failure is an exception: WriteHealthAsync propagates rather than logging and returning,
+        // so "Consul was unreachable" can never arrive as Applied.
+        return HealthUpdateOutcome.Applied;
     }
     /// <inheritdoc/>
     public async Task<IEnumerable<CandidateHealth>> GetCandidateHealthAsync(CancellationToken cancellationToken)

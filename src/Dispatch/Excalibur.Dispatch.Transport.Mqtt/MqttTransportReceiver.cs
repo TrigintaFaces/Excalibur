@@ -47,7 +47,7 @@ namespace Excalibur.Dispatch.Transport.Mqtt;
 /// dead-letters on rejection must deduplicate on an identity that survives redelivery.
 /// </para>
 /// <para>
-/// <b><see cref="TransportReceivedMessage.Id"/> is the producer's message id when the producer sent one.</b>
+/// <b><see cref="TransportReceivedMessage.DeliveryId"/> is the producer's message id when the producer sent one.</b>
 /// This transport's sender writes it as the <c>message-id</c> user property, which the broker retransmits
 /// with the message, so a redelivery reports the same id. A message published without that property — by
 /// another client, or by a producer that omits it — gets an id generated per delivery, which does
@@ -138,7 +138,7 @@ internal sealed partial class MqttTransportReceiver : ITransportReceiver
 		ArgumentNullException.ThrowIfNull(message);
 
 		var args = ClaimSettlement(message, "acknowledge");
-		await AcknowledgeClaimedAsync(args, message.Id, "acknowledge", cancellationToken).ConfigureAwait(false);
+		await AcknowledgeClaimedAsync(args, message.DeliveryId, "acknowledge", cancellationToken).ConfigureAwait(false);
 	}
 
 	private static async Task AcknowledgeClaimedAsync(
@@ -193,7 +193,7 @@ internal sealed partial class MqttTransportReceiver : ITransportReceiver
 	/// </remarks>
 	private MqttApplicationMessageReceivedEventArgs ClaimSettlement(TransportReceivedMessage message, string outcome, bool requiresSessionRetention = false)
 	{
-		var id = message.Id;
+		var id = message.DeliveryId;
 
 		// THE HANDLE, NOT THE ID. The id is the producer's when the producer supplied one, so two outstanding
 		// deliveries of one message report the same id; keying this map on it would let the second replace
@@ -254,7 +254,7 @@ internal sealed partial class MqttTransportReceiver : ITransportReceiver
 			// It is not negotiated broker evidence: resumption still requires the same client id, an
 			// unexpired session, and broker retention. Later mutable options cannot change this receipt.
 			args.ProcessingFailed = true;
-			LogMessageRequeued(message.Id, Source, reason ?? "unspecified");
+			LogMessageRequeued(message.DeliveryId, Source, reason ?? "unspecified");
 			return;
 		}
 
@@ -271,8 +271,8 @@ internal sealed partial class MqttTransportReceiver : ITransportReceiver
 		args.ReasonCode = MqttApplicationMessageReceivedReasonCode.UnspecifiedError;
 		args.ResponseReasonString = Truncate(reason);
 
-		await AcknowledgeClaimedAsync(args, message.Id, "reject", cancellationToken).ConfigureAwait(false);
-		LogMessageRejected(message.Id, Source, reason ?? "unspecified");
+		await AcknowledgeClaimedAsync(args, message.DeliveryId, "reject", cancellationToken).ConfigureAwait(false);
+		LogMessageRejected(message.DeliveryId, Source, reason ?? "unspecified");
 	}
 
 	/// <summary>
@@ -344,7 +344,7 @@ internal sealed partial class MqttTransportReceiver : ITransportReceiver
 	/// <b>It therefore does NOT survive a redelivery, and it is not the message's identity unless nothing
 	/// better arrived.</b> MQTT offers no stable per-message identity of its own: the packet identifier is
 	/// session-scoped and reused. What does survive is a user property, which the broker retransmits with the
-	/// message — so <see cref="TransportReceivedMessage.Id"/> is the producer's <c>message-id</c> property
+	/// message — so <see cref="TransportReceivedMessage.DeliveryId"/> is the producer's <c>message-id</c> property
 	/// when present, and this value only when it is absent. The settlement map is keyed on this value in
 	/// both cases.
 	/// </para>
@@ -492,7 +492,7 @@ internal sealed partial class MqttTransportReceiver : ITransportReceiver
 
 		var received = new TransportReceivedMessage
 		{
-			Id = id,
+			DeliveryId = id,
 			MessageId = producerMessageId,
 			Body = args.ApplicationMessage.Payload.ToArray(),
 			ContentType = args.ApplicationMessage.ContentType,

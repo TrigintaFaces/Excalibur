@@ -12,7 +12,12 @@ if (Test-Path $output) { throw 'Routing evidence directory must be new.' }
 $hostPath = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
 $link = [IO.File]::ResolveLinkTarget($hostPath, $true)
 if ($null -ne $link) { $hostPath = $link.FullName }
-$sdkVersion = (Get-Content (Join-Path $repo 'global.json') -Raw | ConvertFrom-Json).sdk.version
+Push-Location $repo
+try { $sdkVersion = & $hostPath --version; $sdkExit = $LASTEXITCODE } finally { Pop-Location }
+if ($sdkExit -ne 0 -or $sdkVersion -isnot [string] -or [string]::IsNullOrWhiteSpace($sdkVersion) -or
+    $sdkVersion.Contains("`n") -or $sdkVersion.Contains("`r")) {
+    throw 'Cannot resolve the SDK selected by global.json for integration-route discovery.'
+}
 $sdk = Join-Path ([IO.Path]::GetDirectoryName($hostPath)) "sdk/$sdkVersion"
 $routeJson = & python (Join-Path $PSScriptRoot 'integration-route-audit.py') --repo $repo
 if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve supported scheduled integration routes.' }

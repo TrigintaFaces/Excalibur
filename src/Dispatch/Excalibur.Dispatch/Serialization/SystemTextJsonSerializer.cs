@@ -8,10 +8,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
-using CloudNative.CloudEvents;
-
-using Excalibur.Dispatch.CloudEvents;
-
 namespace Excalibur.Dispatch.Serialization;
 
 /// <summary>
@@ -80,10 +76,10 @@ public sealed class SystemTextJsonSerializer : ISerializer
     /// <param name="options">The application wire policy with an explicit metadata resolver.</param>
     /// <returns>A codec with a frozen snapshot of the supplied policy and resolver membership.</returns>
     /// <remarks>
-    /// Consumer resolvers precede generated core and CLR CloudEvents metadata fallbacks. All types use
+    /// Consumer resolvers precede the generated core envelope metadata fallback. All types use
     /// the supplied policy, including nested runtime types; context defaults are not separate policies.
-    /// Resolver and converter objects are borrowed. This does not certify their NativeAOT safety or
-    /// encode the standard CloudEvents wire format. Use Create(context) for context-owned metadata.
+    /// Resolver and converter objects are borrowed. This does not certify their NativeAOT safety.
+    /// Use Create(context) for context-owned metadata.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
     /// <exception cref="ArgumentException">No explicit metadata resolver is configured.</exception>
@@ -101,10 +97,12 @@ public sealed class SystemTextJsonSerializer : ISerializer
         var snapshot = new JsonSerializerOptions(options)
         {
             TypeInfoResolver = JsonTypeInfoResolver.Combine(
-                [.. resolvers, CoreMessageJsonContext.Default, CloudEventJsonContext.Default]),
+                [.. resolvers, CoreMessageJsonContext.Default]),
         };
         snapshot.MakeReadOnly();
-        _ = snapshot.GetTypeInfo(typeof(CloudEvent)); // Root metadata presence, not arbitrary SDK graph serialization.
+        // Root metadata presence for the core envelope types only. The CloudEvents encoding, and the
+        // metadata for its own types, live in the Excalibur.Dispatch.CloudEvents package, so a consumer
+        // who never publishes a CloudEvent neither carries it nor pays its first-use build cost.
         _ = snapshot.GetTypeInfo(typeof(Uri));
         _ = snapshot.GetTypeInfo(typeof(Dictionary<string, object>));
         return new SystemTextJsonSerializer(snapshot, context: null);

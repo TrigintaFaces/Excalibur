@@ -305,11 +305,12 @@ public interface IActionHandler<in TAction>
 builder.Services.AddDispatch(dispatch => dispatch.AddHandlersFromAssembly(typeof(Program).Assembly));
 ```
 
-The generators cover the default paths, and the framework publishes and runs under Native AOT: the
-samples under `samples/10-aot` set `PublishAot`. This is not the same as "no runtime reflection". The
-dispatch core keeps a compiled-expression fallback and some assembly-scanning registration paths for
-non-AOT hosts, and analyzer [DISP007](../diagnostics/DISP007.md) warns when a trimmed project uses
-assembly-scanning handler registration.
+Generated and explicit compiled invocation registrations serve managed and Native AOT execution; the
+dispatch invocation path has no expression-compilation fallback. Assembly-scanning registration remains
+available for managed hosts, and analyzer [DISP007](../diagnostics/DISP007.md) warns when a trimmed project
+uses it. Other metadata-dependent paths still require preservation annotations. The projects under
+`samples/10-aot` set `PublishAot`; publish and execute the selected application to verify its dependencies
+and configured paths.
 
 ### Schema Registry Support (3 upvotes)
 

@@ -450,10 +450,13 @@ public sealed partial class PipelineBuilder : IPipelineBuilder
 		// it does not depend on anyone constructing a DispatchPipeline. Assigning the RESULT is what
 		// makes the check inseparable from the value: removing it removes the expression being
 		// assigned, rather than deleting a statement that reviewers may not miss.
-		_resolvedMiddleware = TenantOrderingRule.Verified(resolvedMiddleware);
+		// The strategy is the one the pipeline below is handed, so the population verified here is the
+		// population that executes -- including the per-message-kind filtering it performs.
+		var applicability = _applicabilityStrategy ?? new DefaultMiddlewareApplicabilityStrategy();
+		_resolvedMiddleware = TenantOrderingRule.Verified(resolvedMiddleware, applicability);
 
 		// Create pipeline with resolved middleware
-		return new DispatchPipeline(resolvedMiddleware, _applicabilityStrategy);
+		return new DispatchPipeline(resolvedMiddleware, applicability);
 	}
 
 	private string BuildUnresolvedRequiredMessage(

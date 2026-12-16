@@ -208,18 +208,19 @@ public sealed class DispatchCacheManagerShould : IDisposable
 	}
 
 	[Fact]
-	public void GetStatus_ReflectsIndividualCacheState()
+	public void GetStatus_ReflectsSharedInvocationAuthorityAndIndependentOtherCaches()
 	{
 		try
 		{
-			// Arrange - freeze caches one by one and verify status
+			// Both compatibility surfaces report the same canonical invocation authority.
 			_cacheManager.GetStatus().HandlerInvokerFrozen.ShouldBeFalse();
 
 			HandlerInvoker.FreezeCache();
 			_cacheManager.GetStatus().HandlerInvokerFrozen.ShouldBeTrue();
-			_cacheManager.GetStatus().HandlerRegistryFrozen.ShouldBeFalse();
+			_cacheManager.GetStatus().HandlerRegistryFrozen.ShouldBeTrue();
 
 			HandlerInvokerRegistry.FreezeCache();
+			_cacheManager.GetStatus().HandlerInvokerFrozen.ShouldBeTrue();
 			_cacheManager.GetStatus().HandlerRegistryFrozen.ShouldBeTrue();
 			_cacheManager.GetStatus().HandlerActivatorFrozen.ShouldBeFalse();
 

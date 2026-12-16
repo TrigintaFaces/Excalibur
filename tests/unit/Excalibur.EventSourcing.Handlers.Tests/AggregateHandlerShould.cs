@@ -150,7 +150,7 @@ public sealed class AggregateHandlerShould
 	#region Real test aggregate + message
 
 	/// <summary>A minimal real event-sourced aggregate with a domain method that raises an event.</summary>
-	[MessageName("Widget")]
+	[StreamName("Widget")]
 	internal sealed class Widget : AggregateRoot, IAggregateSnapshotSupport
 	{
 		public Widget()

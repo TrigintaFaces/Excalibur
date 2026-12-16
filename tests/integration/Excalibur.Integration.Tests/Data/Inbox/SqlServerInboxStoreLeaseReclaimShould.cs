@@ -247,6 +247,8 @@ public sealed class SqlServerInboxStoreLeaseReclaimShould : IClassFixture<SqlSer
 				[LastError]        NVARCHAR(MAX)  NULL,
 				[RetryCount]       INT            NOT NULL DEFAULT 0,
 				[LastAttemptAt]    DATETIMEOFFSET NULL,
+				RecoveryDisposition INT NOT NULL DEFAULT 0,
+				[LeaseToken] VARCHAR(32) COLLATE Latin1_General_BIN2 NULL,
 				[NextAttemptAt]    DATETIMEOFFSET NULL,
 				[CorrelationId]    NVARCHAR(255)  NULL,
 				[Source]           NVARCHAR(255)  NULL,

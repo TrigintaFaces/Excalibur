@@ -108,6 +108,16 @@ internal sealed partial class EncryptingOutboxStoreDecorator : IsolatingOutboxSt
 	/// </remarks>
 	protected override object? WrapCapability(Type serviceType)
 	{
+        // Ordinary preparation is mediated rather than withheld. Withholding it did not degrade a feature:
+        // the event-sourced repository stages integration events through this capability on the default
+        // strategy, and its start-up validator reads an unresolved capability as an absent one, so an
+        // encrypted outbox refused host start-up over every store that can prepare.
+        if (serviceType == typeof(IOutboxPreparer))
+        {
+            return Inner.GetService(typeof(IOutboxPreparer)) is IOutboxPreparer ordinary
+                ? new EncryptedOrdinaryPreparation(ordinary, this) : null;
+        }
+
         if (serviceType == typeof(ITransactionalOutboxPreparer))
         {
             return Inner.GetService(typeof(ITransactionalOutboxPreparer)) is ITransactionalOutboxPreparer prepare
@@ -559,10 +569,7 @@ internal sealed partial class EncryptingOutboxStoreDecorator : IsolatingOutboxSt
 		var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(
 			encryptedData,
 			EncryptionJsonContext.Default.EncryptedData);
-		var result = new byte[EncryptedData.MagicBytes.Length + jsonBytes.Length];
-		EncryptedData.MagicBytes.CopyTo(result.AsSpan());
-		jsonBytes.CopyTo(result, EncryptedData.MagicBytes.Length);
-		return result;
+		return EncryptedData.WrapEnvelope(jsonBytes);
 	}
 
 	private static EncryptedData DeserializeEncryptedData(byte[] data)

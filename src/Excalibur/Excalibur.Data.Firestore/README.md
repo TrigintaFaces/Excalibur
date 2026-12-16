@@ -120,25 +120,33 @@ public async Task<CloudBatchResult> ProcessOrderBatchAsync(
 ### Real-time Change Listener
 
 ```csharp
-public async Task SubscribeToChangesAsync(CancellationToken cancellationToken)
+using Excalibur.Data.CloudNative;
+using Excalibur.Dispatch;
+
+public static class OrderChanges
 {
-    var subscription = await _provider.CreateChangeFeedSubscriptionAsync<Order>(
-        "orders",
-        new ChangeFeedOptions
-        {
-            StartPosition = ChangeFeedStartPosition.Now,
-            MaxBatchSize = 100
-        },
-        cancellationToken);
-
-    await subscription.StartAsync(cancellationToken);
-
-    await foreach (var change in subscription.ReadChangesAsync(cancellationToken))
+    public static async Task SubscribeAsync(ICloudNativePersistenceChangeFeed provider, CancellationToken ct)
     {
-        Console.WriteLine($"Change detected: {change.DocumentId}, Type: {change.EventType}");
-        // Process the change
+        var subscription = await provider.CreateChangeFeedSubscriptionAsync<Order>(
+            "orders",
+            new ChangeFeedOptions
+            {
+                Position = ChangeFeedPosition.Now,
+                MaxBatchSize = 100
+            },
+            ct);
+
+        await subscription.StartAsync(ct);
+
+        await foreach (var change in subscription.ReadChangesAsync(ct))
+        {
+            Console.WriteLine($"Change detected: {change.DocumentId}, Type: {change.EventType}");
+            // Process the change
+        }
     }
 }
+
+public sealed record Order(string Id);
 ```
 
 ### Optimistic Concurrency

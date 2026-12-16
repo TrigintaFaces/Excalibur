@@ -59,11 +59,16 @@ public sealed partial class OracleEventStore : IEventStore, IEventStoreErasure, 
         var scope = CurrentTenantScope;
         var captured = events.ToArray();
         var ids = new string[captured.Length];
+        var uniqueIds = captured.Length > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
         for (var i = 0; i < captured.Length; i++)
         {
             ArgumentNullException.ThrowIfNull(captured[i]);
             ids[i] = captured[i].EventId;
             ArgumentException.ThrowIfNullOrWhiteSpace(ids[i]);
+            if (uniqueIds is not null && !uniqueIds.Add(ids[i]))
+            {
+                throw new ArgumentException("An append batch must contain distinct event identifiers.", nameof(events));
+            }
         }
         ArgumentOutOfRangeException.ThrowIfLessThan(expectedVersion, -1);
         _ = checked(expectedVersion + captured.Length);

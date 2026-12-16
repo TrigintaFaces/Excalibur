@@ -64,6 +64,12 @@ public static class ErasureServiceCollectionExtensions
 			.Bind(configuration)
 			.ValidateOnStart();
 
+		// Registered only on this overload, because it is the only one that knows which section was bound.
+		// A renamed key is ignored by the binder rather than reported, so without this a host keeps running
+		// on the default while its configuration says otherwise.
+		services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ErasureOptions>>(
+			new ErasureRenamedConfigurationKeyValidator(configuration)));
+
 		RegisterGdprErasureCore(services);
 
 		return services;

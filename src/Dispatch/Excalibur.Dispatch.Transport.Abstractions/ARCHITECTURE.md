@@ -29,7 +29,8 @@ needlessly or silently serves stale data.
 |---|---|---|
 | Settlement | Normal return means the provider completed the requested operation without an observed failure or refusal; an observed failure, refusal or unsupported disposition throws `TransportSettlementException`. Delivery is at-least-once: handlers must be idempotent. | [Settlement semantics](#settlement-semantics) |
 | Dead-letter outcome | `RejectAsync(requeue: false)` and `MessageAction.Reject` never remove a message that the transport's configured dead-letter destination would have kept. Without a destination, Kafka and Pulsar keep the message (the receiver refuses the reject); SQS and Pub/Sub discard it with a warning; IBM MQ throws. | [The dead-letter outcome](#the-dead-letter-outcome) |
-| Inbound pump | `AddTransportInboundPump` delivers each received message to its handlers at least once and settles it by a fixed mapping; it never acknowledges a message no handler completed, and refuses to start without a dead-letter destination. | [Inbound pump](#inbound-pump) |
+| Inbound pump | `AddTransportInboundPump` settles successful dispatches and confirmed duplicates by acknowledgement, and unhandled messages by dead-letter unless the endpoint explicitly enables `AcknowledgeUnhandledMessages`. It refuses to start without a dead-letter destination. | [Inbound pump](#inbound-pump) |
+| Envelope admission | With the standard outer protected receiver, envelope refusals precede restoration. A finite standard local composition can also prove handler absence before restoration/deserialization; uncertain compositions continue normally. | [Envelope admission and payload restoration](#envelope-admission-and-payload-restoration) |
 | CloudEvents decoding | A received message carrying no `specversion` marker passes through unchanged; one that decodes is attached as a `CloudEvent` (`TryGetCloudEvent`); one that carries the marker and is malformed or declares an unsupported `specversion` is delivered with a decode error (`TryGetCloudEventDecodeError`), never dropped. Binary mode keeps every attribute carried under the binding. | [CloudEvents decoding](#cloudevents-decoding) |
 | Default CloudEvents envelope | With no CloudEvents registration, every message bus except SQS, SNS and EventBridge publishes a complete binary-mode CloudEvent (`specversion`, `id`, `type`, `source`, `time`; `datacontenttype` in the transport's content-type slot) under its binding; the event id is the message id the receiver reads; a protected payload is described as `application/octet-stream`. `PublishCloudEventAttributes = false` opts out. | [CloudEvents encoding](#cloudevents-encoding) |
 | Subscriber reconnection | None unless `UseReconnect(...)` is applied. | [Subscriber reconnection](#subscriber-reconnection) |
@@ -104,6 +105,49 @@ not leaves a dead subscriber. The decision is therefore recorded as undecided ra
 **Amazon SQS** — there is no persistent connection or server-side subscription to lose. Receiving
 is a discrete long-poll request, and the SDK retries each request internally. The decorator has
 nothing to recover, and adding it would place a second retry loop around one that already exists.
+
+## Receive context: what a handler is handed, and which adapter supplies it
+
+A received message is handled in a `MessageContext` the receive path builds. **The guarantee a consumer is
+entitled to is PARITY: moving a handler from one transport to another must not change whether it runs
+tenanted, whether it has an assigned identity, or what it sees as the message type.** Transport choice is a
+deployment decision; a carrier that interprets the envelope differently per family is not an abstraction.
+
+Nine adapters build it through one shared function, which supplies seven terms: the assigned `MessageId`;
+the `CorrelationId` taken from inbound `IDomainEvent.Metadata` and otherwise rooted at the message id; the
+tenant from that same metadata; the ambient tenant of the receiving flow as a fallback that never overwrites
+the metadata value and never fabricates one; the declared message type; the received timestamp; and the
+inbound direction.
+
+**Per member, because reachability is a property of a member and never of a cluster:**
+
+| Adapter | Builds the context how | Terms |
+|---|---|---|
+| AwsSqs, AwsSns, AwsEventBridge, AzureServiceBus, AzureEventHubs, GooglePubSub, Kafka, RabbitMQ, Grpc | the shared `TransportContextFactory.CreateForReceive` | all seven |
+| InMemory | hand-rolled, and **structurally cannot** call the shared function: it lives in a package that function's own package references, so the dependency runs the wrong way | identity, type, timestamp, direction, **and the ambient tenant** — reproduced deliberately, because this is the adapter a consumer uses to verify their own tenant isolation, and a testing double that diverges there makes the consumer's own protective test unable to fail. Still diverging: the metadata tenant term and the inbound correlation chain. |
+| CronTimer | hand-rolled, same structural reason | identity, type, timestamp. **No tenant and no inbound direction, both deliberate**: a trigger is self-generated, so the ambient tenant would be an accident of where the hosted service was started, and the trigger did not arrive from outside the process, so middleware that refuses inbound traffic must not apply to it. |
+
+A dispatcher with no service provider is **refused** on the gRPC path rather than served a context carrying
+one of the seven terms.
+
+### Transport metadata, readable from a handler
+
+`ITransportDeliveryFeature`, read with `context.GetTransportDeliveryFeature()`, reports the transport's name,
+the delivery and message identifiers, and lookups into the broker's own properties and native values — a
+Kafka partition and offset, an Azure Service Bus sequence number, under the constants on
+`TransportOrderingMetadata`. It is a typed feature rather than a context item, so nothing a sender puts on
+the wire can forge it.
+
+**It is set only by the inbound pump**, so a dispatch no transport delivered reads `null` and pays nothing
+for it. `null` does **not** mean the dispatch was in-process: nine adapters hand the pipeline an
+already-deserialized message with no broker metadata to report, and those read `null` too — the local versus
+remote question is answered by the message-direction feature instead.
+
+**No collection is exposed, deliberately.** The provider's property and provider-data maps are the live ones
+it settles the delivery from, so handing them out as read-only dictionaries would let a cast reach the
+settlement token and make every later acknowledgement fail permanently. Reading through the `TryGet`
+accessors costs no copy and makes that unreachable. The feature and everything reachable through it are valid
+for the duration of the dispatch only.
 
 ## Settlement semantics
 
@@ -219,14 +263,14 @@ acknowledgement through any of them removes it.
 
 | | Property, falsifiable | How | Evidence |
 |---|---|---|---|
-| S1 NoLoss | A message the pump acknowledges was completed by a handler, or reported processed by the inbox. A message that fails for good is dead-lettered, never acknowledged. | `Classify` and `SettleAsync`; `StartAsync` refuses a receiver whose `TransportReceiverCapabilities.HasDeadLetterDestination` is false. | `TransportInboundPumpShould` (unknown type, in flight elsewhere, attempt limit, no-dead-letter refusal); `AwsSqsInboundPumpIntegrationShould` on LocalStack, red when the in-flight outcome is acknowledged. Model arms `_TP_LightDup`, `_TP_NoDLQ`. |
+| S1 Settlement policy | Acknowledgement requires a successful dispatch result, an inbox-confirmed completed duplicate, or Unhandled with the endpoint's explicit `AcknowledgeUnhandledMessages` opt-in. An in-flight inbox owner is never a completed duplicate. The opt-in deliberately allows removal without a handler invocation; the earlier unconditional handler-completion claim does not cover that policy. | `Classify`, `Unhandled`, and `SettleAsync`; `StartAsync` refuses a receiver whose `TransportReceiverCapabilities.HasDeadLetterDestination` is false. | `TransportInboundPumpShould`, `EnvelopeAdmissionShould.SettleAProvenUnhandledTypeWithoutOpeningItsUnusableBody`, and `AwsSqsInboundPumpIntegrationShould` on LocalStack. Model arms `_TP_LightDup`, `_TP_NoDLQ` do not model the opt-in. |
 | S2 Fence | Only the inbox lease holder finalises the inbox record. | The inbox (`InboxMiddleware` full mode); the pump does not touch it. | Inbox suites. |
 | S3 Class | At least once. Two executions of one message can overlap when a handler outlives its lock or lease; a crash between handler success and the acknowledgement re-runs the handler. **Handlers must be idempotent.** | | Model arm `TransportInboundPump` (NoLoss holds with overlapping deliveries). |
-| S4 Order | Messages sharing an ordering key (`MessageGroupId`, else `PartitionKey`) are handed to handlers one at a time, in receive order, absent failure. A failure releases the key; no order is promised under failure. A null key means no constraint. | `Admit` / `ReleaseKey`; a run permit is taken only by the head of a key's queue. | `TransportInboundPumpShould.Handle_messages_sharing_an_ordering_key_one_at_a_time...`; model arms `_TP_OrderNoFault` (holds) and `_TP_KeyOrder` (order under failure refuted). |
-| S5 Identity | The inbox key is `TransportReceivedMessage.MessageId`: the producer's id, else a broker id stable across redelivery (Kafka `topic:partition:offset`, SQS message id, Pulsar message id). With none (RabbitMQ without a publisher id) the message is dispatched unkeyed and the pump logs it. A delivery tag is never a key. For an `IDomainEvent` the inbox keys on `EventId`. | `DispatchAsync` sets `MessageContext.MessageId` only from `MessageId`. | `TransportInboundPumpShould.Key_the_message_on_its_redelivery_stable_identity`; `RabbitMqDeliveryIdentityShould`; `KafkaDeliveryIdentityShould`. |
+| S4 Order | Messages sharing an ordering key (`MessageGroupId`, else `PartitionKey`) are handed to handlers one at a time, in receive order, absent failure. At `MaxConcurrentMessages = 1`, all admitted deliveries, including null keys and different keys, enter payload processing and settlement in admitted receive order. Preparation can finish out of order. This orders admitted deliveries, not messages across retries or redelivery. With greater concurrency, a null key has no ordering constraint. | `Admit` / `ReleaseKey` preserve same-key preparation. Single-concurrency admission turns are assigned before workers start and retained through settlement/backoff; processing waits for its turn before taking the run permit. A canceled non-head turn cannot release a successor past the head. | `TransportInboundPumpShould.Handle_messages_sharing_an_ordering_key_one_at_a_time...`, `EnvelopeAdmissionSchedulingShould`, the native `ProbeScheduling` case, and the real Rabbit queue ordering test. Model arms `_TP_OrderNoFault` and `_TP_KeyOrder` cover the shared-key model only; they do not model unkeyed preparation or single-concurrency admission turns. |
+| S5 Identity | The inbox key is `TransportReceivedMessage.MessageId`: the producer's id, else a broker id stable across redelivery (Kafka `topic:partition:offset`, SQS message id, Pulsar message id, the gRPC wire id, the IBM MQ MQMD MsgId). With none (RabbitMQ without a publisher id) the message is dispatched unkeyed and the pump logs it. A delivery tag is never a key, and neither is the sibling `DeliveryId` — that member names one delivery, is not stable across redeliveries, and is not injective across concurrent receivers. **A broker-derived id is stable only within one topic incarnation on one cluster**: a topic deleted and re-created under the same name restarts its offsets, and a copy of a topic on another cluster does not preserve them, so deduplicating across either boundary needs a producer-supplied id. For an `IDomainEvent` the inbox keys on `EventId`. | `DispatchAsync` sets `MessageContext.MessageId` only from `MessageId`. | `TransportInboundPumpShould.Key_the_message_on_its_redelivery_stable_identity`; `RabbitMqDeliveryIdentityShould`; `KafkaDeliveryIdentityShould`; `EveryReceiverReportsAMessageIdentityTests` holds every shipped receiver to deciding the value rather than defaulting it to null; `ReceivedMessageIdIsNotAPartitionKeyTests` forbids a non-injective value in any of the three identifier members. |
 | S6 Type | The CLR type comes from the CloudEvents `type` or the `message-type` header through `MessageTypeRegistry`, which the source generator populates; an unknown name is dead-lettered. No reflection over assemblies. | `DispatchAsync`. | `TransportInboundPumpShould.Dead_letter_a_message_whose_type_is_unknown...`. |
 | S7 Tenant | `Single`: no tenant from the message. `PerEndpoint`: the configured tenant; a message naming another is dead-lettered. `FromMessage`: the CloudEvents `tenantid` extension or the `tenant-id` property; none, or two that disagree, is dead-lettered. The tenant is set on each message's own context. | `TryResolveTenant`. | `TransportInboundPumpShould.Dead_letter_a_message_with_no_tenant...` (with its liveness arm). |
-| S8 Bound | At most `MaxConcurrentMessages` handlers run at once, and at most twice that many messages are received and not yet settled; the receiver is asked only for as many as there is room for, so a slow handler slows the pull instead of growing a queue in memory. A requeue waiting out its backoff still counts as unsettled. Every message past either bound is still received and handled once there is room. | `_runPermits` and `_bufferSlots` in `TransportInboundPump`: `ExecuteAsync` takes a buffer slot per message it asks for, `RunAsync` takes a run permit and returns both. | `TransportInboundPumpShould.Never_run_more_handlers_at_once_than_the_concurrency_limit...` and `...Never_hold_more_unsettled_messages_than_twice_the_concurrency_limit...`, each at a limit of one and above, each with its liveness half. Mutants: drop the run permit, and the first goes RED; ask for a full buffer without taking slots, and the second goes RED. Not in the model. |
+| S8 Bound | At most `MaxConcurrentMessages` handlers run at once, and at most twice that many messages are received and not yet settled; the receiver is asked only for as many as there is room for, so a slow handler slows the pull instead of growing a queue in memory. A requeue waiting out its backoff still counts as unsettled. Every message past either bound is still received and handled once there is room. | `ExecuteAsync` takes buffer slots. `TransportProcessingSession` owns the run permit from processing or early-outcome settlement through settlement/backoff; `RunAsync` returns the buffer slot and ordering key. Preparation is bounded by the buffer. | `TransportInboundPumpShould.Never_run_more_handlers_at_once_than_the_concurrency_limit...` and `...Never_hold_more_unsettled_messages_than_twice_the_concurrency_limit...`, each at a limit of one and above, each with its liveness half; `EnvelopeAdmissionSchedulingShould` binds preparation, fallback protection, settlement and key-tail drain. The original run/buffer mutants remain recorded; these bounds are not in the model. |
 
 **Settlement.** Success, or `SuppressedAsDuplicate`, acknowledges. `InFlightElsewhere` requeues after the
 backoff and never acknowledges. An unknown type, an undecodable payload or CloudEvent, a tenant refusal, or a
@@ -247,8 +291,85 @@ and `Acknowledge_a_received_event_with_no_handler_when_the_endpoint_declares_it_
 fail when the bus reports the no-handler publish as success. A received command with no handler is settled
 the same way, on its first delivery, on the default host and through middleware
 (`Dead_letter_a_received_command_that_no_handler_is_registered_for_on_its_first_delivery`; it was requeued
-until `MaxDeliveryAttempts` before). A document with no handler raises the same exception and takes the same
-branch; **that is not exercised by a test.**
+until `MaxDeliveryAttempts` before). A document with no handler takes the same settlement policy; the finite
+early-admission action/event/document cases are exercised by
+`EnvelopeAdmissionShould.SettleAProvenUnhandledTypeWithoutOpeningItsUnusableBody`.
+
+### Envelope admission and payload restoration
+
+When the actual outer keyed receiver is the sealed `PayloadRestoringTransportReceiver`, the pump obtains
+its messages without running that wrapper's restoration loop. CloudEvent decode errors, unknown types,
+and endpoint tenant refusals are classified before restoration or dispatch-scope creation. Structured
+CloudEvents still require envelope parsing; this is not a guarantee of zero reads of broker bytes.
+
+For a valid envelope, the processor creates one async scope and resolves its actual selected
+`IDispatcher` once, before restoring/deserializing the body. A finite proof of handler absence is
+available only when all of these hold:
+
+- The selected dispatcher and registry are the standard concrete implementations, with direct local
+  dispatch, no router, and no operative or custom middleware.
+- The final handler's cached local bus is the same `LocalMessageBus` used by the dispatcher; local
+  retries are disabled, with no upcasting or dispatch behaviors.
+- The declared type is sealed or a value type and implements exactly one supported Action/Event/
+  Document kind. Interface, abstract, nonsealed, and overlapping kinds continue.
+- The live registry has no exact action/document key, or no assignable event key. Base/interface event
+  handlers count. Missing invocation metadata for a registered handler is not absence.
+
+The proof assumes `IPayloadSerializer` returns an object assignable to its requested type. Required
+handlers must be registered **before admission**: the decision observes the live registry at admission
+time. Event queries use a registry-owned map: the first query scans applicable keys under the registration
+lock; later queries read a cell that registration promotes before publishing a matching key. A later
+completed registration is observed on a causally subsequent admission; concurrent additions may fall on
+either side. Actions and documents retain exact-key lookup. Side effects of skipped deserialization, converters, or
+message constructors, including registering handlers, are outside this guarantee.
+
+An uncertain composition continues through the normal payload/pipeline path. In particular, inbox and
+routing compositions get the earlier envelope validation but no handler-absence shortcut. There is no
+early inbox lookup, claim, terminal mark, or envelope-id deduplication. A domain event's `EventId` may
+differ from its transport identity, and completed/in-flight inbox outcomes keep their existing mapping.
+
+Proven absence uses the existing Unhandled policy after a cancellation check. With the acknowledgement
+opt-in, an unused malformed or unreadable body can be acknowledged without validation; otherwise it is
+dead-lettered for absence. This deliberate precedence change does not authenticate skipped bytes.
+DI initialization may construct handlers/middleware or run factories before body validation. Only the
+metadata query avoids activation and slot compilation. Resolution and scope-disposal failures take the
+outer retry path, including `HandlerNotRegisteredException`; disposal finishes before settlement.
+
+Continuing messages use the **same receiver's** `RestoreDeferredAsync` before payload extraction. It
+retains original `Body`, same-object CloudEvent `Data`, restored/failed provider markers, failure logging,
+protector resolution, and the original `tenant-id` property argument. The marker prevents a second
+decryption. Public direct receive still restores; an opaque outer decorator remains opaque and may
+already restore before processor admission. Serverless retains its processor-owned restoration.
+
+Only deferred restoration is serialized by a private gate per wrapper. Waiting/restoration now fall
+under the message's processing timeout and delivery-lost cancellation. A canceled waiter neither
+mutates the message nor releases an unacquired gate; handlers and settlement run outside it. Stop and
+drain before disposing the wrapper. Multiple wrappers sharing a protector retain their composition's
+concurrency responsibility. The old restore-entire-batch-before-any-handler schedule is not preserved.
+
+Preparation of key heads can overlap an earlier delivery's handler, bounded by the existing buffer of
+twice `MaxConcurrentMessages`; scope/dispatcher construction can overlap at that bound too. The run
+permit is acquired after standard-wrapper restoration, before payload extraction, fallback protection,
+deserialization and dispatch. These operations and settlement/backoff remain bounded by
+`MaxConcurrentMessages`. Preparation and processing share one cooperative timeout budget; waiting for
+the run permit excludes queue time and resumes only the remainder, with shutdown/loss linkage kept live.
+Early outcomes also acquire a settlement permit, then recheck delivery loss. Known restoration failures
+retain their classification through a subsequent shutdown. Ordering keys stay held through settlement.
+Successful shutdown drains newly started same-key successors as well as the original task snapshot.
+At a concurrency limit of one, a later prepared delivery waits before payload extraction and before
+settlement, including an early admission refusal. The wait excludes queue time from the processing
+budget and retains shutdown/delivery-loss cancellation for dispatch. A known settlement outcome still
+waits for its ordered turn during shutdown. A lost delivery retires its admission and frees its buffer
+slot promptly without allowing a later delivery to pass an earlier live admission. Thus preparation
+can overlap while processing and settlement remain ordered; restoration itself is not promised in
+receive order. The existing TLA model does not represent these preparation or buffer transitions.
+
+Evidence: `EnvelopeAdmissionShould` and `EnvelopeAdmissionGuardsShould` bind refusal, continuing
+composition, polymorphism, registration, scope/error/cancellation, and representation controls;
+`tests/harnesses/EnvelopeAdmissionAotProbe` executes the real pump with generated handlers in NativeAOT.
+The [native probe documentation](../../../tests/harnesses/EnvelopeAdmissionAotProbe/README.md)
+describes its controls and measurement limits. The
+controlled benchmark shows mixed costs; this is not a universal throughput or cold-start improvement.
 
 **A message that arrives at an older version.** When the host registers message upcasting, a received event
 or action at an older version is handed to the current version's handler. The upcast happens where the
@@ -283,7 +404,8 @@ partition tenure ends). A lost delivery is not settled; a shutdown requeues unfi
 `AddTransportInboundDispatcher(name, configure)` registers, keyed by `name`, an
 `ITransportInboundDispatcher` (`Pump/TransportInboundDispatcher.cs`) for messages a serverless trigger has
 already received. It runs each message through the same steps as the pump (`Pump/TransportMessageProcessor.cs`,
-shared by both: type, tenant, payload restore, deserialize, dispatch in its own scope, classify) and returns
+shared by both: type, tenant, one scoped dispatcher resolution, finite admission, continuing payload
+restore/deserialization, dispatch in that same scope, classify) and returns
 one `MessageAction` per message, in batch order, for the trigger to apply.
 
 | | Property, falsifiable | How | Evidence |
@@ -394,6 +516,17 @@ envelope-to-CloudEvent mapping through that transport's adapter.
   hard-coded one.
 - `ReconnectingTransportSubscriberShould` — the decorator's own behaviour: retry pacing, zero,
   negative and unbounded delays, and cancellation.
+- `GrpcReceiveContextParityShould`, `InMemoryReceiveContextParityShould` — a command received over each
+  adapter carries the ambient tenant of the receiving flow, and a host that established none does not have
+  one fabricated for it. The second arm is the one that catches a fix which stamps a constant.
+- `TransportDeliveryFeatureShould` — on the real inbound pump, a handler reads the transport name, both
+  identifiers, the broker's properties and its native values; an absent key returns false rather than
+  throwing; a null message identity reaches the handler as null rather than being substituted by the
+  delivery identifier; and a dispatch no transport delivered reads no feature at all.
+- `EveryReceiverReportsAMessageIdentityTests` — every shipped receiver and subscriber decides the message
+  identity instead of letting it default to null, which under this contract would assert that no identity
+  survives redelivery and stop deduplication silently. Its stated limit: it proves a provider decided, not
+  that it decided correctly.
 
 ## Known gaps
 
@@ -401,6 +534,14 @@ envelope-to-CloudEvent mapping through that transport's adapter.
 
 - For a transport without a reliable broker count the durable count is only as durable as the registered
   inbox store; the in-memory store loses it on restart.
+- **A message with no redelivery-stable identity is retried without bound.** The pump's attempt counter
+  falls back to the per-delivery identifier when `MessageId` is null, so a redelivery presents a new key, the
+  count restarts at one, and no terminal attempt limit is ever reached. It is reachable where the broker
+  reports no delivery count, no durable attempt store is registered, and the message carries no producer id —
+  a RabbitMQ message published without one, for instance. Nothing better is available in the pump: with no
+  identity that survives redelivery there is no basis in this process for counting attempts, which is the
+  same conclusion the delivery-count contract reaches. Such a message needs either a producer-supplied id or
+  a durable attempt count the consumer keeps.
 - MQTT and gRPC report no dead-letter destination, so the pump refuses to start over them. RabbitMQ reports
   one only when `RabbitMqOptions.DeadLetter` names an exchange.
 - The push `KafkaTransportSubscriber` awaits each handler before polling, so a rebalance cannot be observed,
@@ -556,8 +697,11 @@ A host that polls on one thread and settles from many is the composition this ga
 
 - On MQTT and gRPC, call `UseReconnect(...)` when building the subscriber, or accept that a dropped
   subscription is permanent for the life of the process.
-- On the five transports marked **no**, do not call it — their clients already recover, and a second
-  retry loop multiplies the reconnect rate rather than adding safety.
+- On the six transports marked **no**, do not call it. On the five of those with a persistent
+  subscription — RabbitMQ, Azure Service Bus, Google Pub/Sub, Kafka, Pulsar — their clients already
+  recover, and a second retry loop multiplies the reconnect rate rather than adding safety. On SQS
+  there is nothing to resume: it polls over HTTP and holds no subscription, which is why its
+  connection and subscription columns read *not applicable*.
 - The decorator retries the *subscribe* call. It makes no claim about messages in flight when the
   connection dropped, so handlers must remain idempotent regardless of which column applies.
 - On Kafka, prefer settling on the flow that polls, or bound your in-flight unsettled deliveries.

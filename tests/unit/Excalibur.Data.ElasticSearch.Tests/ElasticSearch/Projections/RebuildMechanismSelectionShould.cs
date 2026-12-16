@@ -415,9 +415,12 @@ public sealed class RebuildMechanismSelectionShould
 			.ConfigureAwait(true);
 
 		result.Started.ShouldBeTrue();
+		// The listener records the path before awaiting the request body. Seeing
+		// _reindex alone does not mean the fixture has copied the document yet.
 		await cluster.WaitForAsync(
-				() => cluster.Paths.Any(path => path.Contains("_reindex", StringComparison.Ordinal)),
-				"the copy never issued a reindex")
+				() => !cluster.Destination.IsEmpty
+					&& cluster.Paths.Any(path => path.Contains("_reindex", StringComparison.Ordinal)),
+				"the reindex request did not populate the destination")
 			.ConfigureAwait(true);
 
 		cluster.Destination.ShouldNotBeEmpty();
@@ -489,7 +492,7 @@ public sealed class RebuildMechanismSelectionShould
 		}
 
 		var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
-		_ = services.AddElasticsearchIndexManagement(configuration);
+		_ = services.AddElasticsearchIndexManagement();
 		_ = services.AddElasticSearchProjectionManagement(configuration);
 
 		using var provider = services.BuildServiceProvider();

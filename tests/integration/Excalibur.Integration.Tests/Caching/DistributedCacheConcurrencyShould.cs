@@ -130,10 +130,10 @@ public sealed class DistributedCacheConcurrencyShould : IntegrationTestBase
 		_ = services.AddSingleton<DispatchJsonSerializer>();
 		// Register the test handler explicitly
 		_ = services.AddTransient<IActionHandler<ConcurrencyTestQuery, ConcurrencyTestResult>, ConcurrencyTestQueryHandler>();
+		_ = services.AddTransient<IActionHandler<ConcurrencyInvalidateCacheCommand>, ConcurrencyInvalidateCacheCommandHandler>();
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(DistributedCacheConcurrencyShould).Assembly);
 			_ = dispatch.UseResilience()
 				.UseCaching()
 				.WithCachingOptions(o =>
@@ -173,7 +173,11 @@ public sealed class DistributedCacheConcurrencyShould : IntegrationTestBase
 			.Select(_ => dispatcher.DispatchAsync(
 				invalidate,
 				new MessageContext(new TestDispatchAction(), provider), cancellationToken: default).AsTask());
-		_ = await Task.WhenAll(invalidationTasks);
+		var invalidationResults = await Task.WhenAll(invalidationTasks);
+		foreach (var result in invalidationResults)
+		{
+			result.Succeeded.ShouldBeTrue();
+		}
 
 		// Invalidation should force at least one recomputation once we dispatch again.
 		var recomputedResult = await DispatchUntilCallCountIncreasesAsync(

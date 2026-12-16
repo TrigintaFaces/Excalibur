@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project
 // SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0
 
+using Excalibur.Dispatch.Tests.Helpers;
+
 using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Features;
 using Excalibur.Dispatch.Configuration;
@@ -23,6 +25,14 @@ namespace Excalibur.Dispatch.Tests.Delivery;
 [Trait(TraitNames.Component, TestComponents.Core)]
 public sealed class MessageBusResultShould
 {
+	public MessageBusResultShould() =>
+		// These arms construct FinalDispatchHandler by hand, so no generated registration has run for
+		// Lookup's result type. A remote bus resolves the result contract BEFORE it publishes — failing on a
+		// missing contract before the send rather than after it — so without this the action is never
+		// published and the arm sees a configuration error instead of the bus's own outcome. A host gets
+		// this registration from the generated registry; DispatcherShould registers it the same way.
+		ResultFactoryRegistry.RegisterFactory<int>();
+
 	internal sealed class Lookup : IDispatchAction<int>;
 
 	internal sealed class Notice : IDispatchEvent;
@@ -76,6 +86,7 @@ public sealed class MessageBusResultShould
 		_ = services.AddLogging();
 		_ = services.AddMessageBus("remote", isRemote: true, _ => new ReplyingBus(reply));
 		_ = services.AddDispatch();
+		HandlerCompositionIsolation.RetainHandlerContracts(services);
 		await using var provider = services.BuildServiceProvider();
 
 		var handler = new FinalDispatchHandler(

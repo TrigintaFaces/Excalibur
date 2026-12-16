@@ -103,14 +103,22 @@ public sealed class BannedDependenciesTests
                 p.EndsWith(Path.Combine("src", "Dispatch", "Excalibur.Dispatch.Patterns", "Excalibur.Dispatch.Patterns.csproj"), StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
-        // NOTE: CloudNative.CloudEvents.SystemTextJson is NOT banned in Core. CloudEvents is a
-        // first-class core *messaging* feature (CloudEventMiddleware, CloudEventsPipelineExtensions,
-        // CloudEventJsonContext (AOT source-gen), CloudEventOptions, ... in src/Dispatch/Excalibur.Dispatch/
-        // CloudEvents/) — a CNCF messaging wire-format that is squarely Dispatch's domain (HOW events
-        // flow), AOT-handled, and consistent with ADR-295 (JSON-first; STJ is the core default). It is
-        // NOT a provider SDK and NOT an opt-in payload serializer. The pre-ADR-295 ban was stale.
+        // CloudEvents IS banned in Core, and the enforcing arms are in
+        // DispatchCoreDoesNotDependOnCloudEventsSdkTests, which is unconditional. The entries below are
+        // the report-only echo of the same rule; this test gates nothing by default.
+        //
+        // (Superseded note, quoted so a reader who absorbed it recognises it: "CloudNative.CloudEvents
+        // .SystemTextJson is NOT banned in Core. CloudEvents is a first-class core *messaging* feature
+        // ... It is NOT a provider SDK." The premise that CloudEvents is first-class still holds; the
+        // conclusion that it therefore belongs in the core ASSEMBLY does not. The core serializer's
+        // default resolver chain rooted the SDK's source-generated metadata unconditionally, so a
+        // mediator-only consumer carried the SDK and could not trim it. The encoding now ships as
+        // Excalibur.Dispatch.CloudEvents, which the transports offering UseCloudEvents() depend on.)
         var banned = new[]
         {
+            """
+            PackageReference Include="CloudNative.CloudEvents"
+            """,
             """
             FrameworkReference Include="Microsoft.AspNetCore.App"
             """,

@@ -40,6 +40,21 @@ public interface IDataOrchestrationManager
 	/// </remarks>
 	Task<Guid> AddDataTaskForRecordTypeAsync(string recordType, CancellationToken cancellationToken);
 
+    /// <summary>Enqueues missing-only backfill with a window that survives retries and configuration changes.</summary>
+    /// <param name="recordType">The registered processor name.</param>
+    /// <param name="window">The immutable window returned by the CDC cutover coordinator.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A stable task identifier for this operation and exact record type.</returns>
+    /// <remarks>
+    /// Repeated enqueue preserves an existing task's progress. A completed task is deleted, so later
+    /// enqueue may safely replay the backfill. Changed bounds for an existing queued task are refused.
+    /// Reuse the durable CDC coordinator's window for operation-wide immutability after task completion.
+    /// Existing custom orchestration implementations must explicitly support backfill.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">This orchestration implementation does not support backfill.</exception>
+    Task<Guid> AddDataTaskForRecordTypeAsync(string recordType, BackfillWindow window, CancellationToken cancellationToken)
+        => throw new NotSupportedException("This orchestration implementation does not support durable backfill windows.");
+
 	/// <summary>
 	/// Processes pending data tasks, continuing independent tasks after individual failures.
 	/// Successful tasks may complete before the operation reports a failure.

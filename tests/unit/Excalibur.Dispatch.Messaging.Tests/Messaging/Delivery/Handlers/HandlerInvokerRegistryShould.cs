@@ -12,7 +12,7 @@ namespace Excalibur.Dispatch.Tests.Messaging.Delivery.Handlers;
 /// Collection definition for tests that share the static HandlerInvokerRegistry cache.
 /// Using a collection ensures these tests run sequentially to avoid cache interference.
 /// </summary>
-[CollectionDefinition("HandlerInvokerRegistry")]
+[CollectionDefinition("HandlerInvokerRegistry", DisableParallelization = true)]
 public sealed class HandlerInvokerRegistryCollection;
 
 /// <summary>
@@ -20,19 +20,27 @@ public sealed class HandlerInvokerRegistryCollection;
 /// Sprint 451 - S451.5: Tests for PERF-4 ContinueWith elimination.
 /// </summary>
 /// <remarks>
-/// These tests verify the async/await pattern used in CreateInvoker
-/// instead of the previous ContinueWith approach, which eliminates
-/// closure allocations when invoking handlers via reflection.
+/// These tests verify explicit registration, lookup, and asynchronous compiled adapter behavior.
 /// </remarks>
 [Collection("HandlerInvokerRegistry")]
 [Trait(TraitNames.Category, TestCategories.Unit)]
 [Trait("Component", "Performance")]
+[Trait("Pattern", "Handler")]
 public sealed class HandlerInvokerRegistryShould : IDisposable
 {
 	public HandlerInvokerRegistryShould()
 	{
 		// Clear static cache before each test to ensure isolation from other test classes
 		HandlerInvokerRegistry.ClearCache();
+		HandlerInvokerRegistry.RegisterInvoker<CompiledVoidHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<CompiledResultHandler, TestMessage, string>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<CompiledIntResultHandler, TestMessage, int>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<CancellationAwareHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<CachedHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<ThreadSafeHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<ThrowingHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<DelayedHandler, TestMessage>(static (h, m, _, ct) => h.HandleAsync(m, ct));
+		HandlerInvokerRegistry.RegisterInvoker<DelayedResultHandler, TestMessage, string>(static (h, m, _, ct) => h.HandleAsync(m, ct));
 	}
 
 	public void Dispose()
@@ -106,27 +114,27 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 
 	#endregion
 
-	#region Dynamic Invoker Creation Tests
+	#region Compiled Invoker Creation Tests
 
 	[Fact]
-	public void GetInvoker_WithUnregisteredHandler_CreatesInvokerDynamically()
+	public void GetInvoker_WithCompiledRegistration_ReturnsInvoker()
 	{
-		// Arrange - Use a unique handler type that hasn't been registered
+		// Arrange - The constructor registers this closed adapter.
 
 		// Act
-		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(DynamicVoidHandler));
+		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(CompiledVoidHandler));
 
 		// Assert
 		_ = invoker.ShouldNotBeNull();
 	}
 
 	[Fact]
-	public async Task DynamicInvoker_WithVoidHandler_ExecutesHandler()
+	public async Task CompiledInvoker_WithVoidHandler_ExecutesHandler()
 	{
 		// Arrange
-		var handler = new DynamicVoidHandler();
+		var handler = new CompiledVoidHandler();
 		var message = new TestMessage();
-		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(DynamicVoidHandler));
+		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(CompiledVoidHandler));
 
 		// Act
 		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
@@ -137,12 +145,12 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	}
 
 	[Fact]
-	public async Task DynamicInvoker_WithResultHandler_ReturnsResult()
+	public async Task CompiledInvoker_WithResultHandler_ReturnsResult()
 	{
 		// Arrange
-		var handler = new DynamicResultHandler { ResultToReturn = "dynamic-result" };
+		var handler = new CompiledResultHandler { ResultToReturn = "dynamic-result" };
 		var message = new TestMessage();
-		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(DynamicResultHandler));
+		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(CompiledResultHandler));
 
 		// Act
 		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
@@ -152,12 +160,12 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	}
 
 	[Fact]
-	public async Task DynamicInvoker_WithIntResultHandler_ReturnsIntResult()
+	public async Task CompiledInvoker_WithIntResultHandler_ReturnsIntResult()
 	{
 		// Arrange
-		var handler = new DynamicIntResultHandler { ResultToReturn = 42 };
+		var handler = new CompiledIntResultHandler { ResultToReturn = 42 };
 		var message = new TestMessage();
-		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(DynamicIntResultHandler));
+		var invoker = HandlerInvokerRegistry.GetInvoker(typeof(CompiledIntResultHandler));
 
 		// Act
 		var result = await invoker(handler, message, new Excalibur.Dispatch.Messaging.MessageContext(), CancellationToken.None);
@@ -167,7 +175,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	}
 
 	[Fact]
-	public async Task DynamicInvoker_PropagatesCancellation()
+	public async Task CompiledInvoker_PropagatesCancellation()
 	{
 		// Arrange
 		var handler = new CancellationAwareHandler();
@@ -236,7 +244,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	#region Exception Handling Tests
 
 	[Fact]
-	public async Task DynamicInvoker_PropagatesExceptionFromHandler()
+	public async Task CompiledInvoker_PropagatesExceptionFromHandler()
 	{
 		// Arrange
 		var handler = new ThrowingHandler { ExceptionToThrow = new InvalidOperationException("Handler error") };
@@ -258,7 +266,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		var ex = Should.Throw<InvalidOperationException>(() =>
 			HandlerInvokerRegistry.GetInvoker(typeof(InvalidHandler)));
 
-		ex.Message.ShouldContain("HandleAsync");
+		ex.Message.ShouldContain("No compiled invoker registered");
 	}
 
 	[Fact]
@@ -268,7 +276,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		var ex = Should.Throw<InvalidOperationException>(() =>
 			HandlerInvokerRegistry.GetInvoker(typeof(WrongParameterCountHandler)));
 
-		ex.Message.ShouldContain("must take (message, IMessageContext, CancellationToken) or (message, CancellationToken)");
+		ex.Message.ShouldContain("RegisterInvoker");
 	}
 
 	#endregion
@@ -276,7 +284,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	#region Async/Await Pattern Verification Tests
 
 	[Fact]
-	public async Task DynamicInvoker_UsesAsyncAwait_NotContinueWith()
+	public async Task CompiledInvoker_UsesAsyncAwait_NotContinueWith()
 	{
 		// Arrange - This test verifies the behavior that async/await provides
 		// by checking that the invoker properly awaits the handler
@@ -295,7 +303,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 	}
 
 	[Fact]
-	public async Task DynamicInvoker_WithDelayedResultHandler_AwaitsProperly()
+	public async Task CompiledInvoker_WithDelayedResultHandler_AwaitsProperly()
 	{
 		// Arrange
 		var handler = new DelayedResultHandler { DelayMs = 50, ResultToReturn = "delayed-result" };
@@ -349,7 +357,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		}
 	}
 
-	private sealed class DynamicVoidHandler
+	private sealed class CompiledVoidHandler
 	{
 		public bool WasInvoked { get; private set; }
 
@@ -360,7 +368,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		}
 	}
 
-	private sealed class DynamicResultHandler
+	private sealed class CompiledResultHandler
 	{
 		public string ResultToReturn { get; set; } = string.Empty;
 
@@ -370,7 +378,7 @@ public sealed class HandlerInvokerRegistryShould : IDisposable
 		}
 	}
 
-	private sealed class DynamicIntResultHandler
+	private sealed class CompiledIntResultHandler
 	{
 		public int ResultToReturn { get; set; }
 

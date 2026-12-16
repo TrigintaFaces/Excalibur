@@ -222,7 +222,7 @@ public sealed class ReceivedMessageBuilder
 	{
 		return new TransportReceivedMessage
 		{
-			Id = _id ?? Guid.NewGuid().ToString(),
+			DeliveryId = _id ?? Guid.NewGuid().ToString(),
 			Body = _body ?? ReadOnlyMemory<byte>.Empty,
 			ContentType = _contentType,
 			MessageType = _messageType,
@@ -249,7 +249,7 @@ public sealed class ReceivedMessageBuilder
 	{
 		return [.. Enumerable.Range(0, count).Select(_ => new TransportReceivedMessage
 		{
-			Id = Guid.NewGuid().ToString(),
+			DeliveryId = Guid.NewGuid().ToString(),
 			Body = _body ?? ReadOnlyMemory<byte>.Empty,
 			ContentType = _contentType,
 			MessageType = _messageType,

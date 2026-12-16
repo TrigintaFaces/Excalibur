@@ -45,9 +45,9 @@ CREATE TABLE IF NOT EXISTS "compliance"."erasure_requests" (
     request_id              UUID           NOT NULL PRIMARY KEY,
     data_subject_id_hash    VARCHAR(128)   NOT NULL,
     id_type                 INT            NOT NULL,
-    -- TOTAL, not nullable: an untenanted request holds the reserved sentinel rather than the
-    -- absence of a value, so there is exactly one way to say "no tenant".
-    tenant_id               VARCHAR(64)   COLLATE "C" NOT NULL DEFAULT '__untenanted__',
+    -- The encryption-key owner must be recorded explicitly. An intentional untenanted sentinel
+    -- is valid, but an omitted owner must not silently become that sentinel.
+    tenant_id               VARCHAR(64)   COLLATE "C" NOT NULL,
     -- NO DEFAULT, deliberately. tenant_id above is the OWNER the data was encrypted under; this is the
     -- PARTITION a retention declaration names, and the two differ in a single-tenant deployment. There
     -- is no value safe to guess: guessing untenanted makes a multi-tenant row inherit another

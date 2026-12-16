@@ -84,7 +84,7 @@ var logger = host.Services.GetRequiredService<ILogger<Program>>();
 // 2. Initialize the provider (connects to emulator or GCP)
 // ---------------------------------------------------------------------------
 logger.LogInformation("Initializing Firestore provider...");
-await provider.InitializeAsync(null!, CancellationToken.None);
+await provider.InitializeAsync(CancellationToken.None);
 logger.LogInformation("Firestore provider initialized.");
 
 // ---------------------------------------------------------------------------

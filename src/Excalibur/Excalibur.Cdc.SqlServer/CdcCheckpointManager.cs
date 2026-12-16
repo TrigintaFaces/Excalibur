@@ -24,6 +24,8 @@ internal sealed partial class CdcCheckpointManager : ICdcFetchProgress
 	private readonly ICdcRepository _cdcRepository;
 	private readonly ISqlServerCdcStateStore _stateStore;
 	private readonly ILogger _logger;
+    private readonly SqlServerCdcCutover? _cutover;
+    private readonly string? _checkpointIdentifier;
     private readonly IDataAccessPolicyFactory? _policyFactory;
 
 	// The leadership tenure's fencing token PINNED for the current batch (set once at the batch-start gate via
@@ -49,6 +51,9 @@ internal sealed partial class CdcCheckpointManager : ICdcFetchProgress
 		_cdcRepository = cdcRepository;
 		_stateStore = stateStore;
 		_logger = logger;
+        _cutover = (dbConfig as ISqlServerCdcCutoverOptions)?.GetCutover();
+        _cutover?.Validate(dbConfig);
+        _checkpointIdentifier = _cutover?.CheckpointIdentifier;
         _policyFactory = policyFactory;
 	}
 
@@ -148,13 +153,17 @@ internal sealed partial class CdcCheckpointManager : ICdcFetchProgress
 		}
 
 		var processingStates = await _stateStore.GetLastProcessedPositionAsync(
-			_dbConfig.DatabaseConnectionIdentifier,
+			_checkpointIdentifier ?? _dbConfig.DatabaseConnectionIdentifier,
 			_dbConfig.DatabaseName,
 			cancellationToken).ConfigureAwait(false);
 		var states = processingStates.ToList();
         var policy = _policyFactory?.GetComprehensivePolicy() ?? Policy.NoOpAsync();
         var maxLsn = await policy.ExecuteAsync(_cdcRepository.GetMaxPositionAsync, cancellationToken).ConfigureAwait(false);
         HasReadableWindow = !IsEmptyLsn(maxLsn);
+        if (_cutover is not null && !HasReadableWindow)
+        {
+            throw new InvalidOperationException("The coordinated CDC operation has no readable source history. Its checkpoint has not been reset.");
+        }
         foreach (var captureInstance in _dbConfig.CaptureInstances)
         {
             var minimum = await policy.ExecuteAsync(ct => _cdcRepository.GetMinPositionAsync(captureInstance, ct), cancellationToken).ConfigureAwait(false);
@@ -169,7 +178,8 @@ internal sealed partial class CdcCheckpointManager : ICdcFetchProgress
                 continue;
             }
             var state = states.FirstOrDefault(x => x.TableName.Equals(captureInstance, StringComparison.OrdinalIgnoreCase));
-            var startLsn = state is null || IsEmptyLsn(state.LastProcessedLsn) ? minimum : state.LastProcessedLsn;
+            var startLsn = state is null || IsEmptyLsn(state.LastProcessedLsn)
+                ? _cutover?.InitialPosition ?? minimum : state.LastProcessedLsn;
             var seqVal = state is null || IsEmptyLsn(state.LastProcessedLsn) ? null : state.LastProcessedSequenceValue;
             if (startLsn.CompareLsn(maxLsn) > 0 || startLsn.CompareLsn(minimum) < 0)
             {
@@ -185,7 +195,8 @@ internal sealed partial class CdcCheckpointManager : ICdcFetchProgress
         CancellationToken cancellationToken)
     {
         var options = _dbConfig.RecoveryOptions;
-        var strategy = options?.RecoveryStrategy ?? StalePositionRecoveryStrategy.Throw;
+        var strategy = _cutover is not null ? StalePositionRecoveryStrategy.Throw
+            : options?.RecoveryStrategy ?? StalePositionRecoveryStrategy.Throw;
         var replacement = strategy == StalePositionRecoveryStrategy.FallbackToLatest ? maximum : minimum;
         var args = new CdcPositionResetEventArgs
         {
@@ -232,7 +243,7 @@ internal sealed partial class CdcCheckpointManager : ICdcFetchProgress
 		var fencingToken = _pinnedFencingToken;
 
 		var rowsWritten = await _stateStore.UpdateLastProcessedPositionAsync(
-			_dbConfig.DatabaseConnectionIdentifier,
+			_checkpointIdentifier ?? _dbConfig.DatabaseConnectionIdentifier,
 			_dbConfig.DatabaseName,
 			tableName,
 			lsn,

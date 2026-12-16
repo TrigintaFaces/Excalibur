@@ -338,6 +338,7 @@ public sealed class ErasureVerificationServiceShould
 		new()
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = requestId,
 			DataSubjectIdHash = "hash-abc123",
 			IdType = DataSubjectIdType.UserId,

@@ -400,6 +400,15 @@ public sealed class InboxDurabilityFaultArmShould
 		public ValueTask<IEnumerable<InboxEntry>> GetAllTenantsEntriesAsync(CancellationToken cancellationToken) =>
 			((IInboxStoreAdmin)inner).GetAllTenantsEntriesAsync(cancellationToken);
 
+		public ValueTask<IEnumerable<InboxEntry>> GetAllTenantsRecoveryEntriesAsync(
+			DateTimeOffset? olderThan, int batchSize, CancellationToken cancellationToken) =>
+			((IInboxStoreAdmin)inner).GetAllTenantsRecoveryEntriesAsync(olderThan, batchSize, cancellationToken);
+
+		public ValueTask<bool> RecordRecoveryDispositionAsync(KeyedTenantPartition tenant, string messageId, string handlerType,
+			int expectedRetryCount, InboxRecoveryDisposition disposition, bool recordFailure, string errorMessage, CancellationToken cancellationToken) =>
+			((IInboxStoreAdmin)inner).RecordRecoveryDispositionAsync(tenant, messageId, handlerType,
+				expectedRetryCount, disposition, recordFailure, errorMessage, cancellationToken);
+
 		public ValueTask<InboxStatistics> GetAllTenantsStatisticsAsync(CancellationToken cancellationToken) =>
 			((IInboxStoreAdmin)inner).GetAllTenantsStatisticsAsync(cancellationToken);
 

@@ -10,12 +10,75 @@ namespace Excalibur.Data.ElasticSearch.Tests.ElasticSearch.Projections;
 
 [Trait("Category", "Unit")]
 [Trait("Component", "Projections")]
+[Trait("Pattern", "Unit")]
 public sealed class ProjectionMappingCompatibilityShould
 {
 	private const string Declared = """
 		{"status":{"type":"keyword"},"excaliburProjectionPosition":{"type":"long"},
 		 "address":{"type":"object","properties":{"code":{"type":"keyword"}}}}
 		""";
+
+	[Fact]
+	public void PlanOnlyMissingFieldsIncludingObjectChildrenAndMultiFields()
+	{
+		var expected = JsonNode.Parse("""
+			{"clientType":{"type":"keyword"},"media":{"type":"nested","properties":{
+			 "mute":{"type":"object","properties":{"amount":{"type":"scaled_float","scaling_factor":100}}},
+			 "name":{"type":"keyword"}}},"title":{"type":"text","fields":{"raw":{"type":"keyword"}}}}
+			""")!.AsObject();
+		var stored = JsonNode.Parse("""
+			{"media":{"type":"nested","properties":{"name":{"type":"keyword"}}},
+			 "title":{"type":"text"},"extra":{"type":"long"}}
+			""")!.AsObject();
+
+		ProjectionMappingCompatibility.PlanAdditions(expected, stored, out var additions).ShouldBeNull();
+		additions.Count.ShouldBe(3);
+		additions["clientType"]!["type"]!.GetValue<string>().ShouldBe("keyword");
+		additions["media"]!["type"]!.GetValue<string>().ShouldBe("nested");
+		var children = additions["media"]!["properties"]!.AsObject();
+		children.Count.ShouldBe(1);
+		children["mute"]!["properties"]!["amount"]!["scaling_factor"]!.GetValue<int>().ShouldBe(100);
+		additions["title"]!["fields"]!["raw"]!["type"]!.GetValue<string>().ShouldBe("keyword");
+	}
+
+	[Fact]
+	public void RefuseMutableOptionsOnRootAndMultiFieldAdditions()
+	{
+		var root = JsonNode.Parse("""{"tag":{"type":"keyword","ignore_above":100}}""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(root, new JsonObject(), out var missing)
+			.ShouldContain("tag.ignore_above");
+		missing.Count.ShouldBe(0);
+		var expected = JsonNode.Parse("""
+			{"title":{"type":"text","fields":{"raw":{"type":"keyword","ignore_above":100}}}}
+			""")!.AsObject();
+		var existing = JsonNode.Parse("""{"title":{"type":"text"}}""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(expected, existing, out var fields)
+			.ShouldContain("title.fields.raw.ignore_above");
+		fields.Count.ShouldBe(0);
+	}
+
+	[Fact]
+	public void RefuseMutableOptionsEvenInsideAnEntirelyMissingObject()
+	{
+		var expected = JsonNode.Parse("""
+			{"id":{"type":"keyword"},"group":{"properties":{"tag":{"type":"keyword","ignore_above":100}}}}
+			""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(expected, new JsonObject(), out var additions)
+			.ShouldContain("group.properties.tag.ignore_above");
+		additions.Count.ShouldBe(0);
+		ProjectionMappingCompatibility.PlanAdditions(expected, expected.DeepClone().AsObject(), out var existing)
+			.ShouldBeNull();
+		existing.Count.ShouldBe(0);
+	}
+
+	[Fact]
+	public void DiscardAdditionsIfALaterFieldHasAnIncompatibleType()
+	{
+		var expected = JsonNode.Parse("""{"clientType":{"type":"keyword"},"amount":{"type":"long"}}""")!.AsObject();
+		var stored = JsonNode.Parse("""{"amount":{"type":"float"}}""")!.AsObject();
+		ProjectionMappingCompatibility.PlanAdditions(expected, stored, out var additions).ShouldContain("amount.type");
+		additions.Count.ShouldBe(0);
+	}
 
 	[Fact]
 	public void AcceptRequiredFieldsWithAdditionalUnrelatedFields()

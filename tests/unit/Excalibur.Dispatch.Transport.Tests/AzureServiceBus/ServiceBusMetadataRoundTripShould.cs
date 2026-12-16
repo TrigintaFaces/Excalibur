@@ -127,7 +127,7 @@ public sealed class ServiceBusMetadataRoundTripShould : IAsyncDisposable
         messages.Count.ShouldBe(1);
         var received = messages[0];
 
-        received.Id.ShouldBe("msg-001");
+        received.DeliveryId.ShouldBe("msg-001");
         received.ContentType.ShouldBe("application/json");
         received.CorrelationId.ShouldBe("corr-123");
         received.Subject.ShouldBe("Order.Created");
@@ -164,7 +164,7 @@ public sealed class ServiceBusMetadataRoundTripShould : IAsyncDisposable
         messages.Count.ShouldBe(1);
         var received = messages[0];
 
-        received.Id.ShouldBe("msg-minimal");
+        received.DeliveryId.ShouldBe("msg-minimal");
         received.ContentType.ShouldBeNull();
         received.CorrelationId.ShouldBeNull();
         received.Subject.ShouldBeNull();

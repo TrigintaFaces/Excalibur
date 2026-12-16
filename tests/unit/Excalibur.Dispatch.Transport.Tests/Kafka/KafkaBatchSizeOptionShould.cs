@@ -101,6 +101,7 @@ public sealed class KafkaBatchSizeOptionShould
 		_ = services.AddKafkaTransport(TransportName, builder => builder
 			.BootstrapServers("localhost:9092")
 			.ConfigureConsumer(c => c.MaxBatchSize(maxBatchSize)));
+		_ = services.Configure<KafkaOptions>(TransportName, options => options.Topic = Topic);
 
 		return services.BuildServiceProvider();
 	}

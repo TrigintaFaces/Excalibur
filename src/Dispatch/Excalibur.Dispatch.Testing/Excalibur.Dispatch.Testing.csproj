@@ -18,6 +18,10 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Excalibur.Dispatch\Excalibur.Dispatch.csproj" />
+    <!-- The CloudEvents transport conformance suite names CloudEvents types directly, and used to
+         reach them transitively through the core messaging package. -->
+    <ProjectReference Include="..\Excalibur.Dispatch.CloudEvents\Excalibur.Dispatch.CloudEvents.csproj" />
+    <PackageReference Include="CloudNative.CloudEvents" />
     <ProjectReference Include="..\Excalibur.Dispatch.Abstractions\Excalibur.Dispatch.Abstractions.csproj" />
     <ProjectReference Include="..\Excalibur.Dispatch.Transport.Abstractions\Excalibur.Dispatch.Transport.Abstractions.csproj" />
   </ItemGroup>

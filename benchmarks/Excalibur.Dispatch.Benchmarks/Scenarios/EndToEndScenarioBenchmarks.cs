@@ -7,6 +7,7 @@ using BenchmarkDotNet.Jobs;
 using Excalibur.Outbox.InMemory;
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Testing.Transport;
 using Excalibur.Dispatch.Transport;
 using Excalibur.Domain.Model;
@@ -145,6 +146,8 @@ public class EndToEndScenarioBenchmarks
 		// Register handler and outbox store
 		_ = services.AddTransient<PlaceOrderCommandHandler>();
 		_ = services.AddTransient<IActionHandler<PlaceOrderCommand>, PlaceOrderCommandHandler>();
+		HandlerInvokerRegistry.RegisterInvoker<PlaceOrderCommandHandler, PlaceOrderCommand>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
 		_ = services.AddSingleton<IOutboxStore>(sp =>
 			new InMemoryOutboxStore(
 				Microsoft.Extensions.Options.Options.Create(new InMemoryOutboxOptions()),
@@ -399,6 +402,8 @@ public class EndToEndScenarioBenchmarks
 		// Register handler
 		_ = services.AddTransient<FullPipelineCommandHandler>();
 		_ = services.AddTransient<IActionHandler<SubmitOrderCommand>, FullPipelineCommandHandler>();
+		HandlerInvokerRegistry.RegisterInvoker<FullPipelineCommandHandler, SubmitOrderCommand>(
+			static (handler, message, context, token) => handler.HandleAsync(message, context, token));
 
 		_ = services.AddDispatch();
 

@@ -40,12 +40,43 @@ namespace Excalibur.Dispatch.Delivery.Pipeline;
 /// PostProcessing — are left to the enum, so there is one source of truth per property.
 /// </para>
 /// <para>
-/// <b>KNOWN GAP, recorded rather than silently accepted.</b> The rule is evaluated over the FULL
-/// middleware set, while execution filters by message kind. Filtering preserves relative order, but it
-/// can remove the establisher and keep the reader — leaving a reader that runs with nothing to
-/// establish tenancy for it, which this rule then reports as having no ordering relation to violate.
-/// Whether a reader with no establisher in the applicable subsequence should itself be refused is a
-/// contract question, not an oversight, and it is deliberately not decided here.
+/// <b>IT IS CHECKED PER MESSAGE KIND, because execution filters by kind and the full set is the wrong
+/// population.</b> Filtering preserves relative order, so it cannot reorder a pair this rule has already
+/// accepted — for any subsequence the last establisher moves no later and the first reader moves no
+/// earlier, so the accepted inequality survives. What filtering CAN do is remove the establisher and
+/// keep the reader, and then the reader runs with nothing to establish tenancy for it. A full-set check
+/// reports that as having no ordering relation to violate, which is backwards for a subsequence the
+/// reader really does execute in.
+/// </para>
+/// <para>
+/// <b>Every reachable kind value is checked, not one per flag.</b> A message type implementing more than
+/// one of the message interfaces yields more than one flag, so the kinds a dispatch presents range over
+/// every non-empty combination. Checking one value per flag is complete only if the applicability
+/// predicate is monotone in the kind set, and the predicate is a consumer-replaceable service. The loop
+/// is therefore derived from the enum rather than written out, so a new kind widens it without anyone
+/// remembering to.
+/// </para>
+/// <para>
+/// <b>It asks the REGISTERED applicability strategy, never a copy of the default one.</b> Replicating the
+/// predicate would make the verified population drift from the executed population the moment a consumer
+/// supplies their own strategy — the same defect this rule is about, one level up.
+/// </para>
+/// <para>
+/// <b>GRANDFATHERED, and stated so nobody reads it as an absence of risk.</b> A reader with no
+/// establisher ANYWHERE is still accepted. It is the same reachable state as a reader whose establisher
+/// was filtered away — the reader runs, nothing establishes, it observes no tenant — and it is accepted
+/// only because it was a deliberate prior choice and refusing it now would reject compositions that run
+/// today. The refusal below therefore turns on whether an establisher the consumer registered has been
+/// filtered out from under their reader, which is a divergence from what they wrote.
+/// </para>
+/// <para>
+/// <b>KNOWN GAP, recorded rather than silently accepted.</b> Capability is read from the type an entry
+/// stands for, and for an entry built by an opaque factory that type is a probe result rather than a
+/// fact — <c>MiddlewareIdentity.IsRouting</c> declines to trust it for exactly this reason
+/// (<c>ScopeResolvedMiddleware { HasKnownType: false }</c>) and the capability test here does not. So a
+/// tenant establisher or reader registered through an opaque factory may be classified from a type that
+/// is not the one that executes. Failing closed on it would refuse compositions that run today, which is
+/// a contract question and is deliberately not decided here.
 /// </para>
 /// </remarks>
 internal static class TenantOrderingRule
@@ -69,16 +100,22 @@ internal static class TenantOrderingRule
 	/// </para>
 	/// </remarks>
 	/// <param name="middlewares"> The resolved middleware, in registration order. </param>
+	/// <param name="applicabilityStrategy">
+	/// The strategy execution will filter with, so the verified population is the executed one.
+	/// </param>
 	/// <returns> The same list, unmodified. </returns>
 	/// <exception cref="InvalidOperationException">
 	/// A middleware that reads tenant context would execute before the last middleware that establishes
-	/// it.
+	/// it, or would execute for a message kind the establisher is filtered out of.
 	/// </exception>
-	public static IReadOnlyList<IDispatchMiddleware> Verified(IReadOnlyList<IDispatchMiddleware> middlewares)
+	public static IReadOnlyList<IDispatchMiddleware> Verified(
+		IReadOnlyList<IDispatchMiddleware> middlewares,
+		IMiddlewareApplicabilityStrategy applicabilityStrategy)
 	{
 		ArgumentNullException.ThrowIfNull(middlewares);
+		ArgumentNullException.ThrowIfNull(applicabilityStrategy);
 
-		Verify(InExecutionOrder(middlewares));
+		Verify(InExecutionOrder(middlewares), applicabilityStrategy);
 		return middlewares;
 	}
 
@@ -86,17 +123,23 @@ internal static class TenantOrderingRule
 	/// Sorts into execution order, checks the rule, and returns the sorted array.
 	/// </summary>
 	/// <param name="middlewares"> The middleware, in registration order. </param>
+	/// <param name="applicabilityStrategy">
+	/// The strategy execution will filter with, so the verified population is the executed one.
+	/// </param>
 	/// <returns> The middleware in execution order. </returns>
 	/// <exception cref="InvalidOperationException">
 	/// A middleware that reads tenant context would execute before the last middleware that establishes
-	/// it.
+	/// it, or would execute for a message kind the establisher is filtered out of.
 	/// </exception>
-	public static IDispatchMiddleware[] OrderAndVerify(IEnumerable<IDispatchMiddleware> middlewares)
+	public static IDispatchMiddleware[] OrderAndVerify(
+		IEnumerable<IDispatchMiddleware> middlewares,
+		IMiddlewareApplicabilityStrategy applicabilityStrategy)
 	{
 		ArgumentNullException.ThrowIfNull(middlewares);
+		ArgumentNullException.ThrowIfNull(applicabilityStrategy);
 
 		var ordered = InExecutionOrder([.. middlewares]);
-		Verify(ordered);
+		Verify(ordered, applicabilityStrategy);
 		return ordered;
 	}
 
@@ -111,20 +154,26 @@ internal static class TenantOrderingRule
 	private static IDispatchMiddleware[] InExecutionOrder(IReadOnlyList<IDispatchMiddleware> middlewares) =>
 		[.. middlewares.OrderBy(static m => (int?)m.Stage ?? (int)DispatchMiddlewareStage.End)];
 
-	private static void Verify(IDispatchMiddleware[] ordered)
+	private static void Verify(IDispatchMiddleware[] ordered, IMiddlewareApplicabilityStrategy strategy)
 	{
 		var lastEstablisher = Array.FindLastIndex(ordered, static m => Declares<IEstablishesTenantContext>(m));
 		if (lastEstablisher < 0)
 		{
-			// Nothing establishes tenant context, so there is no ordering relation to violate. Whether a
-			// reader registered with NO establisher should itself be refused is a separate question and
-			// is deliberately not decided here.
+			// Nothing establishes tenant context anywhere, so no establisher can be filtered out from under
+			// a reader and there is no ordering relation to violate. A reader registered with no establisher
+			// at all is accepted -- see the grandfathered paragraph on this type.
 			return;
 		}
 
 		var firstReader = Array.FindIndex(ordered, static m => Declares<IRequiresTenantContext>(m));
-		if (firstReader < 0 || firstReader >= lastEstablisher)
+		if (firstReader < 0)
 		{
+			return;
+		}
+
+		if (firstReader >= lastEstablisher)
+		{
+			VerifyEveryMessageKind(ordered, strategy);
 			return;
 		}
 
@@ -138,6 +187,90 @@ internal static class TenantOrderingRule
 			+ "runs too early needs a HIGHER stage, not a lower one. Within one stage, the order is the "
 			+ "order you added them, so an establisher and a reader sharing a stage are fixed by adding "
 			+ "the establisher first.");
+	}
+
+	/// <summary>
+	/// Checks, for every kind of message a dispatch can present, that filtering has not removed the
+	/// establisher from under a reader that still runs.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// Reached only once the full set has been accepted, which is what makes the per-kind pass this small:
+	/// filtering cannot break an accepted ordering, so the only thing left to check is REMOVAL.
+	/// </para>
+	/// <para>
+	/// <b>The all-kinds early-out is an optimisation, and it is safe rather than load-bearing.</b> It
+	/// mirrors the one both execution paths take — they return the unfiltered set without consulting the
+	/// strategy when no entry is kind-scoped — so it costs seven strategy calls nothing in the common case.
+	/// It cannot change a verdict: the strategy is shown only an entry's applicable kinds and the
+	/// dispatch's kinds, so when every entry reports <see cref="MessageKinds.All"/> no strategy can admit
+	/// one entry and refuse another, and an asymmetric subsequence is unreachable. Measured, because the
+	/// first version of this comment claimed the opposite: removing the early-out reddens no arm in
+	/// <c>TenantContextOrderingShould</c>, and an arm written to catch its removal could not fail.
+	/// </para>
+	/// </remarks>
+	/// <param name="ordered"> The middleware in execution order. </param>
+	/// <param name="strategy"> The strategy execution filters with. </param>
+	/// <exception cref="InvalidOperationException">
+	/// For some message kind, a reader is applicable and no establisher is.
+	/// </exception>
+	private static void VerifyEveryMessageKind(
+		IDispatchMiddleware[] ordered,
+		IMiddlewareApplicabilityStrategy strategy)
+	{
+		if (Array.TrueForAll(ordered, static m => m.ApplicableMessageKinds == MessageKinds.All))
+		{
+			return;
+		}
+
+		// Every non-empty combination of the flags, derived from the enum: a message type implementing
+		// several of the message interfaces presents several flags at once, and a replaceable predicate
+		// need not agree with itself across combinations.
+		for (var bits = 1; bits <= (int)MessageKinds.All; bits++)
+		{
+			var kinds = (MessageKinds)bits;
+
+			IDispatchMiddleware? reader = null;
+			var establisherApplies = false;
+
+			foreach (var middleware in ordered)
+			{
+				if (!strategy.ShouldApplyMiddleware(middleware.ApplicableMessageKinds, kinds))
+				{
+					continue;
+				}
+
+				// The establisher test comes first, and the break is sound because the full-set check has
+				// already placed every reader at or after every establisher: if an establisher applies here,
+				// no applicable reader precedes it, so there is nothing left to find.
+				if (Declares<IEstablishesTenantContext>(middleware))
+				{
+					establisherApplies = true;
+					break;
+				}
+
+				if (reader is null && Declares<IRequiresTenantContext>(middleware))
+				{
+					reader = middleware;
+				}
+			}
+
+			if (establisherApplies || reader is null)
+			{
+				continue;
+			}
+
+			throw new InvalidOperationException(
+				$"Middleware '{MiddlewareIdentity.TypeOf(reader).Name}' declares IRequiresTenantContext and "
+				+ $"applies to messages of kind {kinds}, but every middleware declaring "
+				+ "IEstablishesTenantContext is filtered out for that kind. It would run with nothing to "
+				+ "establish tenant context and observe no tenant, silently. The composition is refused "
+				+ "because the establisher you registered does not reach this reader -- a message kind "
+				+ "filter removed it. Scope the READER to the message kinds it is actually for with "
+				+ "ForMessageKinds(...), or widen the ESTABLISHER to cover the kinds the reader runs for. "
+				+ "Widening the establisher is the right fix only if tenant context genuinely applies to "
+				+ "those messages; otherwise narrow the reader.");
+		}
 	}
 
 	/// <summary>

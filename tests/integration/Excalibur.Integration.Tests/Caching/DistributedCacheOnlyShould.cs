@@ -78,7 +78,6 @@ public sealed class DistributedCacheOnlyShould
 
 		_ = services.AddDispatch(dispatch =>
 		{
-			_ = dispatch.AddHandlersFromAssembly(typeof(DistributedCacheOnlyShould).Assembly);
 			_ = dispatch.UseResilience();
 			_ = dispatch.UseCaching()
 				.WithCachingOptions(static o =>

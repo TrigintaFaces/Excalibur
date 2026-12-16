@@ -1,0 +1,29 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 The Excalibur Project -->
+<!-- SPDX-License-Identifier: LicenseRef-Excalibur-1.1 OR AGPL-3.0-or-later OR SSPL-1.0 -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <SuppressTrimAnalysisWarnings>false</SuppressTrimAnalysisWarnings>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Cdc.SqlServer/Excalibur.Cdc.SqlServer.csproj" />
+    <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Data.DataProcessing/Excalibur.Data.DataProcessing.csproj" />
+    <ProjectReference Include="$(ExcaliburSourceRoot)Excalibur.Data.SqlServer/Excalibur.Data.SqlServer.csproj" />
+    <Compile Include="$(RepoRoot)tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/SqlServer/SqlServerCdcBackfillCutoverExercise.cs" Link="SqlServerCdcBackfillCutoverExercise.cs" />
+    <Compile Include="$(RepoRoot)tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/SqlServer/SqlServerCdcBackfillCutoverExercise.Cost.cs" Link="SqlServerCdcBackfillCutoverExercise.Cost.cs" />
+    <Compile Include="$(RepoRoot)tests/integration/Excalibur.Dispatch.Integration.Tests/DispatchCore/Providers/SqlServer/SqlServerBackfillStoreExercise.cs" Link="SqlServerBackfillStoreExercise.cs" />
+    <None Include="$(ExcaliburSourceRoot)Excalibur.Cdc.SqlServer/Scripts/001_CreateCdcStateSchema.sql" Link="Scripts/001_CreateCdcStateSchema.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ExcaliburSourceRoot)Excalibur.Cdc.SqlServer/Scripts/003_CreateCdcBackfillCutoverSchema.sql" Link="Scripts/003_CreateCdcBackfillCutoverSchema.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ExcaliburSourceRoot)Excalibur.Data.DataProcessing/Scripts/001_CreateDataProcessingSchema.sql" Link="Scripts/001_CreateDataProcessingSchema.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(ExcaliburSourceRoot)Excalibur.Data.DataProcessing/Scripts/002_AddBackfillWindow.sql" Link="Scripts/002_AddBackfillWindow.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

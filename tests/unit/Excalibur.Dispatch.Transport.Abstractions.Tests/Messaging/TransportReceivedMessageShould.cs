@@ -11,7 +11,7 @@ public sealed class TransportReceivedMessageShould
     {
         var message = new TransportReceivedMessage();
 
-        message.Id.ShouldBe(string.Empty);
+        message.DeliveryId.ShouldBe(string.Empty);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class TransportReceivedMessageShould
 
         var message = new TransportReceivedMessage
         {
-            Id = "msg-1",
+            DeliveryId = "msg-1",
             Body = new byte[] { 1, 2 },
             ContentType = "application/json",
             MessageType = "TestEvent",
@@ -71,7 +71,7 @@ public sealed class TransportReceivedMessageShould
             LockExpiresAt = lockExpiry,
         };
 
-        message.Id.ShouldBe("msg-1");
+        message.DeliveryId.ShouldBe("msg-1");
         message.ContentType.ShouldBe("application/json");
         message.MessageType.ShouldBe("TestEvent");
         message.CorrelationId.ShouldBe("corr-1");

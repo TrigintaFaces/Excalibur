@@ -80,7 +80,11 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <!-- From Excalibur.Dispatch.Messaging -->
-    <PackageReference Include="CloudNative.CloudEvents.SystemTextJson" />
+    <!-- CloudNative.CloudEvents.SystemTextJson REMOVED: the CloudEvents encoding lives in
+         Excalibur.Dispatch.CloudEvents, which the transports that offer UseCloudEvents() depend on.
+         A consumer using this package as an in-process mediator carried the SDK unconditionally and
+         could not trim it away, because the default serializer's resolver chain named its types.
+         Do not add it back: DispatchCoreDoesNotDependOnCloudEventsSdkTests refuses it. -->
     <PackageReference Include="Cronos" />
     <!-- MemoryPack removed from core; JSON is the default, binary serializers are opt-in provider packages -->
     <!-- Microsoft.ApplicationInsights removed: unused in Core (no .cs references) and its v3+ transitive graph pulls Azure.Core + Azure.Monitor.OpenTelemetry.Exporter into Core, which violates the no-provider-SDK-in-Core governance rule. Telemetry/OTel integration belongs in Excalibur.Dispatch.Observability. -->
@@ -277,6 +281,15 @@
     </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
       <_Parameter1>Excalibur.Testing.Conformance.Tests</_Parameter1>
+    </AssemblyAttribute>
+    <!-- The shared receive processor queries the actual standard dispatcher for finite envelope admission. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Excalibur.Dispatch.Transport.Abstractions</_Parameter1>
+    </AssemblyAttribute>
+    <!-- The CloudEvents encoding logs against the framework's one event-id registry rather than
+         declaring a second numbering that could collide with it. The registry stays internal. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Excalibur.Dispatch.CloudEvents</_Parameter1>
     </AssemblyAttribute>
     <!-- Polly defaults reuse the shared classification without exposing a new public classifier type. -->
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">

@@ -35,7 +35,13 @@ public sealed class InboxInFlightDuplicateShould
 	{
 		using var store = CreateStore();
 		var middleware = CreateMiddleware(store);
-		var handlerType = typeof(TestMessage).FullName!;
+		// The SAME derivation the middleware uses (InboxMiddleware.cs:699), not a copy of the formula.
+		// GetDeduplicationName falls back to "{FullName}, {AssemblyName}" when a type declares no
+		// [MessageName], and TestMessage declares none -- so a bare FullName seeds the store under a
+		// DIFFERENT key, the middleware finds no held entry, and it runs the handler. That is exactly how
+		// both arms in this class were failing: they asserted correct suppression against a store the
+		// middleware was never looking at.
+		var handlerType = MessageNameHelper.GetDeduplicationName(typeof(TestMessage));
 
 		// Processor 1 holds a live lease and is still running its handler.
 		var heldByP1 = await store.TryAcquireLeaseAsync(MessageId, handlerType, Lease, CancellationToken.None);
@@ -55,7 +61,13 @@ public sealed class InboxInFlightDuplicateShould
 	{
 		using var store = CreateStore();
 		var middleware = CreateMiddleware(store);
-		var handlerType = typeof(TestMessage).FullName!;
+		// The SAME derivation the middleware uses (InboxMiddleware.cs:699), not a copy of the formula.
+		// GetDeduplicationName falls back to "{FullName}, {AssemblyName}" when a type declares no
+		// [MessageName], and TestMessage declares none -- so a bare FullName seeds the store under a
+		// DIFFERENT key, the middleware finds no held entry, and it runs the handler. That is exactly how
+		// both arms in this class were failing: they asserted correct suppression against a store the
+		// middleware was never looking at.
+		var handlerType = MessageNameHelper.GetDeduplicationName(typeof(TestMessage));
 
 		var heldByP1 = await store.TryAcquireLeaseAsync(MessageId, handlerType, Lease, CancellationToken.None);
 		(await store.CompleteAsync(MessageId, handlerType, heldByP1!.Value, CancellationToken.None)).ShouldBeTrue();
@@ -198,7 +210,11 @@ public sealed class InboxInFlightDuplicateShould
 		new(Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true, ProcessingTimeout = Lease }),
 			inboxStore: null,
 			deduplicator,
-			NullLogger<InboxMiddleware>.Instance);
+			NullLogger<InboxMiddleware>.Instance,
+			// Untenanted mode: RequireTenant defaults false, so the dedup key carries the untenanted
+			// sentinel exactly as a null context produced before this became a required parameter.
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 	private static InMemoryInboxStore CreateStore() =>
 		new(Microsoft.Extensions.Options.Options.Create(new InMemoryInboxOptions()),
@@ -209,7 +225,11 @@ public sealed class InboxInFlightDuplicateShould
 		new(Microsoft.Extensions.Options.Options.Create(new InboxConfigurationOptions { Enabled = true, ProcessingTimeout = Lease }),
 			store,
 			deduplicator: null,
-			NullLogger<InboxMiddleware>.Instance);
+			NullLogger<InboxMiddleware>.Instance,
+			// Untenanted mode: RequireTenant defaults false, so the dedup key carries the untenanted
+			// sentinel exactly as a null context produced before this became a required parameter.
+			Excalibur.Dispatch.UntenantedContext.Instance,
+			Microsoft.Extensions.Options.Options.Create(new Excalibur.Dispatch.TenantContextOptions()));
 
 	private static DispatchRequestDelegate Next(Action onInvoke) => (_, _, _) =>
 	{
@@ -222,7 +242,11 @@ public sealed class InboxInFlightDuplicateShould
 		var context = A.Fake<IMessageContext>();
 		_ = A.CallTo(() => context.Items).Returns(new Dictionary<string, object>(StringComparer.Ordinal));
 		_ = A.CallTo(() => context.Features).Returns(new Dictionary<Type, object>());
+		// The identifier is deliberate setup, so the fixture must also say it was SUPPLIED rather than
+		// minted. A context that states no provenance offers no deduplication identity, which would make
+		// the message unkeyable and bypass the inbox entirely -- these arms would then assert nothing.
 		_ = A.CallTo(() => context.MessageId).Returns(MessageId);
+		_ = A.CallTo(() => context.MessageIdWasAssigned).Returns(true);
 		return context;
 	}
 

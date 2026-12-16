@@ -3,7 +3,6 @@
 
 
 using System.Collections.ObjectModel;
-using System.Transactions;
 
 using Excalibur.Dispatch;
 
@@ -65,15 +64,6 @@ public abstract class CommandBase(Guid correlationId, string? tenantId = null) :
 
 	/// <inheritdoc />
 	public string TenantId => tenantId ?? TenantDefaults.DefaultTenantId;
-
-	/// <inheritdoc />
-	public virtual TransactionScopeOption TransactionBehavior { get; protected internal init; } = TransactionScopeOption.Required;
-
-	/// <inheritdoc />
-	public virtual IsolationLevel TransactionIsolation { get; protected internal init; } = IsolationLevel.ReadCommitted;
-
-	/// <inheritdoc />
-	public virtual TimeSpan TransactionTimeout { get; protected internal init; } = TimeSpan.FromMinutes(1);
 }
 
 /// <summary>

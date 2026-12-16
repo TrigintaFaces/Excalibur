@@ -74,6 +74,7 @@ public sealed class DecryptionFailureVerificationCannotPassOverALiveKeyShould
 		A.CallTo(() => _erasureStore.GetStatusAsync(_requestId, A<CancellationToken>._)).Returns(new ErasureStatus
 		{
 			TenantPartition = KeyedTenantPartition.Untenanted,
+			TenantId = TenantDefaults.DefaultTenantId,
 			RequestId = _requestId,
 			DataSubjectIdHash = SubjectHash,
 			IdType = DataSubjectIdType.UserId,

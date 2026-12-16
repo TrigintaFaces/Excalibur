@@ -3,7 +3,6 @@
 
 
 using System.Collections.ObjectModel;
-using System.Transactions;
 
 using Excalibur.Dispatch;
 
@@ -71,12 +70,4 @@ public abstract class QueryBase<TResponse>(Guid correlationId, string? tenantId 
 	/// <inheritdoc />
 	public string TenantId => tenantId ?? TenantDefaults.DefaultTenantId;
 
-	/// <inheritdoc />
-	public TransactionScopeOption TransactionBehavior { get; protected internal init; } = TransactionScopeOption.Required;
-
-	/// <inheritdoc />
-	public IsolationLevel TransactionIsolation { get; protected internal init; } = IsolationLevel.ReadCommitted;
-
-	/// <inheritdoc />
-	public TimeSpan TransactionTimeout { get; protected internal init; } = TimeSpan.FromMinutes(2);
 }

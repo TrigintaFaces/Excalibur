@@ -3,6 +3,7 @@
 
 using Excalibur.Dispatch;
 using Excalibur.Dispatch.Delivery;
+using Excalibur.Dispatch.Delivery.Handlers;
 using Excalibur.Dispatch.Messaging;
 using Excalibur.Dispatch.Transport;
 
@@ -85,10 +86,11 @@ public sealed class DirectLocalResolvingResponseCaptureShould
 	private static ServiceProvider BuildProvider()
 	{
 		ContextAwareQueryHandler.Reset();
+		PrecompiledDirectDispatchRegistry.RegisterActionHandler<ContextAwareQuery, ContextAwareQueryHandler, string>();
 
 		var services = new ServiceCollection();
 		_ = services.AddLogging();
-		_ = services.AddDispatch();
+		_ = services.AddDispatch(configure: null);
 		_ = services.AddTransient<IActionHandler<ContextAwareQuery, string>, ContextAwareQueryHandler>();
 		_ = services.AddDispatchPipeline();
 		_ = services.AddDispatchHandlers();

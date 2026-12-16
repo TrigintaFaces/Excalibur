@@ -53,7 +53,7 @@ public sealed class TelemetryTransportReceiverSemanticConventionsShould : IDispo
 		{
 			Received($"00-{first.Item1}-{first.Item2}-01"),
 			Received($"00-{second.Item1}-{second.Item2}-01"),
-			new() { Id = "no-trace" },
+			new() { DeliveryId = "no-trace" },
 		});
 		var receiver = new TelemetryTransportReceiver(inner, _meter, _activitySource, "Kafka");
 
@@ -68,7 +68,7 @@ public sealed class TelemetryTransportReceiverSemanticConventionsShould : IDispo
 
 	private static TransportReceivedMessage Received(string traceParent) => new()
 	{
-		Id = Guid.NewGuid().ToString(),
+		DeliveryId = Guid.NewGuid().ToString(),
 		Properties = new Dictionary<string, object>(StringComparer.Ordinal) { ["traceparent"] = traceParent },
 	};
 }

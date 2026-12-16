@@ -10,7 +10,7 @@ dotnet add package Excalibur.Testing.Conformance
 
 ## Purpose
 
-When implementing a custom provider (e.g., a new database backend for event sourcing), use these conformance test kits to verify your implementation meets all contract requirements. Each test kit provides a comprehensive set of tests covering happy paths, edge cases, and error handling.
+When implementing a custom provider (e.g., a new database backend for event sourcing), use these kits to check the contract guarantees documented by each kit. Their checks cover the behaviors named in the kit's API documentation, including positive progress and relevant failure cases.
 
 ## Use an exclusively owned test scope
 
@@ -29,8 +29,9 @@ The package includes these commonly implemented kits:
 | `OutboxStoreConformanceTestKit` | `IOutboxStore` |
 | `InboxStoreConformanceTestKit` | `IInboxStore` |
 | `SagaStoreConformanceTestKit` | `ISagaStore` |
+| `ActivityGroupStoreConformanceTestKit` | `IActivityGroupStore` (tenant/name existence and duplicate insertion) |
 | `DeadLetterStoreConformanceTestKit` | `IDeadLetterStore` |
-| `LeaderElectionConformanceTestKit` | `ILeaderElection` |
+| `LeaderElectionConformanceTestKit` | `ILeaderElection`, plus `IHealthBasedLeaderElection` where the election under test implements it |
 | `FencingTokenProviderConformanceTestKit` | `IFencingTokenProvider` |
 | `EncryptionProviderConformanceTestKit` | `IEncryptionProvider` |
 | `AuditStoreConformanceTestKit` | `IAuditStore` |
@@ -75,6 +76,59 @@ management, and compliance surfaces:
 `Soc2ReportGeneratorConformanceTestKit`, `Soc2ReportStoreConformanceTestKit`,
 `StreamingHandlerConformanceTestKit`, `WorkflowConformanceTestKit`.
 
+For leased inbox providers, run `FailedEntry_MustBeReAdmittedByTheLeasePath` against real storage too.
+It stages a nonempty message and verifies persisted content, status and retry count after acquisition,
+failure and readmission. A provider that returns a new lease after replacing the message with a stub
+fails this arm. The checks preserve an existing staged message; an identity-only claim on an absent
+key is a separate path and cannot supply a payload.
+
+## Activity-group provider checks
+
+`ActivityGroupStoreConformanceTestKit` verifies that existence checks use both the explicit tenant and
+group name, and that inserting an existing `(tenant, group, activity)` triple returns zero without
+throwing or duplicating membership. Owner-read witnesses reject an inert store. The same scoped store
+handles both tenants, including two tenants that own the same group name. This kit currently covers
+these two contracts; it does not certify catalogue replacement, deletion, or authorization caching.
+
+Register your provider through its public extension. For example, an in-memory xUnit suite can expose
+all arms as follows:
+
+```csharp
+using System.Threading.Tasks;
+using Excalibur.Testing.Conformance;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+public sealed class ActivityGroupTests : ActivityGroupStoreConformanceTestKit
+{
+    protected override void ConfigureProvider(IServiceCollection services) =>
+        services.AddExcaliburA3Core();
+
+    [Fact]
+    public override Task ActivityGroupExistsAsync_ShouldRespectTenantAndName() =>
+        base.ActivityGroupExistsAsync_ShouldRespectTenantAndName();
+
+    [Fact]
+    public override Task CreateActivityGroupAsync_DuplicateTripleShouldReturnZero() =>
+        base.CreateActivityGroupAsync_DuplicateTripleShouldReturnZero();
+
+    [Fact]
+    public override Task ConformanceSuite_ShouldWireEveryArm() =>
+        base.ConformanceSuite_ShouldWireEveryArm();
+}
+```
+
+For SQL Server or PostgreSQL, provision the provider's shipped activity-group script in your fixture's
+asynchronous setup, register its scoped `IDomainDb`, and call `AddExcaliburA3Core().UseSqlServer(...)` or
+`.UsePostgres(...)`. Use an exclusively owned schema and clean its data in fixture teardown. Each arm
+creates and asynchronously disposes its own container and scope; a dependency supplied as an existing
+instance remains fixture-owned. Override `TestCancellationToken` to pass your runner's cancellation
+token. The arms use explicit tenant arguments and do not install an ambient tenant context.
+
+The native probe in `tests/harnesses/ActivityGroupStoreAotProbe` directly calls both arms against the
+in-memory store and real SQL Server/PostgreSQL registrations. It deliberately does not invoke the
+reflective test-runner wiring check. A successful probe establishes only those exercised paths.
+
 ## Quick Start
 
 Derive from the kit for the interface you implement and register your provider using its **own public
@@ -111,6 +165,30 @@ This is a provider-registration skeleton for a managed, non-trimmed test host, n
 The kit never accepts an already-constructed store. Registering the store by hand inside
 `ConfigureProvider` defeats the point: it would certify an instance the test author assembled rather than
 the one your registration produces.
+
+`EventStoreConformanceTestKit` adds the public virtual arm
+`AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch`. This intentional testing-package API
+addition checks duplicate references and equal IDs with different payloads, rejection without writes,
+and a valid case-distinct batch preserving order, versions and payloads. External provider suites must
+expose it to their runner, for example with an xUnit wrapper in the derived fixture:
+
+```csharp
+using Excalibur.Testing.Conformance;
+using Xunit;
+
+public abstract class EventStoreTests : EventStoreConformanceTestKit
+{
+    [Fact]
+    public Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch_Test() =>
+        AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch();
+
+    [Fact]
+    public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
+}
+```
+
+Keep the wrappers for all other applicable arms and the fixture lifecycle. The wiring check detects an
+unexposed arm; the duplicate-batch arm must still execute against the provider to verify its behavior.
 
 ## What a green run covered
 

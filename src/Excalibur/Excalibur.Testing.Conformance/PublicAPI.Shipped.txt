@@ -1,4 +1,6 @@
 #nullable enable
+Excalibur.Testing.Conformance.ActivityGroupStoreConformanceTestKit
+Excalibur.Testing.Conformance.ActivityGroupStoreConformanceTestKit.ActivityGroupStoreConformanceTestKit() -> void
 Excalibur.Testing.Conformance.AuditStoreConformanceTestKit
 Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.AuditStoreConformanceTestKit() -> void
 Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.CreateStoreForArmAsync() -> System.Threading.Tasks.Task<Excalibur.Compliance.IAuditStore!>!
@@ -89,6 +91,8 @@ Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit
 Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.CreateSignedErasureCertificate() -> Excalibur.Compliance.ErasureCertificate!
 Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.CreateStoreForArmAsync() -> System.Threading.Tasks.Task<Excalibur.Compliance.IErasureStore!>!
 Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ErasureStoreConformanceTestKit() -> void
+Excalibur.Testing.Conformance.EventSerializerTypeNameRoundTripConformanceTestKit
+Excalibur.Testing.Conformance.EventSerializerTypeNameRoundTripConformanceTestKit.EventSerializerTypeNameRoundTripConformanceTestKit() -> void
 Excalibur.Testing.Conformance.EventStoreConformanceTestKit
 Excalibur.Testing.Conformance.EventStoreConformanceTestKit.EventStoreConformanceTestKit() -> void
 Excalibur.Testing.Conformance.FencingTokenProviderConformanceTestKit
@@ -119,6 +123,9 @@ Excalibur.Testing.Conformance.LegalHoldStoreConformanceTestKit.CreateStoreForArm
 Excalibur.Testing.Conformance.LegalHoldStoreConformanceTestKit.LegalHoldStoreConformanceTestKit() -> void
 Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit
 Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit.MasterKeyBackupServiceConformanceTestKit() -> void
+Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit
+Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.GetPreparer(Excalibur.Dispatch.IOutboxStore! store) -> Excalibur.Dispatch.IOutboxPreparer!
+Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.OutboxPreparerConformanceTestKit() -> void
 Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit
 Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit.BeginFencingScope() -> System.IAsyncDisposable!
 Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit.CreateStoreForArmAsync() -> System.Threading.Tasks.Task<Excalibur.Dispatch.IOutboxStore!>!
@@ -142,6 +149,11 @@ Excalibur.Testing.Conformance.RetryPolicyConformanceTestKit
 Excalibur.Testing.Conformance.RetryPolicyConformanceTestKit.RetryPolicyConformanceTestKit() -> void
 Excalibur.Testing.Conformance.SagaStoreConformanceTestKit
 Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.SagaStoreConformanceTestKit() -> void
+Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit
+Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.DisposeAsync() -> System.Threading.Tasks.ValueTask
+Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.InitializeAsync() -> System.Threading.Tasks.ValueTask
+Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.SagaTimeoutStoreConformanceTestKit() -> void
+Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.Store.get -> Excalibur.Saga.Abstractions.ISagaTimeoutStore!
 Excalibur.Testing.Conformance.ScheduleExecutionLeaseRenewalConformanceTestKit
 Excalibur.Testing.Conformance.ScheduleExecutionLeaseRenewalConformanceTestKit.ScheduleExecutionLeaseRenewalConformanceTestKit() -> void
 Excalibur.Testing.Conformance.ScheduleExecutionStoreConformanceTestKit
@@ -248,6 +260,7 @@ Excalibur.Testing.Conformance.WorkflowConformanceTestKit
 Excalibur.Testing.Conformance.WorkflowConformanceTestKit.WorkflowConformanceTestKit() -> void
 Excalibur.Testing.Conformance.WorkflowInstanceIndexConformanceTestKit
 Excalibur.Testing.Conformance.WorkflowInstanceIndexConformanceTestKit.WorkflowInstanceIndexConformanceTestKit() -> void
+abstract Excalibur.Testing.Conformance.ActivityGroupStoreConformanceTestKit.ConfigureProvider(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
 abstract Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.CreateAdditionalInstance(Excalibur.Compliance.IAuditStore! store) -> Excalibur.Compliance.IAuditStore!
 abstract Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.CreateStore() -> Excalibur.Compliance.IAuditStore!
 abstract Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.DeleteRecordOutOfBandAsync(Excalibur.Compliance.IAuditStore! store, string! eventId, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -276,6 +289,8 @@ abstract Excalibur.Testing.Conformance.EncryptionTelemetryConformanceTestKit.Cre
 abstract Excalibur.Testing.Conformance.ErasureRetentionDeclarationLedgerConformanceTestKit.CreateLedger() -> Excalibur.Compliance.IErasureRetentionDeclarationLedger!
 abstract Excalibur.Testing.Conformance.ErasureRetentionDeclarationLedgerConformanceTestKit.CreateWithdrawalAuthority() -> Excalibur.Compliance.IErasureRetentionWithdrawalAuthority!
 abstract Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.CreateStore() -> Excalibur.Compliance.IErasureStore!
+abstract Excalibur.Testing.Conformance.EventSerializerTypeNameRoundTripConformanceTestKit.CreateSerializer() -> Excalibur.Dispatch.IEventSerializer!
+abstract Excalibur.Testing.Conformance.EventSerializerTypeNameRoundTripConformanceTestKit.ResolvableTypes.get -> System.Collections.Generic.IReadOnlyList<System.Type!>!
 abstract Excalibur.Testing.Conformance.EventStoreConformanceTestKit.ConfigureProvider(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
 abstract Excalibur.Testing.Conformance.FencingTokenProviderConformanceTestKit.CreateProviderAsync() -> System.Threading.Tasks.Task<Excalibur.Dispatch.LeaderElection.Fencing.IFencingTokenProvider!>!
 abstract Excalibur.Testing.Conformance.FipsDetectorConformanceTestKit.CreateDetector() -> Excalibur.Compliance.IFipsDetector!
@@ -289,6 +304,7 @@ abstract Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.CreateEl
 abstract Excalibur.Testing.Conformance.LegalHoldStoreConformanceTestKit.CreateStore() -> Excalibur.Compliance.ILegalHoldStore!
 abstract Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit.CreateService() -> Excalibur.Compliance.IMasterKeyBackupService!
 abstract Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit.RegisterTestKeyAsync(Excalibur.Compliance.IMasterKeyBackupService! service, string! keyId, byte[]! keyMaterial, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+abstract Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.CreateStoreAsync() -> System.Threading.Tasks.Task<Excalibur.Dispatch.IOutboxStore!>!
 abstract Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit.CreateStoreAsync() -> System.Threading.Tasks.Task<Excalibur.Dispatch.IOutboxStore!>!
 abstract Excalibur.Testing.Conformance.PersistenceProviderConformanceTestKit.CreateProvider(string! providerName) -> Excalibur.Data.Persistence.IPersistenceProvider!
 abstract Excalibur.Testing.Conformance.PersistenceProviderConformanceTestKit.ExpectedProviderType.get -> string!
@@ -299,6 +315,8 @@ abstract Excalibur.Testing.Conformance.RetryPolicyConformanceTestKit.CreateNonRe
 abstract Excalibur.Testing.Conformance.RetryPolicyConformanceTestKit.CreatePolicy(int maxRetryAttempts) -> Excalibur.Data.Resilience.IDataRequestRetryPolicy!
 abstract Excalibur.Testing.Conformance.RetryPolicyConformanceTestKit.CreateRetryableException() -> System.Exception!
 abstract Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.ConfigureProvider(Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> void
+abstract Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.CleanupAsync() -> System.Threading.Tasks.Task!
+abstract Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.CreateStoreAsync() -> System.Threading.Tasks.Task<Excalibur.Saga.Abstractions.ISagaTimeoutStore!>!
 abstract Excalibur.Testing.Conformance.ScheduleFailureStoreConformanceTestKit.CreateStore() -> Excalibur.Dispatch.Delivery.IScheduleExecutionFailureStore!
 abstract Excalibur.Testing.Conformance.ScheduleStoreConformanceTestKit.CreateStore() -> Excalibur.Dispatch.Delivery.IScheduleStore!
 abstract Excalibur.Testing.Conformance.SchedulerConformanceTestKit.CreateProvider() -> Excalibur.Jobs.IJobSchedulerProvider!
@@ -347,6 +365,7 @@ static Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.CreateAdminSto
 static Excalibur.Testing.Conformance.KeyEscrowServiceConformanceTestKit.CreateKeyMaterial(int size = 32) -> byte[]!
 static Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.StopAndDisposeAsync(params Excalibur.Dispatch.LeaderElection.ILeaderElection![]! elections) -> System.Threading.Tasks.Task!
 static Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.WaitUntilAsync(System.Func<bool>! condition, System.TimeSpan timeout) -> System.Threading.Tasks.Task<bool>!
+static Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.CountUnsentAsync(Excalibur.Dispatch.IOutboxStore! store, string! messageId) -> System.Threading.Tasks.Task<int>!
 static Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit.SupportsSentTracking(Excalibur.Dispatch.IOutboxStore! store) -> bool
 static Excalibur.Testing.Conformance.PositionedProjectionStoreConformanceTestKit.NewId() -> string!
 static Excalibur.Testing.Conformance.Projections.InlineProjectionTestHelper.For<TProjection>() -> Excalibur.Testing.Conformance.Projections.InlineProjectionTestHelper<TProjection!>!
@@ -358,6 +377,9 @@ static Excalibur.Testing.Conformance.TestDomainEvent.Create(string! aggregateId,
 static Excalibur.Testing.Conformance.TestSagaState.Create(System.Guid sagaId) -> Excalibur.Testing.Conformance.TestSagaState!
 static Excalibur.Testing.Conformance.TestSnapshot.Create(string! aggregateId, string! aggregateType, long version, string? state = null) -> Excalibur.Testing.Conformance.TestSnapshot!
 static Excalibur.Testing.Conformance.WorkflowConformanceTestKit.BuildWorkflowHost(Excalibur.EventSourcing.IEventStore! eventStore, System.TimeProvider! timeProvider, System.Action<Microsoft.Extensions.DependencyInjection.IServiceCollection!>! registerWorkflowsAndActivities) -> Microsoft.Extensions.DependencyInjection.ServiceProvider!
+virtual Excalibur.Testing.Conformance.ActivityGroupStoreConformanceTestKit.ActivityGroupExistsAsync_ShouldRespectTenantAndName() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ActivityGroupStoreConformanceTestKit.CreateActivityGroupAsync_DuplicateTripleShouldReturnZero() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ActivityGroupStoreConformanceTestKit.TestCancellationToken.get -> System.Threading.CancellationToken
 virtual Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.CleanupAsync() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.CountAsync_ByApplicationName_ShouldCount() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.AuditStoreConformanceTestKit.CountAsync_EmptyResult_ShouldReturnZero() -> System.Threading.Tasks.Task!
@@ -732,6 +754,7 @@ virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.KeyJournalW
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.KeyJournalWrites_NamingAMissingRequest_ShouldThrowKeyNotFoundException() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ListRequestsAsync_AcrossOwners_ShouldNotReturnAnotherOwnersRequest() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ListRequestsAsync_TenantFilterIsOrdinal_ShouldNotFoldCaseOrPadding() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ListRequestsAsync_WhenTheFilteredSetExceedsOnePage_ShouldPageOverTheFilteredSet() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ListRequestsAsync_WithDateRange_ShouldFilterByDates() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ListRequestsAsync_WithStatusFilter_ShouldFilterByStatus() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.ListRequestsAsync_WithTenantFilter_ShouldFilterByTenant() -> System.Threading.Tasks.Task!
@@ -750,6 +773,7 @@ virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCance
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCancellationAsync_NonExistent_ShouldReturnFalse() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCancellationAsync_Pending_ShouldCancel() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCancellationAsync_Scheduled_ShouldCancel() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCompletionAsync_AfterAMidRunLegalHold_ShouldReportTheRequestLeftTheRun() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCompletionAsync_FromALapsedButUnsupersededHolder_ShouldSucceed() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCompletionAsync_NonExistent_ShouldThrowKeyNotFoundException() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.RecordCompletionAsync_PresentingASupersededClaim_ShouldBeRefused() -> System.Threading.Tasks.Task!
@@ -770,6 +794,9 @@ virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequest
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_NonDuplicateFailure_ShouldNotTranslateToDuplicate() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_ShouldHashDataSubjectId() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_ShouldPersistRequest() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_ShouldRefuseARequestNamingATenantTheDeploymentDidNotResolve() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_ShouldRoundTripTheTenantPartitionUnchanged() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SaveRequestAsync_UnderRequiredTenancy_ShouldVaryTheTenantPartitionByOwner() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.StageKeyDestructionAsync_PresentingASupersededClaim_ShouldBeRefusedAndStageNothing() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.StageKeyDestructionAsync_ShouldNotReportTheGenerationAsDestroyed() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.SubjectSeal_ALapsedSealShouldBeTakenOverAndRefuseItsFormerHolderEverything() -> System.Threading.Tasks.Task!
@@ -784,7 +811,7 @@ virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatu
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_EveryReachableTransition_ShouldAgreeWithTheAuthority() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_LegalHoldOverAClaimedRequest_ShouldLand() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_LegalHoldOverATerminalRequest_ShouldBeRefused() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_NonExistent_ShouldReturnFalse() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_NonExistent_ShouldReportNotFound() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_ReOfferingACertifiedRequest_ShouldBeRefused() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_ReOfferingAPartiallyCompletedRequest_ShouldSucceed() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_ReOfferingARequestFinishedExceptConcurrentWrites_ShouldBeRefused() -> System.Threading.Tasks.Task!
@@ -793,9 +820,11 @@ virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatu
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_ResetToScheduledOfAFailedRequest_ShouldSucceed() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_ShouldUpdateStatus() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ErasureStoreConformanceTestKit.UpdateStatusAsync_TerminalTransitionAfterClaim_ShouldSucceed() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.EventSerializerTypeNameRoundTripConformanceTestKit.ResolveType_OfGetTypeName_ReturnsTheSameType() -> void
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAndLoad_ShouldPreserveEventData() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAndLoad_ShouldPreserveMetadata() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_AboveTheAtomicLimit_ShouldRefuseWholeOrAppendAtomically() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_EmptyEvents_ShouldNotChangeVersion() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_LargerThanOneStatement_ShouldRemainContiguousAndOrdered() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_NonExistentStream_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict() -> System.Threading.Tasks.Task!
@@ -805,6 +834,9 @@ virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_W
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_WithCorrectExpectedVersion_ShouldSucceed() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_WithExpectedVersionBeyondTail_ShouldReturnConcurrencyConflict() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendAsync_WithWrongExpectedVersion_ShouldReturnConcurrencyConflict() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendWithOutboxStagingAsync_ShouldNotStage_WhenTheVersionCheckFails() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendWithOutboxStagingAsync_ShouldPersistEvents_WhenStagingSucceeds() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AppendWithOutboxStagingAsync_ShouldPersistNoEvents_WhenStagingFails() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.AtomicAppendLimit.get -> int?
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.CleanupAsync() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.EventStoreConformanceTestKit.ConcurrentAppend_DifferentAggregates_AllShouldSucceed() -> System.Threading.Tasks.Task!
@@ -875,6 +907,7 @@ virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.Entries_Shoul
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.ExpireLeaseAsync(System.TimeSpan leaseDuration, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.ExpiredLease_MustBeReadmittedByTheRetryDrainRead() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.ExpiredLease_MustBeReclaimableByAnotherProcessor() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.FailedEntryHoldingALiveTerm_MustNotBeAdmittedByTheLeasePath() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.FailedEntry_MustBeReAdmittedByTheLeasePath() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.FailedEntry_MustNotBeReadmittedByTheClaimPath() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.GenerateHandlerType() -> string!
@@ -898,13 +931,23 @@ virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.MarkFailedAsy
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.MarkProcessedAsync_ExistingEntry_ShouldSucceed() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.ProcessedEntry_MustNotBeDemotedByTheProcessingMark() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.ProcessedEntry_MustNotBeReadmittedByTheClaimPath() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RecoveryAdmission_MustRecheckStateFloorAndExpiredOwnership() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RecoveryDisposition_MustBindAdministrativeTenantAndCount() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RecoveryDisposition_MustFenceReceiptsAndPermitOrdinaryRestart() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RecoveryDisposition_MustRejectInvalidRequestsWithoutMutation() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RecoveryInventory_MustIncludeExhaustedEntriesUntilAcknowledged() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.Release_MustNoOpOnAnUnheldClaim_AndMustNotEraseAFinalizedRecord() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.ReleasedClaim_MustBeReadmittedForRedelivery() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.ResetDataAsync() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RetryAdmission_MustNotRecreateAnAbsentEntry() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RetryAdmission_MustUseCurrentRetryState() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RetryFailure_MustPreserveTheMessageAndRejectObsoleteReceipts() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.RetryFailure_MustRespectBackoffCapability() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.SameMessageId_DifferentHandlers_ShouldBeIndependent() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.TryMarkAsProcessedAsync_AlreadyProcessed_ShouldReturnFalse() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.TryMarkAsProcessedAsync_FirstTime_ShouldReturnTrue() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.TryMarkAsProcessed_SameMessageIdInAnotherTenant_MustNotBeSwallowedAsADuplicate() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.InboxStoreConformanceTestKit.TryMarkFailedPreservingTheLeaseAsync(Excalibur.Dispatch.IInboxStore! store, string! messageId, string! handlerType, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task<bool>!
 virtual Excalibur.Testing.Conformance.KeyCacheConformanceTestKit.Cleanup() -> void
 virtual Excalibur.Testing.Conformance.KeyCacheConformanceTestKit.Clear_ShouldRemoveAllEntries() -> void
 virtual Excalibur.Testing.Conformance.KeyCacheConformanceTestKit.Count_ShouldReflectCacheState() -> void
@@ -1030,6 +1073,7 @@ virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.CurrentLe
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.EventTimeout.get -> System.TimeSpan
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.GenerateCandidateId() -> string!
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.GenerateResourceName() -> string!
+virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.HealthSuspensionObservationWindow.get -> System.TimeSpan
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.IsLeader_AfterDispose_ShouldBeFalse() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.LeaderChanged_ShouldFireOnLeadershipChange() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.LostLeadership_ShouldFireWhenStopped() -> System.Threading.Tasks.Task!
@@ -1044,6 +1088,10 @@ virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.StartAsyn
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.StartAsync_SingleCandidate_IsLeaderShouldBeTrue() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.StartAsync_SingleCandidate_ShouldBecomeLeader() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.StopAsync_ShouldRelinquishLeadership() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.UpdateHealth_AfterDispose_ShouldThrowObjectDisposed() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.UpdateHealth_AppliedShouldMeanTheReportIsObservable() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.UpdateHealth_ShouldNeverReportUnknown_InAnyLifecycleState() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.LeaderElectionConformanceTestKit.UpdateHealth_UnhealthyCandidateShouldNotRetakeLeadershipUntilHealthy() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.LegalHoldStoreConformanceTestKit.ActiveHoldQueries_ShouldDeriveInForceAgainstTheGivenInstant() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.LegalHoldStoreConformanceTestKit.ActiveHoldQueries_ShouldExcludeALapsedHoldAndStillReturnIndefiniteAndFutureOnes() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.LegalHoldStoreConformanceTestKit.CleanupAsync() -> System.Threading.Tasks.Task!
@@ -1100,6 +1148,17 @@ virtual Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit.R
 virtual Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit.VerifyBackupAsync_ExpiredBackup_ShouldReturnInvalid() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit.VerifyBackupAsync_NullBackup_ShouldThrowArgumentNullException() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.MasterKeyBackupServiceConformanceTestKit.VerifyBackupAsync_ValidBackup_ShouldReturnValid() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.CreateTestMessage(string! messageId) -> Excalibur.Dispatch.OutboundMessage!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.GenerateMessageId() -> string!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.PreparedSubmission_ShouldFreezeTheSubmissionAgainstLaterCallerMutation() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.PreparedSubmission_ShouldGiveTwoDeadlinesTwoCanonicalIdentities() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.PreparedSubmission_ShouldHandBackACallerOwnedCopyOfTheCanonicalBytes() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.PreparedSubmission_ShouldRetainTheAdmissionDeadlineAsUtcToTheTick() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.Stage_ADifferentSubmissionOnARetainedIdentity_ShouldNotReportAcceptance() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.Stage_ConcurrentAttemptsOnOneSubmission_ShouldInsertExactlyOneRow() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.Stage_PastTheAdmissionDeadline_ShouldRefuseWithoutInserting() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.Stage_ShouldAcceptOnceAndRecogniseTheRetriedSubmission() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.OutboxPreparerConformanceTestKit.TenantId.get -> string!
 virtual Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit.CleanupAllTenantsSentMessagesAsync_ShouldPreserveFailedMessages() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit.CleanupAllTenantsSentMessagesAsync_ShouldPreservePendingMessages() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.OutboxStoreConformanceTestKit.CleanupAllTenantsSentMessagesAsync_ShouldPreserveRecentlySentMessages() -> System.Threading.Tasks.Task!
@@ -1269,7 +1328,12 @@ virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.LoadAsync_Exis
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.LoadAsync_NonExistent_ShouldReturnNull() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.LoadAsync_ReturnsAuthoritativeVersion_AndReloadMutateSaveSucceeds() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.ProcessedEventIds_SurviveTheRoundTrip_SoAReplayIsStillRecognised() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.PurgeAllTenantsCompletedBeforeAsync_PurgesEveryPartition() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.PurgeCompletedBeforeAsync_DoesNotPurgeASagaCompletedAfterTheThreshold_ExpressedInAWesternOffset() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.PurgeCompletedBeforeAsync_PurgesASagaCompletedBeforeTheThreshold_ExpressedInAnEasternOffset() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.PurgeCompletedBeforeAsync_PurgesOnlyTheCallingTenantsSagas() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.ResetDataAsync() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.RetentionPropagationTimeout.get -> System.TimeSpan
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.Sagas_ShouldIsolateBySagaId() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.SaveAndLoad_ShouldPreserveAllProperties() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.SaveAndLoad_ShouldPreserveDateTimeValues() -> System.Threading.Tasks.Task!
@@ -1279,12 +1343,23 @@ virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.SaveAsync_NewS
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.SaveAsync_WithDefaultValues_ShouldSucceed() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.StaleSave_OnMissingSaga_DoesNotResurrect() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.StaleSave_ThrowsConcurrencyException_NoLostUpdate() -> System.Threading.Tasks.Task!
-virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.SupportsOptimisticConcurrency.get -> bool
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.TenantPartitions_MustNotOverwriteEachOthersSagaWithTheSameId() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.TenantScopedLoad_MustNotSeeAnotherTenantsSaga() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.TenantScopedLoad_MustSeeItsOwnSaga() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.UntenantedPartition_MustRoundTripItsOwnSaga() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.SagaStoreConformanceTestKit.UpdateOneSaga_ShouldNotAffectOthers() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_ClaimsAnOverdueTimeout_ExpressedInAnEasternOffset() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_DoesNotClaimAFutureTimeout_ExpressedInAWesternOffset() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_DoesNotClaimTimeoutsThatAreNotYetDue() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_DoesNotReturnAnAlreadyClaimedTimeout() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_RejectsNonPositiveBatchSize() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_ReturnsAtMostBatchSize_WhenMoreTimeoutsAreDue() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_ReturnsExactlyBatchSize_WhenAtLeastThatManyAreDue() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.ClaimDueTimeoutsAsync_UnderConcurrentClaimers_ClaimsEachDueTimeoutExactlyOnce() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.DueTimeoutPropagationTimeout.get -> System.TimeSpan
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.TestCancellationToken.get -> System.Threading.CancellationToken
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.TryRenewClaimAsync_RefusesAClaimThatIsNotTheCurrentOne() -> System.Threading.Tasks.Task!
+virtual Excalibur.Testing.Conformance.SagaTimeoutStoreConformanceTestKit.TryRenewClaimAsync_RenewsTheCurrentClaim_AndLeavesItRetirable() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ScheduleExecutionLeaseRenewalConformanceTestKit.AdministrativeMutationInvalidatesRenewal() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ScheduleExecutionLeaseRenewalConformanceTestKit.CanceledRenewalLeavesOwnershipUnchanged() -> System.Threading.Tasks.Task!
 virtual Excalibur.Testing.Conformance.ScheduleExecutionLeaseRenewalConformanceTestKit.ExpiredAuthorityCannotRenewOrProgress() -> System.Threading.Tasks.Task!

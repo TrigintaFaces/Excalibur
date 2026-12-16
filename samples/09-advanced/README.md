@@ -32,6 +32,7 @@ These samples build on the fundamentals from [01-getting-started/](../01-getting
 1. [cdc/CdcAntiCorruption](cdc/CdcAntiCorruption/) — schema adaptation, backfill, history gap recovery
 2. [cdc/CdcEventStoreElasticsearch](cdc/CdcEventStoreElasticsearch/) — full pipeline: CDC → event store → ES projections
 3. [cdc/CdcJobQuartz](cdc/CdcJobQuartz/) — scheduled CDC alternative (Quartz)
+4. [cdc/SqlServerBackfill](cdc/SqlServerBackfill/) — batched coverage and atomic missing-only imports with retained tombstones
 
 ### Read Side / Data Provider Track
 

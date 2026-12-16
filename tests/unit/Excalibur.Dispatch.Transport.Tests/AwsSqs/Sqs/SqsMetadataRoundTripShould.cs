@@ -249,7 +249,7 @@ public sealed class SqsMetadataRoundTripShould : IAsyncDisposable
         var received = messages[0];
 
         // Standard metadata fields reconstructed from message attributes
-        received.Id.ShouldBe("sqs-recv-1");
+        received.DeliveryId.ShouldBe("sqs-recv-1");
         received.CorrelationId.ShouldBe("corr-recv-123");
         received.MessageType.ShouldBe("OrderCreated");
         received.ContentType.ShouldBe("application/json");
@@ -299,7 +299,7 @@ public sealed class SqsMetadataRoundTripShould : IAsyncDisposable
         messages.Count.ShouldBe(1);
         var received = messages[0];
 
-        received.Id.ShouldBe("sqs-bare-1");
+        received.DeliveryId.ShouldBe("sqs-bare-1");
         received.ContentType.ShouldBeNull();
         received.MessageType.ShouldBeNull();
         received.CorrelationId.ShouldBeNull();

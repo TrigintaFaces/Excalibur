@@ -4,10 +4,16 @@
 # "The operation was canceled", which is byte-identical to a human cancel -- so the symptom names
 # the wrong cause and the real defect is invisible. Measured: this job family went 7m30s, 7m15s,
 # 8m09s, then failed twice at ~10m against a 10-minute cap, and no single run could show that.
-# The informative bounds live IN the run -- RunConfiguration.TestSessionTimeout and
-# --blame-hang-timeout -- which fail with the hung test's name and a dump while artifacts still
-# upload. A job timeout kills the process group and leaves nothing. Step-level timeouts used as
-# retry bounds are a different thing and are not covered by this floor.
+# The bounds that can report a CAUSE live IN the run, and only one of the two names a test.
+# --blame-hang-timeout is PER-TEST and renewed after every test case (the SDK's own help says so),
+# so it fails with the hung test's name and a dump while artifacts still upload: that is the
+# informative bound. RunConfiguration.TestSessionTimeout is a whole-session BACKSTOP and names
+# nothing -- it aborts mid-run and reports whatever had finished, so a healthy suite that outgrows
+# it reads as a test failure with no failing arm. Set the per-test bound to what a test may take and
+# the session bound well above the suite's measured total; a session bound tightened to "what this
+# suite needs" is the job-timeout mistake moved one layer in. A job timeout kills the process group
+# and leaves nothing. Step-level timeouts used as retry bounds are a different thing and are not
+# covered by this floor.
 name: Continuous Integration
 
 on:
@@ -1152,7 +1158,18 @@ jobs:
       # as it does today, so the run is no worse off than before this step existed. This is a
       # warm-up, and a warm-up that can break a build has invented a new way to fail.
       - name: Pre-pull container images
-        run: python3 eng/ci/prepull-test-images.py --filter "${{ matrix.shard.filter }}"
+        shell: pwsh
+        run: |
+          # Shared fixtures live outside the scanned projects. Any leg can reach them
+          # indirectly, so resolve the shared SQL Server pin independently of the shard name.
+          $roster = Join-Path $env:RUNNER_TEMP 'shared-container-image-roster.txt'
+          'tests/Shared/Tests.Shared/Infrastructure/TestContainerImages.cs' | Set-Content $roster
+          $decodedImages = & dotnet eng/tools/RepositoryChecks/bin/Release/net10.0/RepositoryChecks.dll --image-strings $roster
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot decode shared container image declarations.' }
+          $sqlImages = @($decodedImages | Where-Object { $_ -match '^mcr\.microsoft\.com/mssql/server:[A-Za-z0-9][A-Za-z0-9._-]*$' } | Sort-Object -Unique)
+          if ($sqlImages.Count -ne 1) { throw 'Expected exactly one shared SQL Server image pin.' }
+          & python3 eng/ci/prepull-test-images.py --filter '${{ matrix.shard.filter }}' --sql-server-image $sqlImages[0]
+          if ($LASTEXITCODE -ne 0) { throw 'Container image warm-up could not evaluate its inputs.' }
 
       - name: Run Integration Tests
         id: run-integration
@@ -1727,6 +1744,22 @@ jobs:
           retention-days: 30
 
       - name: Run architecture test projects
+        # TestSessionTimeout is the whole-session BACKSTOP described at the top of this file, not a
+        # budget for this suite. At 7 minutes it was aborting healthy runs: measured over the last 20
+        # executing runs of this step, 7 runs on 2026-11-09 took 147-251s and 11 runs between
+        # 2026-12-05 and 2026-12-16 took 264-426s, and EVERY failure in that population sits at
+        # 421-426s with none below 420s -- a cliff at the bound, never a red arm. Two runs of the SAME
+        # commit on 2026-12-16 split 363s (pass) and 421s (abort). On abort this suite's console
+        # logger still printed "Passed! - Failed: 0" over a PARTIAL count beside exit 1, so the step
+        # read as a test failure with nothing to point at.
+        #
+        # 30 minutes is ~4x the observed maximum and fits the job: that aborted run used 47.7 of its
+        # timeout-minutes: 120 with a 7-minute test step, so ~40 minutes goes to the two full-history
+        # checkouts, the locked solution restore and the Roslyn census, leaving ~79 minutes for this
+        # step. --blame-hang-timeout 5m below is unchanged and is what catches a real hang, by name.
+        #
+        # NOT licence to raise it again when the suite grows into it. This suite roughly doubled in
+        # five weeks; that growth is its own tracked finding, not a larger number here.
         run: |
           dotnet test tests/architecture/Boundary.Tests/Boundary.Tests.csproj \
             --configuration Release \
@@ -1736,7 +1769,7 @@ jobs:
             --logger "console;verbosity=minimal" \
             --collect:"XPlat Code Coverage" \
             --results-directory ./TestResults \
-            -- RunConfiguration.TestSessionTimeout=420000 DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
+            -- RunConfiguration.TestSessionTimeout=1800000 DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
 
       - name: Upload architecture test results
         if: always()

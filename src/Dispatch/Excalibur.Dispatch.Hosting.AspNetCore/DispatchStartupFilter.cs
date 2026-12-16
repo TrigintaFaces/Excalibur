@@ -47,11 +47,27 @@ internal sealed partial class DispatchStartupFilter(
 		var outboxOptions = serviceProvider.GetService<IOptions<OutboxConfigurationOptions>>();
 		if (outboxOptions?.Value.Enabled == true)
 		{
-			_ = serviceProvider.GetKeyedService<IOutboxStore>("default")
-				?? throw new InvalidOperationException(
-					$"The outbox is enabled but required service '{nameof(IOutboxStore)}' is not registered. "
-					+ "Register an outbox store via AddSqlServerOutboxStore()/AddPostgresOutboxStore(), "
-					+ "or disable the outbox.");
+			// EITHER CONTRACT SATISFIES THIS, and asking only for IOutboxStore was the defect. A
+			// change-feed provider (Cosmos DB, DynamoDB, Firestore) implements a PEER contract with
+			// different methods, not a subtype, and declares the staging capability at the same seam that
+			// registers its store. Measured: those three packages register IOutboxStore in ZERO files,
+			// against ten for SQL Server. So the keyed lookup alone refused startup to a correctly
+			// configured change-feed host and told it to add a SQL registration -- advice that is wrong
+			// for it and would make its configuration worse if followed. That is the same defect
+			// OutboxStagingWiringValidator already fixed one layer up; this copy was missed.
+			var hasOutboxStore = serviceProvider.GetKeyedService<IOutboxStore>("default") is not null;
+			var declaresStagingCapability = serviceProvider.GetService<Outbox.IOutboxStagingCapability>() is not null;
+			if (!hasOutboxStore && !declaresStagingCapability)
+			{
+				throw new InvalidOperationException(
+					$"The outbox is enabled but no outbox store is registered. Register a store for YOUR "
+					+ "provider: a polling provider such as SQL Server or Postgres registers "
+					+ $"'{nameof(IOutboxStore)}' (AddSqlServerOutboxStore(), AddPostgresOutboxStore()), and a "
+					+ "change-feed provider such as Cosmos DB, DynamoDB or Firestore registers its own "
+					+ "contract and declares the staging capability. Either satisfies this check, so if you "
+					+ "are on a change-feed provider do NOT add a SQL registration -- the store you need is "
+					+ "the one your provider already has. Or disable the outbox.");
+			}
 		}
 
 		// Detect keyed service configuration for DI collision prevention
