@@ -116,6 +116,16 @@ jobs:
 
       - name: Run release rehearsal
         shell: pwsh
+        # Name the candidate this job rehearses: the commit CHECKED OUT above, which on a
+        # pull_request is the head SHA -- the bytes a tag would carry -- and not the test-merge commit
+        # GITHUB_SHA names on that event. eng/pack-local.ps1 refuses when HEAD differs from the
+        # expected candidate and falls back to GITHUB_SHA when nothing names one, so on a pull_request
+        # it compared the head SHA against the merge SHA and refused a checkout that was correct --
+        # and continue-on-error made that refusal advisory, so pack, package composition and
+        # publication state reported FAILED on every PR without ever executing. Keep this expression
+        # identical to the checkout ref above; if they drift, the guard fires and says so.
+        env:
+          COMPOSITION_EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           ./eng/ci/release-rehearsal.ps1 -OutDir ReleaseRehearsalReport
 
