@@ -16,6 +16,32 @@ namespace Boundary.Tests;
 [Trait("Pattern", "Regression")]
 public sealed class DocumentationApiRuleShould
 {
+    [Fact]
+    public void RejectAnExtensionImportedOnlyThroughAShadowedDeclaration()
+    {
+        var earlier = new DocumentationBlock("docs/test.md", 1, "resolve",
+            "public class Command {} public static class Extensions { public static void Ghost(this Command c) {} } public class Stray : MissingBase {}");
+        var nearer = new DocumentationBlock("docs/test.md", 5, "resolve", "public class Command {}");
+        var block = new DocumentationBlock("docs/test.md", 9, "resolve", "new Command().Ghost();");
+
+        var result = DocumentationApiRule.Analyze(block, [earlier, nearer, block], References());
+
+        result.Context.ShouldBeEmpty();
+        result.Selected.ShouldContain(diagnostic => diagnostic.Id == "CS1061");
+    }
+
+    [Fact]
+    public void RevisitAShadowedFenceWhenAnotherDependencyNeedsItsSibling()
+    {
+        var dependency = new DocumentationBlock("docs/test.md", 1, "resolve", "public class Handler : Base {}");
+        var sibling = new DocumentationBlock("docs/test.md", 5, "resolve", "public class Command {} public class Base { public void Run() {} }");
+        var block = new DocumentationBlock("docs/test.md", 9, "resolve", "new Handler().Run(); public class Command {}");
+
+        var result = DocumentationApiRule.Analyze(block, [dependency, sibling, block], References());
+
+        result.Selected.Concat(result.Context).ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("using Excalibur; var o = new Options { Count = 1 };", true)]
     [InlineData("using Excalibur; var o = new Options { Missing = 1 };", false)]

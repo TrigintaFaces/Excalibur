@@ -107,12 +107,22 @@ rather than a quiet fix: a passing test is not a neutral outcome, it is an activ
 Both adapters now accept a supplied identity, and a supplied identity wins:
 
 ```csharp
-// A redelivery: pass the identity the first delivery used, and the framework treats it as the same
-// message. This is what makes an idempotency test meaningful against the in-memory transport.
-await adapter.ReceiveAsync(message, dispatcher, messageId, cancellationToken);
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Transport;
 
-// No identity supplied: one is generated, as before. Correct for a genuinely new message.
-await adapter.ReceiveAsync(message, dispatcher, cancellationToken);
+public static class DeliveryExamples
+{
+    public static async Task ReceiveAsync(InMemoryTransportAdapter adapter, object message, IDispatcher dispatcher,
+        string messageId, CancellationToken cancellationToken)
+    {
+        // A redelivery: pass the identity the first delivery used, and the framework treats it as the same
+        // message. This is what makes an idempotency test meaningful against the in-memory transport.
+        await adapter.ReceiveAsync(message, dispatcher, messageId, cancellationToken);
+
+        // No identity supplied: one is generated, as before. Correct for a genuinely new message.
+        await adapter.ReceiveAsync(message, dispatcher, cancellationToken);
+    }
+}
 ```
 
 **What to do.** Upgrade to `10.0.0-alpha.23` or later, then **re-run any idempotency or
@@ -138,11 +148,20 @@ type and no metadata we generate can describe a type we have never seen. Closing
 seam to supply a source-generated resolver for your own payload types:
 
 ```csharp
-// Reflection-free: your source-generated context covers the types you publish as CloudEvent data.
-builder.AddCloudEvents(MyPayloadContext.Default);
+using Excalibur.Dispatch.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Serialization;
 
-// The parameterless overload is the reflective path, and it is annotated so your own build tells you.
-builder.AddCloudEvents();
+public static class CloudEventRegistration
+{
+    public static void Configure(IDispatchBuilder builder, JsonSerializerContext context)
+    {
+        builder.AddCloudEvents(context);
+    }
+
+    public static void ConfigureWithReflection(IDispatchBuilder builder) =>
+        builder.AddCloudEvents();
+}
 ```
 
 The two overloads are deliberately separate rather than one method that picks a strategy from whether a

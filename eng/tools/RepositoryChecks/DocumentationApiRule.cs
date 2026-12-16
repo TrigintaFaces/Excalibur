@@ -54,13 +54,16 @@ internal static class DocumentationApiRule
             foreach (var candidate in candidates.ToArray())
             {
                 var unit = (CompilationUnitSyntax)candidate.GetRoot();
-                if (!PartialIdentities(unit).Overlaps(partials) && !unit.DescendantNodes().Any(node => (node is BaseTypeDeclarationSyntax type && names.Contains(type.Identifier.ValueText)) || (node is DelegateDeclarationSyntax declaration && names.Contains(declaration.Identifier.ValueText))))
+
+                // A duplicate of an already resolved name must not import unrelated siblings
+                // (including extension methods). Revisit this fence if a later dependency needs it.
+                if (!PartialIdentities(unit).Overlaps(partials)
+                    && !DeclaredNames(unit).Any(name => names.Contains(name) && !declared.Contains(name)))
                 {
                     continue;
                 }
 
-                // Remove executable top-level examples. Preserve declarations in their original
-                // namespace/import scopes; never hoist another fence's imports into this one.
+                // Preserve original namespace/import scopes without hoisting imports.
                 // Drop executable top-level examples, and drop each declaration whose name a NEARER
                 // fence already bound. Filtering PER MEMBER rather than per fence is load-bearing: a
                 // fence that declares one new type alongside two already-bound ones would otherwise be

@@ -38,6 +38,9 @@ Seeding through the event store means:
 ### 1. Define Your Aggregate
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("SystemConfiguration")]
 public sealed class SystemConfiguration : AggregateRoot<Guid>
 {
@@ -56,7 +59,7 @@ public sealed class SystemConfiguration : AggregateRoot<Guid>
         return config;
     }
 
-    protected override void Apply(IDomainEvent @event)
+    protected override bool ApplyEventInternal(IDomainEvent @event)
     {
         switch (@event)
         {
@@ -65,10 +68,15 @@ public sealed class SystemConfiguration : AggregateRoot<Guid>
                 Key = e.Key;
                 Value = e.Value;
                 IsActive = true;
-                break;
+                return true;
+            default:
+                return false;
         }
     }
 }
+
+[MessageName("Contoso.Orders.SystemConfigurationCreated")]
+public sealed record SystemConfigurationCreated(Guid ConfigId, string Key, string Value) : DomainEvent;
 ```
 
 ### 2. Create the Seed Service

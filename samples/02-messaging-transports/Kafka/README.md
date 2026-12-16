@@ -56,6 +56,13 @@ await dispatcher.DispatchAsync(reading, context, cancellationToken: default);
 ### Kafka Configuration
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var bootstrapServers = builder.Configuration["Kafka:BootstrapServers"] ?? "localhost:9092";
 builder.Services.AddKafkaTransport("kafka", kafka =>
 {
     kafka.BootstrapServers(bootstrapServers)
@@ -73,6 +80,8 @@ builder.Services.AddKafkaTransport("kafka", kafka =>
         })
         .MapTopic<SensorReadingEvent>("sensor-readings");
 });
+
+public sealed record SensorReadingEvent(Guid Id) : IDispatchEvent;
 ```
 
 ### Dead-letter publication

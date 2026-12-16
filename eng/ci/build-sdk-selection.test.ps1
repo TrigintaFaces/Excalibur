@@ -1,6 +1,13 @@
 [CmdletBinding()]
 param([string]$RepositoryRoot = (Split-Path (Split-Path $PSScriptRoot)))
 $ErrorActionPreference = 'Stop'
+# The real CI pin must stay exact. Synthetic cases below also test the bootstrapper
+# against repositories with other host resolution policies.
+$pin = Get-Content -Raw -LiteralPath (Join-Path $RepositoryRoot 'global.json') | ConvertFrom-Json
+if ($pin.sdk.rollForward -cne 'disable' -or $pin.sdk.version -cnotmatch '^\d+\.\d+\.\d+$' -or
+    $pin.tools.dotnet -cne $pin.sdk.version) {
+    throw 'global.json must specify one exact SDK version for both sdk.version and tools.dotnet with rollForward disabled.'
+}
 $originalHost = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
 $tokens = $null
 $errors = $null

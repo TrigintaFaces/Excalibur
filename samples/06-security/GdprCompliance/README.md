@@ -85,6 +85,14 @@ The framework's auto-discovery uses these markers for:
 ### 2. Erasure registration (Program.cs)
 
 ```csharp
+using Excalibur.Compliance;
+using Excalibur.Compliance.Erasure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var signingKeyFromSecretManager = Convert.FromBase64String(builder.Configuration["Erasure:SigningKey"]
+    ?? throw new InvalidOperationException("Configure the certificate signing key."));
 builder.Services.AddGdprErasure(options =>
 {
     options.DefaultGracePeriod  = TimeSpan.FromHours(72);

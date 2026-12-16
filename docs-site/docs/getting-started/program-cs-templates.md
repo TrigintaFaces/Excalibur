@@ -123,6 +123,9 @@ dotnet add package Excalibur.Dispatch.SqlServer
 One metapackage includes Dispatch + EventSourcing + SqlServer + Hosting.
 
 ```csharp title="Program.cs"
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
@@ -315,6 +318,9 @@ dotnet add package Excalibur.Dispatch.SqlServer
 ```
 
 ```csharp title="Program.cs"
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Excalibur.Dispatch;
 using Excalibur.Domain.Model;
 using Excalibur.EventSourcing;
@@ -418,7 +424,7 @@ public class TodoAggregate : AggregateRoot<Guid>
     public TodoAggregate() { }
     public TodoAggregate(Guid id) : base(id) { }
 
-    public void Create(string title) => RaiseEvent(new TodoCreated(Id, title));
+    public void Start(string title) => RaiseEvent(new TodoCreated(Id, title));
     public void Complete()
     {
         if (IsComplete) throw new InvalidOperationException("Already complete.");
@@ -443,7 +449,7 @@ public sealed class CreateTodoHandler(
     public async ValueTask<Guid> HandleAsync(CreateTodoAction action, IMessageContext context, CancellationToken ct)
     {
         var todo = new TodoAggregate(Guid.NewGuid());
-        todo.Create(action.Title);
+        todo.Start(action.Title);
         await repo.SaveAsync(todo, ct);
         return todo.Id;
     }

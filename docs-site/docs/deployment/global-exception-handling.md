@@ -161,6 +161,23 @@ only two seams, and they are the ones the Excalibur handler itself uses.
 | `FormatDiagnosticStack(Exception)` | Development only | change how the exception is rendered into the `stack` member |
 
 ```csharp
+using Excalibur.Dispatch.Hosting.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddExceptionHandler<MyExceptionHandler>();
+builder.Services.AddDispatchExceptionHandler();
+
+public sealed class MyLibraryValidationException(string field, string error) : Exception(error)
+{
+    public IDictionary<string, string[]> ToDictionary() =>
+        new Dictionary<string, string[]> { [field] = [Message] };
+}
+
 public sealed class MyExceptionHandler : GlobalExceptionHandler
 {
     public MyExceptionHandler(IHostEnvironment environment,
@@ -176,8 +193,6 @@ public sealed class MyExceptionHandler : GlobalExceptionHandler
 }
 
 // Register your subclass before the framework fallback.
-builder.Services.AddExceptionHandler<MyExceptionHandler>();
-builder.Services.AddDispatchExceptionHandler();
 ```
 
 Handlers run in registration order until one returns `true`. Register the custom handler first;

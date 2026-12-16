@@ -21,11 +21,14 @@ Aggregates are the core building blocks of event-sourced systems. They enforce b
 ## Basic Structure
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
     // State properties
-    public string CustomerId { get; private set; }
+    public string CustomerId { get; private set; } = string.Empty;
     public OrderStatus Status { get; private set; }
     public decimal TotalAmount { get; private set; }
     private readonly List<OrderLine> _lines = [];
@@ -51,7 +54,7 @@ public class Order : AggregateRoot<Guid>
         if (quantity <= 0)
             throw new ArgumentException("Quantity must be positive", nameof(quantity));
 
-        RaiseEvent(new OrderLineAdded(Id, productId, quantity, unitPrice));
+        RaiseEvent(new OrderLineAdded(Id, Guid.NewGuid(), productId, quantity, unitPrice));
     }
 
     public void Submit()
@@ -78,7 +81,7 @@ public class Order : AggregateRoot<Guid>
                 return true;
 
             case OrderLineAdded e:
-                _lines.Add(new OrderLine(e.ProductId, e.Quantity, e.UnitPrice));
+                _lines.Add(new OrderLine(e.LineId, e.ProductId, e.Quantity, e.UnitPrice));
                 TotalAmount += e.Quantity * e.UnitPrice;
                 return true;
 
@@ -91,6 +94,17 @@ public class Order : AggregateRoot<Guid>
         }
     }
 }
+
+public enum OrderStatus { Draft, Submitted }
+
+[MessageName("Contoso.Orders.OrderCreated")]
+public sealed record OrderCreated(Guid OrderId, string CustomerId) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderLineAdded")]
+public sealed record OrderLineAdded(Guid OrderId, Guid LineId, string ProductId, int Quantity, decimal UnitPrice) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderSubmitted")]
+public sealed record OrderSubmitted(Guid OrderId, decimal TotalAmount, DateTime SubmittedAt) : DomainEvent;
 ```
 
 ## Key Components
@@ -129,6 +143,9 @@ public abstract class AggregateRoot<TKey> : IAggregateRoot<TKey>
 Use factory methods instead of public constructors:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
@@ -146,6 +163,16 @@ public class Order : AggregateRoot<Guid>
         var order = new Order();
         order.RaiseEvent(new OrderCreated(orderId, customerId));
         return order;
+    }
+
+    public string CustomerId { get; private set; } = string.Empty;
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderCreated created) return false;
+        Id = created.OrderId;
+        CustomerId = created.CustomerId;
+        return true;
     }
 }
 ```
@@ -326,6 +353,9 @@ public record Money(decimal Amount, string Currency)
 For complex aggregates, use entities:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
@@ -341,7 +371,7 @@ public class Order : AggregateRoot<Guid>
     public void UpdateLineQuantity(Guid lineId, int newQuantity)
     {
         var line = _lines.FirstOrDefault(l => l.Id == lineId)
-            ?? throw new OrderLineNotFoundException(lineId);
+            ?? throw new InvalidOperationException($"Unknown line {lineId}");
 
         if (newQuantity <= 0)
         {
@@ -393,6 +423,12 @@ public class OrderLine
 
     internal void UpdateQuantity(int newQuantity) => Quantity = newQuantity;
 }
+
+[MessageName("Contoso.Orders.OrderLineRemoved")]
+public sealed record OrderLineRemoved(Guid OrderId, Guid LineId) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderLineQuantityUpdated")]
+public sealed record OrderLineQuantityUpdated(Guid OrderId, Guid LineId, int NewQuantity) : DomainEvent;
 ```
 
 ## Best Practices

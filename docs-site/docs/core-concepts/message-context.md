@@ -179,6 +179,7 @@ in the transport abstractions package, so a handler that reads it takes a depend
 deliberately rather than by accident.
 
 ```csharp
+using Excalibur.Dispatch;
 using Excalibur.Dispatch.Transport;
 
 public sealed class OrderPlacedHandler : IEventHandler<OrderPlaced>

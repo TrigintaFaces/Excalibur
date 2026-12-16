@@ -23,6 +23,10 @@ There are two overloads, and which one you call decides whether a distributed ca
 provider, so `CacheMode.Memory` is the mode it can actually serve:
 
 ```csharp
+using Excalibur.Dispatch.Caching;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddDispatchCaching(options =>
 {
     options.Enabled = true;
@@ -35,6 +39,11 @@ services.AddDispatchCaching(options =>
 distributed provider for you, so this is the one to call when you want Redis:
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var services = builder.Services;
 services.AddDispatchCaching(builder.Configuration);
 ```
 

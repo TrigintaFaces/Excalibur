@@ -618,6 +618,9 @@ Implement policies and procedures to protect ePHI from improper alteration or de
 **Code Example:**
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 // Optimistic concurrency via event sourcing
 [MessageName("Contoso.Clinical.DiagnosisUpdated")]
 public sealed record DiagnosisUpdatedEvent(string PatientId, string NewDiagnosis) : DomainEvent;
@@ -633,6 +636,15 @@ public class Patient : AggregateRoot
         // the payload would be a number the writer chose, which is the opposite of a concurrency
         // check. OccurredAt and EventId come from DomainEvent.
         RaiseEvent(new DiagnosisUpdatedEvent(this.Id, newDiagnosis));
+    }
+
+    public string? Diagnosis { get; private set; }
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not DiagnosisUpdatedEvent updated) return false;
+        Diagnosis = updated.NewDiagnosis;
+        return true;
     }
 }
 ```

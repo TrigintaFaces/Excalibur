@@ -257,10 +257,6 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		"IL2072:'serviceType' argument does not satisfy 'DynamicallyAccessedMemberTypes.PublicConstructors' in call to 'Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped(IServiceCollection, Type)'",
 		Justification =
 			"Middleware types are registered at configuration time and are preserved through explicit registration. All middleware types implement IDispatchMiddleware and have their constructors preserved.")]
-	[UnconditionalSuppressMessage(
-		"Trimming",
-		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
-		Justification = "HandlerLifetimeAnalyzer uses reflection for handler constructor inspection which is safe for known registered handler types.")]
 	internal IDispatcher Build()
 	{
 		// Defense in depth — the AddDispatch(configure) entry point already
@@ -324,10 +320,9 @@ public sealed partial class DispatchBuilder : IDispatchBuilder, IDisposable
 		"Trimming",
 		"IL2026:Members annotated with 'RequiresUnreferencedCodeAttribute' require dynamic access otherwise can break functionality when trimming application code",
 		Justification =
-			"The analyzer refuses to attempt the proof where reflection metadata is incomplete: it returns "
-			+ "immediately when RuntimeFeature.IsDynamicCodeSupported is false, so under trimming and Native "
-			+ "AOT it promotes nothing and inspects nothing. The reflective path it is annotated for is "
-			+ "unreachable in exactly the configurations the annotation protects.")]
+			"Native AOT skips promotion before reflection. On trimmed JIT, DI preserves public constructors "
+			+ "of registered implementation types and fields used by handlers remain observable. "
+			+ "HandlerPromotionTrimProbe checks both state isolation and stateless promotion.")]
 	private void PromoteEligibleHandlersIfOptedIn()
 	{
 		if (_options.CrossCutting.Performance.AutoPromoteStatelessHandlersToSingleton)

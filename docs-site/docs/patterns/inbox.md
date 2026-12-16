@@ -414,6 +414,8 @@ For an `IDomainEvent`, the inbox uses its `EventId`. For other messages, it reso
 the context and fallbacks below; a message can supply its own `MessageId`:
 
 ```csharp
+using Excalibur.Dispatch;
+
 public record OrderCreatedEvent(
     Guid OrderId,
     string CustomerId) : IDispatchEvent
@@ -484,11 +486,19 @@ Those marks are worthless after the change anyway — nothing will ever look the
 them on purpose:
 
 ```csharp
-// Step 2 of the upgrade, between draining and deploying.
-// Safe only AFTER the drain: nothing is in flight, so no mark you discard is protecting a live delivery.
-var admin = (IInboxStoreAdmin)inboxStore;
-var purged = await admin.CleanupAllTenantsProcessedEntriesAsync(
-    DateTimeOffset.UtcNow, cancellationToken);
+using Excalibur.Dispatch;
+
+public static class InboxCleanup
+{
+    public static async Task PurgeAsync(IInboxStore inboxStore, CancellationToken cancellationToken)
+    {
+        // Step 2 of the upgrade, between draining and deploying.
+        // Safe only AFTER the drain: nothing is in flight, so no mark you discard is protecting a live delivery.
+        var admin = (IInboxStoreAdmin)inboxStore;
+        var purged = await admin.CleanupAllTenantsProcessedEntriesAsync(
+            DateTimeOffset.UtcNow, cancellationToken);
+    }
+}
 ```
 
 So the full upgrade is: **stop the consumers → drain `Processing` and `Failed` to empty → purge the

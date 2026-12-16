@@ -7,8 +7,8 @@
 #   safety    a source-generated composition must build with ZERO IL2026/IL3050 and no
 #             consumer-side suppression. If it warns, the framework is crying wolf at the one
 #             consumer who did everything right.
-#   liveness  an assembly-scanning composition MUST warn with BOTH IL2026 and IL3050. If it does
-#             not, the annotation is missing or is somewhere the consumer's compiler never reads.
+#   liveness  handler discovery requires untrimmed metadata (IL2026). Upcaster scanning
+#             also constructs generic registrations at runtime (IL3050).
 #   failfast  where the runtime supports no dynamic code there is no default event serializer, and
 #             there cannot be one -- the source-generated serializer needs a JsonSerializerContext
 #             declared over the consumer's own event types. So RESOLVING one without registering it
@@ -38,8 +38,9 @@ verdict_liveness() {
 	grep -q "Excalibur.Dispatch.Aot.LivenessArm" "$log" || {
 		echo "REFUSE liveness: build log never names the probe project; it did not compile"; return 2; }
 	local il2026 il3050
-	il2026=$(grep -cE "(warning|error) IL2026" "$log")
-	il3050=$(grep -cE "(warning|error) IL3050" "$log")
+	# ScanAssembly also raises IL2026. It must not mask a missing AddDispatch annotation.
+	il2026=$(grep -cE 'Program\.cs\([0-9]+,[0-9]+\): (warning|error) IL2026: .*\.AddDispatch\(' "$log")
+	il3050=$(grep -cE 'Program\.cs\([0-9]+,[0-9]+\): (warning|error) IL3050: .*UpcastingBuilder\.ScanAssembly\(' "$log")
 	if [ "$il2026" -gt 0 ] && [ "$il3050" -gt 0 ]; then
 		echo "PASS liveness: assembly-scanning composition warns (IL2026 x$il2026, IL3050 x$il3050)"
 		return 0
@@ -95,14 +96,18 @@ if [ "$ARM" = "--self-test" ]; then
 	echo "self-test: the gate must be able to report each of PASS / FAIL / REFUSE"
 	t "liveness: warns on both codes -> PASS" 0 verdict_liveness \
 		'Excalibur.Dispatch.Aot.LivenessArm
-P.cs(1,1): warning IL2026: x
-P.cs(1,1): warning IL3050: x
+Program.cs(1,1): warning IL2026: DispatchServiceCollectionExtensions.AddDispatch(...)
+Program.cs(2,1): warning IL3050: UpcastingBuilder.ScanAssembly(...)
+' 0
+	t "liveness: both warnings on the upcaster alone -> FAIL" 1 verdict_liveness 'Excalibur.Dispatch.Aot.LivenessArm
+Program.cs(2,1): warning IL2026: UpcastingBuilder.ScanAssembly(...)
+Program.cs(2,1): warning IL3050: UpcastingBuilder.ScanAssembly(...)
 ' 0
 	t "liveness: silent -> FAIL" 1 verdict_liveness 'Excalibur.Dispatch.Aot.LivenessArm
 built ok
 ' 0
 	t "liveness: only IL2026 -> FAIL" 1 verdict_liveness 'Excalibur.Dispatch.Aot.LivenessArm
-P.cs(1,1): warning IL2026: x
+Program.cs(1,1): warning IL2026: DispatchServiceCollectionExtensions.AddDispatch(...)
 ' 0
 	t "liveness: probe never compiled -> REFUSE" 2 verdict_liveness 'some other project
 ' 0
@@ -185,6 +190,7 @@ var services = new ServiceCollection();
 // handlers by scanning, which trimming and native compilation cannot follow. Their compiler
 // must say so -- that is the whole point of the annotation.
 services.AddDispatch(Assembly.GetExecutingAssembly());
+services.AddMessageUpcasting(builder => builder.ScanAssembly(Assembly.GetExecutingAssembly()));
 PROG
 	dotnet build "$PROBE/Excalibur.Dispatch.Aot.LivenessArm.csproj" -c Release --no-incremental -v:m \
 		> "$WORK/liveness.log" 2>&1

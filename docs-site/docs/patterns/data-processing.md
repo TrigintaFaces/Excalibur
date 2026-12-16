@@ -79,30 +79,37 @@ instance; recreate it after a schema migration. The factory transfers ownership 
 connection to each operation.
 
 ```csharp
-using System.Data;
 using Excalibur.Data.SqlServer;
+using Excalibur.Dispatch;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
+using System.Data;
 
-var target = await SqlServerBackfillStore<CustomerImport>.CreateAsync(
-    () => new SqlConnection(connectionString),
-    new SqlServerBackfillOptions<CustomerImport>(
-        schemaName: "dbo",
-        tableName: "CustomerImportTarget",
-        tombstoneColumnName: "IsDeleted",
-        keyColumns:
-        [
-            new("TenantId", SqlDbType.UniqueIdentifier, row => row.TenantId),
-            new("Id", SqlDbType.BigInt, row => row.Id),
-        ],
-        valueColumns:
-        [
-            new("Name", SqlDbType.NVarChar, row => row.Name, size: 200),
-        ]),
-    cancellationToken);
+public static class ImportRegistration
+{
+    public static async Task RegisterAsync(IServiceCollection services, string connectionString, CancellationToken cancellationToken)
+    {
+        var target = await SqlServerBackfillStore<CustomerImport>.CreateAsync(
+            () => new SqlConnection(connectionString),
+            new SqlServerBackfillOptions<CustomerImport>(
+                schemaName: "dbo",
+                tableName: "CustomerImportTarget",
+                tombstoneColumnName: "IsDeleted",
+                keyColumns:
+                [
+                    new("TenantId", SqlDbType.UniqueIdentifier, row => row.TenantId),
+                    new("Id", SqlDbType.BigInt, row => row.Id),
+                ],
+                valueColumns:
+                [
+                    new("Name", SqlDbType.NVarChar, row => row.Name, size: 200),
+                ]),
+            cancellationToken);
 
-services.AddSingleton(target);
-services.AddBackfillRecordHandler<CustomerBackfillHandler, CustomerImport>();
+        services.AddSingleton(target);
+        services.AddBackfillRecordHandler<CustomerBackfillHandler, CustomerImport>();
+    }
+}
 ```
 
 The adapter retains consumer control over which destination determines coverage:

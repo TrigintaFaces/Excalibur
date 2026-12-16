@@ -92,6 +92,10 @@ public class PlaceOrderHandler : IHandleMessages<PlaceOrder>
 
 **Excalibur.Dispatch:**
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+using Excalibur.EventSourcing;
+
 // Action
 public record PlaceOrderAction(
     string OrderId,
@@ -103,13 +107,15 @@ public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
 {
     private readonly IEventSourcedRepository<Order> _repository;
 
+    public PlaceOrderHandler(IEventSourcedRepository<Order> repository) => _repository = repository;
+
     public async ValueTask HandleAsync(
         PlaceOrderAction action,
         IMessageContext context,
         CancellationToken cancellationToken)
     {
         // Create order (raises OrderPlacedEvent internally)
-        var order = Order.Create(action.OrderId, action.CustomerId);
+        var order = Order.Create(action.OrderId, action.CustomerId, action.Items);
 
         // Save aggregate (events published via outbox automatically)
         await _repository.SaveAsync(order, cancellationToken);
@@ -120,13 +126,28 @@ public sealed class PlaceOrderHandler : IActionHandler<PlaceOrderAction>
 [StreamName("Order")]
 public class Order : AggregateRoot
 {
-    public static Order Create(string orderId, string customerId)
+    public static Order Create(string orderId, string customerId, List<OrderItem> items)
     {
         var order = new Order { Id = orderId };
-        order.RaiseEvent(new OrderPlacedEvent(orderId, customerId));
+        order.RaiseEvent(new OrderPlacedEvent(orderId, customerId, items.Sum(item => item.Price * item.Quantity)));
         return order;
     }
+
+    public decimal TotalValue { get; private set; }
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderPlacedEvent placed) return false;
+        Id = placed.OrderId;
+        TotalValue = placed.TotalValue;
+        return true;
+    }
 }
+
+public sealed record OrderItem(decimal Price, int Quantity);
+
+[MessageName("Contoso.Orders.OrderPlacedEvent")]
+public sealed record OrderPlacedEvent(string OrderId, string CustomerId, decimal TotalValue) : DomainEvent;
 ```
 
 **Key Differences:**

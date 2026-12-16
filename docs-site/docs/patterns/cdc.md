@@ -14,17 +14,30 @@ SQL Server CDC and DataProcessing can share one persisted cutoff. Initialize it 
 job starts, using a stable operation ID from configuration:
 
 ```csharp
-var window = new BackfillWindow(operationId, cutoffUtc, fromUtc);
-var coordinator = new SqlServerCdcCutoverCoordinator(
-    () => new SqlConnection(sourceConnectionString),
-    () => new SqlConnection(stateConnectionString));
-var cutover = await coordinator.GetOrCreateAsync(
-    window, databaseOptions, TimeZoneInfo.Utc, cancellationToken);
+using Excalibur.Cdc.SqlServer;
+using Excalibur.Data;
+using Excalibur.Data.DataProcessing;
+using Microsoft.Data.SqlClient;
 
-// Set before building the CDC processor or starting the Quartz host.
-databaseOptions.UseCutover(cutover);
-await orchestration.AddDataTaskForRecordTypeAsync(
-    "CustomerHistory", cutover.Window, cancellationToken);
+public static class CustomerHistory
+{
+    public static async Task StartAsync(Guid operationId, DateTimeOffset cutoffUtc, DateTimeOffset? fromUtc,
+        string sourceConnectionString, string stateConnectionString, DatabaseOptions databaseOptions,
+        IDataOrchestrationManager orchestration, CancellationToken cancellationToken)
+    {
+        var window = new BackfillWindow(operationId, cutoffUtc, fromUtc);
+        var coordinator = new SqlServerCdcCutoverCoordinator(
+            () => new SqlConnection(sourceConnectionString),
+            () => new SqlConnection(stateConnectionString));
+        var cutover = await coordinator.GetOrCreateAsync(
+            window, databaseOptions, TimeZoneInfo.Utc, cancellationToken);
+
+        // Set before building the CDC processor or starting the Quartz host.
+        databaseOptions.UseCutover(cutover);
+        await orchestration.AddDataTaskForRecordTypeAsync(
+            "CustomerHistory", cutover.Window, cancellationToken);
+    }
+}
 ```
 
 Use `Excalibur.Data`, `Excalibur.Cdc.SqlServer`, and `Microsoft.Data.SqlClient` namespaces.
@@ -1117,6 +1130,8 @@ services.AddCdcProcessor(cdc =>
 The framework provides `ICdcStateStore` for checkpoint management. The state store tracks processing positions per database and capture instance:
 
 ```csharp
+using Excalibur.Dispatch;
+
 public class CdcManager
 {
     private readonly ICdcStateStore _stateStore;

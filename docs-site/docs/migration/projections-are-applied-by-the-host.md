@@ -54,6 +54,9 @@ shutting it down waits on work in flight. A container holding an async-only disp
 you tear it down synchronously, so dispose the provider the async way:
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 await using var provider = services.BuildServiceProvider();
 ```
 

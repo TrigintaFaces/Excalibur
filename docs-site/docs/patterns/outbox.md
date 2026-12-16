@@ -1811,6 +1811,9 @@ If your provider is a change-feed store — Cosmos DB, DynamoDB or Firestore —
 framework to resolve, and no aliasing can invent one. Your registration therefore has to say so:
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 // Called at the same seam that registers your store. The provider packages already do this for you;
 // you need it only if you are registering a change-feed store yourself.
 services.DeclareOutboxStagingCapability();
@@ -1831,6 +1834,10 @@ When an event store append commits and the outbox staging that should follow it 
 durable and nothing will publish it. The reconciler walks the global stream and stages what is missing:
 
 ```csharp
+using Excalibur.EventSourcing.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddExcalibur(excalibur => excalibur
     .AddEventSourcing(es => es
         .AddOutboxReconciliation(opts =>

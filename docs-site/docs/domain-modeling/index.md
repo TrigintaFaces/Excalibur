@@ -54,9 +54,14 @@ Excalibur provides building blocks for domain-driven design (DDD): **aggregates*
 Each aggregate is a transactional boundary. All changes within an aggregate must be consistent:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
+    public OrderStatus Status { get; private set; } = OrderStatus.Draft;
+
     public void AddLine(string productId, int quantity, decimal price)
     {
         // All validation happens within the aggregate
@@ -66,6 +71,15 @@ public class Order : AggregateRoot<Guid>
         // State change through events
         RaiseEvent(new OrderLineAdded(Id, productId, quantity, price));
     }
+
+    public decimal Total { get; private set; }
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderLineAdded added) return false;
+        Total += added.Quantity * added.UnitPrice;
+        return true;
+    }
 }
 ```
 
@@ -74,19 +88,15 @@ public class Order : AggregateRoot<Guid>
 Never embed one aggregate inside another:
 
 ```csharp
+using Excalibur.Domain.Model;
+
 // Correct: Reference by ID
 [StreamName("Order")]
-public class Order : AggregateRoot<Guid>
+public abstract class Order : AggregateRoot<Guid>
 {
-    public string CustomerId { get; private set; }  // Just the ID
+    public string CustomerId { get; private set; } = string.Empty;  // Just the ID
 }
-
-// Wrong: Don't embed aggregates
-[StreamName("Order")]
-public class Order : AggregateRoot<Guid>
-{
-    public Customer Customer { get; }  // Never do this
-}
+// Avoid storing a Customer reference here. Resolve the other aggregate by its ID.
 ```
 
 ### 3. Use Events for State Changes
@@ -197,6 +207,8 @@ public record OrderLineAdded(Guid OrderId, string ProductId, int Quantity, decim
 
 [MessageName("Contoso.Orders.OrderSubmitted")]
 public record OrderSubmitted(Guid OrderId) : DomainEvent;
+
+public enum OrderStatus { Draft, Submitted }
 ```
 
 ## Design Guidelines
@@ -214,18 +226,20 @@ Only include what's necessary for consistency:
 ### Choose ID Types Wisely
 
 ```csharp
+using Excalibur.Domain.Model;
+
 // String keys (most common, simple)
 [StreamName("Customer")]
-public class Customer : AggregateRoot { }
+public abstract class Customer : AggregateRoot { }
 
 // Guid keys (distributed systems)
 [StreamName("Order")]
-public class Order : AggregateRoot<Guid> { }
+public abstract class Order : AggregateRoot<Guid> { }
 
 // Strongly-typed IDs (type safety)
 public readonly record struct OrderId(Guid Value);
-[StreamName("Order")]
-public class Order : AggregateRoot<OrderId> { }
+[StreamName("TypedOrder")]
+public abstract class TypedOrder : AggregateRoot<OrderId> { }
 ```
 
 ## Next Steps

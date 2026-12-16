@@ -173,12 +173,18 @@ and a valid case-distinct batch preserving order, versions and payloads. Externa
 expose it to their runner, for example with an xUnit wrapper in the derived fixture:
 
 ```csharp
-[Fact]
-public Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch_Test() =>
-    AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch();
+using Excalibur.Testing.Conformance;
+using Xunit;
 
-[Fact]
-public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
+public abstract class EventStoreTests : EventStoreConformanceTestKit
+{
+    [Fact]
+    public Task AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch_Test() =>
+        AppendAsync_DuplicateEventIdentities_ShouldRejectWholeBatch();
+
+    [Fact]
+    public Task ConformanceSuite_ShouldWireEveryArm_Test() => ConformanceSuite_ShouldWireEveryArm();
+}
 ```
 
 Keep the wrappers for all other applicable arms and the fixture lifecycle. The wiring check detects an

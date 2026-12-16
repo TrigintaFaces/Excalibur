@@ -60,6 +60,9 @@ dotnet run
 ### 1. Event Sourcing (OrderAggregate)
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
@@ -70,7 +73,7 @@ public class OrderAggregate : AggregateRoot<Guid>
     // Commands raise events
     public void RecordPayment(string transactionId, decimal amount)
     {
-        EnsureStatus(OrderStatus.Validated, "process payment");
+        if (Status != OrderStatus.Validated) throw new InvalidOperationException("Validate the order first.");
         RaiseEvent(new PaymentProcessed(Id, transactionId, amount, Version));
     }
 
@@ -81,7 +84,19 @@ public class OrderAggregate : AggregateRoot<Guid>
         // ... other events
         _ => false
     };
+
+    private bool ApplyPaymentProcessed(PaymentProcessed payment)
+    {
+        TotalAmount = payment.Amount;
+        Status = OrderStatus.Paid;
+        return true;
+    }
 }
+
+public enum OrderStatus { Validated, Paid }
+
+[MessageName("Contoso.Orders.PaymentProcessed")]
+public sealed record PaymentProcessed(Guid OrderId, string TransactionId, decimal Amount, long ExpectedVersion) : DomainEvent;
 ```
 
 ### 2. CQRS Commands with FluentValidation

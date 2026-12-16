@@ -49,11 +49,17 @@ Two middlewares used to rate-limit messages — the core `ThrottlingMiddleware` 
 partitioner, which is the shape ASP.NET Core uses.
 
 ```csharp
+using Excalibur.Dispatch.Middleware.Resilience;
+using Excalibur.Dispatch.Options.Middleware;
+using Excalibur.Dispatch.Resilience;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 // Before — the security package's own limiter
-services.AddRateLimiting(options => { /* SecurityRateLimitOptions */ });
+// services.AddRateLimiting(options => { /* SecurityRateLimitOptions */ });
 
 // Now — one limiter, on the core middleware
-builder.UseThrottling();
+services.AddDispatch(builder => builder.UseThrottling());
 
 services.Configure<RateLimitingOptions>(options =>
 {

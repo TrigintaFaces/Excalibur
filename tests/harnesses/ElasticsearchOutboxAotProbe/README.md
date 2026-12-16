@@ -52,9 +52,10 @@ Directory.Build.props intentionally avoids the outer test SDK/xUnit dependency
 injection and test-only warning exemptions. It explicitly enables harness builds,
 and the runner checks that MSBuild did not skip it. Strict compiler/linker
 warnings, disabled reflection JSON and the runtime no-dynamic-code guard are
-required. The evaluated NoWarn check permits only IL2121 among IL tokens, the
-verified SDK10.0.404 default (actual full default:1701;1702;IL2121); it does not
-set NoWarn or permit any other IL waiver. The local props consumes only the scoped
+required. With SDK 10.0.405 the Linux CI probe reported `1701;1702` and the
+Windows evaluation reported `1701;1702;IL2121`. The probe does not set
+`NoWarn` and rejects every IL waiver except the SDK default IL2121.
+The local props consumes only the scoped
 ElasticsearchOutboxProbeIntermediateDir to move this harness's intermediates
 under its fresh evidence/obj directory. Effective BaseIntermediateOutputPath AND
 MSBuildProjectExtensionsPath must match it; dependency intermediates are untouched.

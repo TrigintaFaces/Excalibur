@@ -22,22 +22,28 @@ dotnet add package Excalibur.Dispatch.CloudEvents
 CloudEvents is enabled in one call, on the transport you publish through:
 
 ```csharp
-services.AddDispatch();
+using Excalibur.Dispatch.CloudEvents;
+using Microsoft.Extensions.DependencyInjection;
 
-services.AddKafkaTransport(options => options.BootstrapServers = "localhost:9092")
-        .UseCloudEvents(options =>
-        {
-            options.Source = new Uri("https://orders.example.com");
-            options.Mode = CloudEventMode.Structured;
-        });
+var services = new ServiceCollection();
+services.AddDispatch(dispatch => dispatch.AddCloudEvents(options =>
+{
+    options.DefaultSource = new Uri("https://orders.example.com");
+    options.Mode = CloudEventMode.Structured;
+}));
+services.AddKafkaTransport(kafka => kafka.BootstrapServers("localhost:9092").RequireTls(false));
+services.AddCloudEventsForKafka();
 ```
 
 To wire the encoding without a transport — for an in-process pipeline, or a transport whose
 registration you build yourself — call `AddCloudEvents` and add the middleware:
 
 ```csharp
-services.AddCloudEvents(options => options.Source = new Uri("https://orders.example.com"));
-services.AddDispatch(dispatch => dispatch.UseCloudEvents());
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.AddDispatch(dispatch => dispatch.AddCloudEvents(options =>
+    options.DefaultSource = new Uri("https://orders.example.com")));
 ```
 
 ## Attribute names
@@ -53,7 +59,17 @@ Payload serialization is decided once, at registration. Pass a source-generated
 `JsonSerializerContext` to `AddCloudEvents` and the publish path needs no runtime code generation:
 
 ```csharp
-services.AddCloudEvents(OrderContext.Default, options => options.Source = new Uri("https://orders.example.com"));
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Serialization;
+
+public static class OrderCloudEvents
+{
+    public static void Configure(IServiceCollection services, JsonSerializerContext context)
+    {
+        services.AddDispatch(dispatch => dispatch.AddCloudEvents(context, options =>
+            options.DefaultSource = new Uri("https://orders.example.com")));
+    }
+}
 ```
 
 The reflection-based overload is annotated, so a trimmed build tells you when you have chosen it.

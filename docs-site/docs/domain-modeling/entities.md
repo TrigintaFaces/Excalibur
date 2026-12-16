@@ -44,10 +44,13 @@ public class OrderLine : EntityBase<Guid>
     public override Guid Key => Id;
 
     public OrderLine(string productId, int quantity, decimal unitPrice)
+        : this(Guid.NewGuid(), productId, quantity, unitPrice) { }
+
+    internal OrderLine(Guid id, string productId, int quantity, decimal unitPrice)
     {
-        Id = Guid.NewGuid();
+        Id = id;
         ProductId = productId;
-        Quantity = quantity;
+        UpdateQuantity(quantity);
         UnitPrice = unitPrice;
     }
 
@@ -83,19 +86,24 @@ retrieved1.Equals(retrieved2); // true - same identity
 Entities exist within the boundary of an aggregate and are accessed through the aggregate root:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
+    public OrderStatus Status { get; private set; } = OrderStatus.Draft;
+
     private readonly List<OrderLine> _lines = new();
     public IReadOnlyList<OrderLine> Lines => _lines;
 
     public void AddLine(string productId, int quantity, decimal unitPrice)
     {
         // Entity created within aggregate boundary
-        var line = new OrderLine(productId, quantity, unitPrice);
+        var lineId = Guid.NewGuid();
 
         // Changes go through aggregate root
-        RaiseEvent(new OrderLineAdded(Id, line.Id, productId, quantity, unitPrice));
+        RaiseEvent(new OrderLineAdded(Id, lineId, productId, quantity, unitPrice));
     }
 
     public void UpdateLineQuantity(Guid lineId, int newQuantity)
@@ -116,7 +124,26 @@ public class Order : AggregateRoot<Guid>
         line.UpdateQuantity(e.NewQuantity);
         return true;
     }
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is OrderLineAdded added)
+        {
+            _lines.Add(new OrderLine(added.LineId, added.ProductId, added.Quantity, added.UnitPrice));
+            return true;
+        }
+
+        return change is OrderLineQuantityUpdated updated && Apply(updated);
+    }
 }
+
+public enum OrderStatus { Draft, Submitted }
+
+[MessageName("Contoso.Orders.OrderLineAdded")]
+public sealed record OrderLineAdded(Guid OrderId, Guid LineId, string ProductId, int Quantity, decimal UnitPrice) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderLineQuantityUpdated")]
+public sealed record OrderLineQuantityUpdated(Guid OrderId, Guid LineId, int NewQuantity) : DomainEvent;
 ```
 
 ## Entity Design Patterns
@@ -126,9 +153,25 @@ public class Order : AggregateRoot<Guid>
 Keep modification methods on the entity but validate at the aggregate:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 // Entity provides modification logic
 public class OrderLine : EntityBase<Guid>
 {
+    public override Guid Key { get; }
+    public Guid Id => Key;
+    public string ProductId { get; }
+    public decimal UnitPrice { get; }
+
+    internal OrderLine(Guid id, string productId, int quantity, decimal unitPrice)
+    {
+        Key = id;
+        ProductId = productId;
+        UnitPrice = unitPrice;
+        SetQuantity(quantity);
+    }
+
     public int Quantity { get; private set; }
 
     internal void SetQuantity(int quantity)
@@ -143,6 +186,8 @@ public class OrderLine : EntityBase<Guid>
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
+    public OrderStatus Status { get; private set; } = OrderStatus.Draft;
+
     public void UpdateLineQuantity(Guid lineId, int quantity)
     {
         // Business rule: only draft orders can be modified
@@ -156,7 +201,20 @@ public class Order : AggregateRoot<Guid>
 
         RaiseEvent(new OrderLineUpdated(Id, lineId, quantity));
     }
+
+    private readonly List<OrderLine> _lines = [];
+    private OrderLine FindLine(Guid id) => _lines.Single(line => line.Id == id);
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not OrderLineUpdated updated) return false;
+        FindLine(updated.LineId).SetQuantity(updated.Quantity);
+        return true;
+    }
 }
+
+[MessageName("Contoso.Orders.OrderLineUpdated")]
+public sealed record OrderLineUpdated(Guid OrderId, Guid LineId, int Quantity) : DomainEvent;
 ```
 
 ### Entity Collections
@@ -164,8 +222,10 @@ public class Order : AggregateRoot<Guid>
 Use read-only collection interfaces and internal lists:
 
 ```csharp
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
-public class Order : AggregateRoot<Guid>
+public abstract class Order : AggregateRoot<Guid>
 {
     private readonly List<OrderLine> _lines = new();
 
@@ -188,8 +248,24 @@ public class Order : AggregateRoot<Guid>
 Entities can have behavior beyond simple property access:
 
 ```csharp
+using Excalibur.Domain.Model;
+
 public class OrderLine : EntityBase<Guid>
 {
+    public OrderLine(Guid id, string productId, int quantity, decimal unitPrice)
+    {
+        Id = id;
+        ProductId = productId;
+        UnitPrice = unitPrice;
+        SetQuantity(quantity);
+    }
+
+    internal void SetQuantity(int quantity)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(quantity);
+        Quantity = quantity;
+    }
+
     public Guid Id { get; }
     public string ProductId { get; }
     public int Quantity { get; private set; }
@@ -265,9 +341,14 @@ through changes to its attributes?
 Entities maintain their identity throughout their lifecycle:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
+    public OrderStatus Status { get; private set; } = OrderStatus.Draft;
+
     public void RemoveLine(Guid lineId)
     {
         var line = _lines.FirstOrDefault(l => l.Id == lineId)
@@ -286,7 +367,18 @@ public class Order : AggregateRoot<Guid>
         Total = _lines.Sum(l => l.Quantity * l.UnitPrice);
         return true;
     }
+
+    private readonly List<OrderLine> _lines = [];
+    public decimal Total { get; private set; }
+
+    protected override bool ApplyEventInternal(IDomainEvent change) =>
+        change is OrderLineRemoved removed && Apply(removed);
 }
+
+[MessageName("Contoso.Orders.OrderLineRemoved")]
+public sealed record OrderLineRemoved(Guid OrderId, Guid LineId, string ProductId) : DomainEvent;
+
+public enum OrderStatus { Draft, Submitted }
 ```
 
 ## Best Practices

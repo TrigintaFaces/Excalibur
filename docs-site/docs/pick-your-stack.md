@@ -141,6 +141,10 @@ supplies, so this preset has nothing to build it from. A host that wants one reg
 declares the outbox against it:
 
 ```csharp
+using Excalibur.Data;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddExcalibur(x => x
     .AddOutbox(o => o
         // ConnectionFactory takes a Func<IServiceProvider, IDb> — this is the
@@ -332,6 +336,14 @@ Complete provider + transport — everything you need:
 ```
 
 ```csharp
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var services = builder.Services;
+var connectionString = Environment.GetEnvironmentVariable("DATABASE_CONNECTION")
+    ?? throw new InvalidOperationException("Set DATABASE_CONNECTION.");
 // The outbox this preset registers is not drained unless you enable background
 // processing or run IOutboxProcessor yourself — see the warning above.
 services.AddExcaliburSqlServer(sql =>
@@ -343,7 +355,8 @@ services.AddExcaliburSqlServer(sql =>
 
 services.AddDispatchRabbitMQ(rmq =>
 {
-    rmq.ConnectionString = "amqps://orders:orders@localhost";
+    rmq.ConnectionString(builder.Configuration["RabbitMQ"]
+        ?? throw new InvalidOperationException("Configure RabbitMQ."));
 });
 
 services.AddDispatch(dispatch =>

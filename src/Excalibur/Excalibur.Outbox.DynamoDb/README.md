@@ -95,33 +95,43 @@ deliver, so a loop built on the subscription alone is at-most-once:
 | Two subscriptions on one outbox | Both deliver every message. There is no lease |
 
 ```csharp
-// The default start is each shard's first record, so a message stored before this line runs IS
-// delivered — while the stream still retains it, which is 24 hours. A record older than that is gone,
-// and the scheduled sweep below is what finds it. Nothing is persisted between runs, so this also
-// replays messages you already published: be idempotent on the message id.
-var subscription = await _outbox.SubscribeToNewMessagesAsync(null, ct);
+using Excalibur.Data.CloudNative;
+using Microsoft.Extensions.Logging;
 
-await foreach (var change in subscription.ReadChangesAsync(ct))
+public static class OutboxForwarder
 {
-    if (change.Document is null)
+    public static async Task ForwardAsync(ICloudNativeOutboxStore outbox, Func<CloudOutboxMessage, Task> publish,
+        ILogger logger, int maxAttempts, CancellationToken ct)
     {
-        continue;
-    }
+        // The default start is each shard's first record, so a message stored before this line runs IS
+        // delivered — while the stream still retains it, which is 24 hours. A record older than that is gone,
+        // and the scheduled sweep below is what finds it. Nothing is persisted between runs, so this also
+        // replays messages you already published: be idempotent on the message id.
+        var subscription = await outbox.SubscribeToNewMessagesAsync(null, ct);
 
-    try
-    {
-        await _messageBroker.PublishAsync(change.Document);
-        await _outbox.MarkAsPublishedAsync(change.DocumentId, change.PartitionKey, ct);
-    }
-    catch (Exception ex) when (change.Document.RetryCount < maxAttempts)
-    {
-        // Recording the failure rewrites the message, which puts it back on this feed.
-        await _outbox.IncrementRetryCountAsync(change.DocumentId, change.PartitionKey, ex.Message, ct);
-    }
-    catch (Exception ex)
-    {
-        // Out of attempts: it stays unpublished in the store. Alert on it; the sweep below will see it too.
-        _logger.LogError(ex, "Outbox message {MessageId} was not sent", change.DocumentId);
+        await foreach (var change in subscription.ReadChangesAsync(ct))
+        {
+            if (change.Document is null)
+            {
+                continue;
+            }
+
+            try
+            {
+                await publish(change.Document);
+                await outbox.MarkAsPublishedAsync(change.DocumentId, change.PartitionKey, ct);
+            }
+            catch (Exception ex) when (change.Document.RetryCount < maxAttempts)
+            {
+                // Recording the failure rewrites the message, which puts it back on this feed.
+                await outbox.IncrementRetryCountAsync(change.DocumentId, change.PartitionKey, ex.Message, ct);
+            }
+            catch (Exception ex)
+            {
+                // Out of attempts: it stays unpublished in the store. Alert on it; the sweep below will see it too.
+                logger.LogError(ex, "Outbox message {MessageId} was not sent", change.DocumentId);
+            }
+        }
     }
 }
 ```

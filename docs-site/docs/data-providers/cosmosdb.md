@@ -145,22 +145,32 @@ var boundedOptions = ConsistencyOptions.WithBoundedStaleness(
 Subscribe to real-time document changes:
 
 ```csharp
-var subscription = await provider.CreateChangeFeedSubscriptionAsync<Order>(
-    containerName: "orders",
-    options: new ChangeFeedOptions
-    {
-        Position = ChangeFeedPosition.Beginning,
-        MaxBatchSize = 100,
-        PollingInterval = TimeSpan.FromSeconds(5)
-    },
-    cancellationToken: ct);
+using Excalibur.Data.CloudNative;
 
-await subscription.StartAsync(ct);
-
-await foreach (var change in subscription.ReadChangesAsync(ct))
+public static class OrderChanges
 {
-    // Process change event
+    public static async Task SubscribeAsync(ICloudNativePersistenceChangeFeed provider, CancellationToken ct)
+    {
+        var subscription = await provider.CreateChangeFeedSubscriptionAsync<Order>(
+            containerName: "orders",
+            options: new ChangeFeedOptions
+            {
+                Position = ChangeFeedPosition.Beginning,
+                MaxBatchSize = 100,
+                PollingInterval = TimeSpan.FromSeconds(5)
+            },
+            cancellationToken: ct);
+
+        await subscription.StartAsync(ct);
+
+        await foreach (var change in subscription.ReadChangesAsync(ct))
+        {
+            // Process change event
+        }
+    }
 }
+
+public sealed record Order(string Id);
 ```
 
 ### Durable Change Feed Continuation

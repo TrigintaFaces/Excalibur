@@ -21,10 +21,24 @@ Use the immutable `BackfillWindow` returned by the SQL Server CDC cutover coordi
 enqueueing historical work:
 
 ```csharp
-services.AddDataProcessor<CustomerBackfillProcessor>();
-services.AddBackfillRecordHandler<CustomerBackfillHandler, CustomerRow>();
+using Excalibur.Data;
+using Excalibur.Data.DataProcessing;
+using Microsoft.Extensions.DependencyInjection;
 
-await manager.AddDataTaskForRecordTypeAsync(processorName, cutover.Window, cancellationToken);
+public static class CustomerBackfill
+{
+    public static async Task RegisterAsync<TProcessor, THandler, TRow>(IServiceCollection services, IDataOrchestrationManager manager, string processorName,
+        BackfillWindow window, CancellationToken cancellationToken)
+        where TProcessor : class, IDataProcessor
+        where THandler : class, IBackfillRecordHandler<TRow>
+        where TRow : class
+    {
+        services.AddDataProcessor<TProcessor>();
+        services.AddBackfillRecordHandler<THandler, TRow>();
+
+        await manager.AddDataTaskForRecordTypeAsync(processorName, window, cancellationToken);
+    }
+}
 ```
 
 The processor derives from `DataProcessor<T>` and implements `IBackfillRecordFetcher<T>`.

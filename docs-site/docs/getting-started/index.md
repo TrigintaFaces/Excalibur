@@ -317,8 +317,8 @@ dotnet add package Excalibur.LeaderElection
 ### Unified Registration
 
 Use `AddExcalibur()` as the single entry point. Messaging, event sourcing, the outbox and the other
-subsystems all compose inside one block, so you need no second top-level call — including when you
-publish with trimming or Native AOT, as long as you register handlers with `AddDiscoveredHandlers()`.
+subsystems all compose inside one block, with a single messaging pipeline — including when you
+publish with trimming or Native AOT, when you register handlers explicitly or with the generated `AddDiscoveredHandlers()`.
 
 Feature methods are provided by their feature packages:
 - `.AddDispatch(...)` => `Excalibur.Hosting` (bridges to the Dispatch pipeline)
@@ -332,17 +332,21 @@ Messaging is configured in the same block: `AddDispatch` is available **on the E
 transports, pipeline and middleware compose alongside the other subsystems.
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.EventSourcing.SqlServer;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+var connectionString = Environment.GetEnvironmentVariable("DATABASE_CONNECTION")
+    ?? throw new InvalidOperationException("Set DATABASE_CONNECTION.");
+// Register one handler explicitly. For generated discovery instead, replace this
+// line with .AddDiscoveredHandlers() before .UseRabbitMQ() below.
+builder.Services.AddActionHandler<PrintOrder, PrintOrderHandler>();
 builder.Services.AddExcalibur(excalibur =>
 {
     excalibur
         .AddDispatch(dispatch => dispatch
-            // REQUIRED when you configure Dispatch yourself: this overload registers exactly
-            // the handlers you name and scans nothing on its own, so a block that names none
-            // starts up with nothing to handle your messages.
-            //
-            // AddDiscoveredHandlers() is source-generated at compile time — zero reflection,
-            // and it keeps this composition publishable with trimming and Native AOT.
-            .AddDiscoveredHandlers()
             .UseRabbitMQ(rmq => rmq.HostName("localhost"))
             .UseObservability())
         .AddEventSourcing(es => es.UseEventStore<SqlServerEventStore>())
@@ -357,6 +361,19 @@ builder.Services.AddExcalibur(excalibur =>
             .UseSqlServer(sql => sql.ConnectionString(connectionString))
             .WithOptions(o => o.LeaseDuration = TimeSpan.FromSeconds(30)));
 });
+
+public sealed record Order(Guid Id);
+
+public sealed record PrintOrder(Guid OrderId) : IDispatchAction;
+
+public sealed class PrintOrderHandler : IActionHandler<PrintOrder>
+{
+    public ValueTask HandleAsync(PrintOrder action, IMessageContext context, CancellationToken ct)
+    {
+        Console.WriteLine(action.OrderId);
+        return ValueTask.CompletedTask;
+    }
+}
 ```
 
 `AddDiscoveredHandlers()` does not ship in a package — the analyzer that comes with
@@ -381,9 +398,13 @@ Three consequences worth knowing before you call it:
 If you would rather not rely on generated code, `AddHandlersFromAssembly` finds handlers at run time:
 
 ```csharp
-.AddDispatch(dispatch => dispatch
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services.AddDispatch(dispatch => dispatch
     .AddHandlersFromAssembly(typeof(Program).Assembly)
-    .UseRabbitMQ(rmq => rmq.HostName("localhost")))
+    .UseRabbitMQ(rmq => rmq.HostName("localhost")));
 ```
 
 This is the convenience path, and it is **not** equivalent. It scans the assembly reflectively and

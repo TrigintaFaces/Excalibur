@@ -679,6 +679,11 @@ public class PlaceOrderCommandValidator : RequestValidator<PlaceOrderCommand>
 Configure transaction behavior per request:
 
 ```csharp
+using Excalibur.Application.Requests.Commands;
+using Excalibur.Dispatch.Middleware.Transaction;
+using Excalibur.Dispatch.Options.Middleware;
+using System.Transactions;
+
 // Declare the transaction on the message type. TransactionMiddleware reads this attribute and the
 // configured TransactionOptions; the settings are honoured by the transaction service that opens the scope.
 [Transaction(

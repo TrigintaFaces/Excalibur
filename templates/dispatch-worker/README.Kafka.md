@@ -29,8 +29,20 @@ Setting the opt-in outside Development throws during host construction. Developm
 Use the registered `IPayloadSerializer` to serialize `OrderCreatedEvent`. Its output already includes the serializer ID byte (`2` for this System.Text.Json configuration), followed by UTF-8 JSON with camelCase property names. Send those bytes unchanged; do not add a second prefix or send bare JSON.
 
 ```csharp
-var serializer = host.Services.GetRequiredService<IPayloadSerializer>();
-var body = serializer.Serialize(new OrderCreatedEvent(Guid.NewGuid(), "product-42", 2));
+using Excalibur.Dispatch.Serialization;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+public static class OrderProducer
+{
+    public static byte[] SerializeOrder(IHost host)
+    {
+        var serializer = host.Services.GetRequiredService<IPayloadSerializer>();
+        return  serializer.Serialize(new OrderCreatedEvent(Guid.NewGuid(), "product-42", 2));
+    }
+}
+
+public sealed record OrderCreatedEvent(Guid Id, string Product, int Quantity);
 ```
 
 The example needs `Company.DispatchWorker.Handlers`, `Excalibur.Dispatch.Serialization`, and `Microsoft.Extensions.DependencyInjection`. Publish `body` to the configured topic with UTF-8 Kafka headers:

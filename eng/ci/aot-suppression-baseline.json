@@ -334,9 +334,9 @@
     },
     {
       "file": "src/Dispatch/Excalibur.Dispatch/Configuration/DispatchBuilder.cs",
-      "justification": "HandlerLifetimeAnalyzer uses reflection for handler constructor inspection which is safe for known registered handler types.",
+      "justification": "Native AOT skips promotion before reflection. On trimmed JIT, DI preserves public constructors of registered implementation types and fields used by handlers remain observable. HandlerPromotionTrimProbe checks both state isolation and stateless promotion.",
       "warningId": "IL2026",
-      "line": 260
+      "line": 319
     },
     {
       "file": "src/Dispatch/Excalibur.Dispatch/Configuration/DispatchBuilder.cs",

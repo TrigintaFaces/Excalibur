@@ -134,6 +134,9 @@ services.AddMonitoredResilientElasticsearchServices(configuration);
 ### Index Management
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddElasticsearchIndexManagement();
 ```
 

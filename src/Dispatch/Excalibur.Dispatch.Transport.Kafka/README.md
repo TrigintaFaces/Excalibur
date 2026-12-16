@@ -60,6 +60,11 @@ services.AddDispatch(dispatch =>
 Without the dispatch builder, register the transport directly:
 
 ```csharp
+using Confluent.Kafka;
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddKafkaTransport(kafka =>
 {
     kafka.BootstrapServers("kafka.example.com:9093")
@@ -67,6 +72,8 @@ services.AddKafkaTransport(kafka =>
          .ConfigureConsumer(consumer => consumer.GroupId("my-consumer-group"))
          .MapTopic<OrderCreated>("orders-events");
 });
+
+public sealed record OrderCreated(Guid Id) : IDispatchEvent;
 ```
 
 Pass a name to identify the transport configuration:
@@ -210,6 +217,11 @@ in your `AddKafkaTransport` registration when configuring another transport.
 #### Basic Configuration
 
 ```csharp
+using Confluent.Kafka;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "localhost:9092";
@@ -225,6 +237,10 @@ services.Configure<KafkaOptions>("kafka", options =>
 #### Multiple Brokers
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "broker1:9092,broker2:9092,broker3:9092";
@@ -245,7 +261,12 @@ KAFKA__CONSUMER__MAXBATCHSIZE=100
 ```
 
 ```csharp
-services.Configure<KafkaOptions>("kafka", configuration.GetSection("Kafka"));
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services.Configure<KafkaOptions>("kafka", builder.Configuration.GetSection("Kafka"));
 ```
 
 ### Authentication
@@ -253,6 +274,10 @@ services.Configure<KafkaOptions>("kafka", configuration.GetSection("Kafka"));
 #### SASL/PLAIN (Username/Password)
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
@@ -266,6 +291,10 @@ services.Configure<KafkaOptions>("kafka", options =>
 #### SASL/SCRAM (Recommended for Production)
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
@@ -279,6 +308,10 @@ services.Configure<KafkaOptions>("kafka", options =>
 #### TLS/SSL Only (No SASL)
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
@@ -293,6 +326,10 @@ services.Configure<KafkaOptions>("kafka", options =>
 #### AWS MSK with IAM Authentication
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "b-1.mycluster.abc123.kafka.us-east-1.amazonaws.com:9098";
@@ -308,6 +345,12 @@ services.Configure<KafkaOptions>("kafka", options =>
 #### Consumer Settings
 
 ```csharp
+using Confluent.Kafka;
+using Excalibur.Dispatch.Delivery.BatchProcessing;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     // Connection
@@ -351,6 +394,10 @@ Broker/consumer settings live on `KafkaOptions`; CloudEvent publishing settings
 nested `Producer` object.
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "kafka.example.com:9093";
@@ -359,6 +406,10 @@ services.Configure<KafkaOptions>("kafka", options =>
 ```
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     // Partitioning
@@ -373,6 +424,11 @@ services.Configure<KafkaCloudEventOptions>("kafka", options =>
 #### CloudEvents Configuration
 
 ```csharp
+using Excalibur.Dispatch.Options.Resilience;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     // Topic settings
@@ -443,6 +499,11 @@ Measure CPU use, payload size, and throughput with your messages before selectin
 ### Retry Policies
 
 ```csharp
+using Excalibur.Dispatch.Options.Resilience;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     options.Producer.RetrySettings = new KafkaRetryOptions
@@ -494,6 +555,10 @@ metadata. Register the transport before the health check so that a producer exis
 - **Partition Key**: Choose keys that distribute load evenly
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 // Partitioning configuration example
 services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
@@ -516,6 +581,11 @@ services.Configure<KafkaCloudEventOptions>("kafka", options =>
 These settings are illustrations, not measured throughput recommendations. Evaluate completed processing, memory use and recovery under the application's ordering requirements before changing batch or prefetch sizes.
 
 ```csharp
+using Excalibur.Dispatch.Channels;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.Consumer.MaxBatchSize = 500;          // Larger batches
@@ -525,6 +595,10 @@ services.Configure<KafkaOptions>("kafka", options =>
 ```
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     options.Producer.AcknowledgmentLevel = KafkaAckLevel.Leader;  // Weaker acknowledgment requirement
@@ -539,6 +613,10 @@ The producer example above weakens delivery guarantees. It is not a behavior-pre
 #### Consumer Timing Configuration Example
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.Consumer.MaxBatchSize = 1;            // One record per batch
@@ -553,6 +631,10 @@ These values do not establish an end-to-end latency bound. Ensure poll and sessi
 #### Transaction-Related Configuration
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     options.Producer.EnableIdempotentProducer = true;    // Idempotent writes
@@ -563,6 +645,10 @@ services.Configure<KafkaCloudEventOptions>("kafka", options =>
 ```
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.Consumer.EnableAutoCommit = false;    // Manual offset commits
@@ -728,6 +814,12 @@ posture and the consumer tuning; `KafkaCloudEventOptions` carries the CloudEvent
 partitioning and producer settings.
 
 ```csharp
+using Confluent.Kafka;
+using Excalibur.Dispatch.Delivery.BatchProcessing;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     // Connection
@@ -770,6 +862,11 @@ services.Configure<KafkaOptions>("kafka", options =>
 ```
 
 ```csharp
+using Excalibur.Dispatch.Options.Resilience;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaCloudEventOptions>("kafka", options =>
 {
     // Topics

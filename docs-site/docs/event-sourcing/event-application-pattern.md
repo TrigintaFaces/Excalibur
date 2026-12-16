@@ -22,6 +22,9 @@ Excalibur uses a specific naming convention for applying events in event-sourced
 Excalibur uses the **RaiseEvent/Apply** pattern:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("Order")]
 public class Order : AggregateRoot<Guid>
 {
@@ -59,6 +62,14 @@ public class Order : AggregateRoot<Guid>
         Status = OrderStatus.Submitted;
     }
 }
+
+public enum OrderStatus { Draft, Submitted }
+
+[MessageName("Contoso.Orders.OrderCreated")]
+public sealed record OrderCreated(Guid OrderId) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderSubmitted")]
+public sealed record OrderSubmitted(Guid OrderId, DateTime SubmittedAt) : DomainEvent;
 ```
 
 ## Method Responsibilities
@@ -412,13 +423,13 @@ Events describe things that happened:
 
 ```csharp
 // Good: Past tense
-public record OrderSubmitted(...);
-public record PaymentReceived(...);
-public record InventoryReserved(...);
+public record OrderSubmitted(Guid Id);
+public record PaymentReceived(Guid Id);
+public record InventoryReserved(Guid Id);
 
 // Avoid: Present tense or commands
-public record SubmitOrder(...);  // This is a command, not an event
-public record ReceivePayment(...);
+public record SubmitOrder(Guid Id);  // This is a command, not an event
+public record ReceivePayment(Guid Id);
 ```
 
 ## Next Steps

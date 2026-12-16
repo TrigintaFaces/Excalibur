@@ -68,20 +68,17 @@ property of the handler running inside the transaction, so an implementation tha
 requested level should throw rather than quietly substitute another.
 
 ```csharp
-public sealed class MyTransactionService : ITransactionService
+using Excalibur.Dispatch.Middleware.Transaction;
+using Microsoft.Data.SqlClient;
+using System.Data.Common;
+
+public sealed class MyTransactionService(Func<SqlConnection> connectionFactory,
+    Func<SqlConnection, DbTransaction, TimeSpan, ITransaction> wrap) : ITransactionService
 {
-    private readonly Func<SqlConnection> _connectionFactory;
-
-    public MyTransactionService(Func<SqlConnection> connectionFactory) =>
-        _connectionFactory = connectionFactory;
-
     public async Task<ITransaction> BeginTransactionAsync(
         TransactionConfiguration configuration,
         CancellationToken cancellationToken)
     {
-        var connection = _connectionFactory();
-        await connection.OpenAsync(cancellationToken);
-
         // System.Data and System.Transactions each declare an IsolationLevel, and their members do not
         // correspond by value. The configuration carries the System.Transactions one.
         var level = configuration.IsolationLevel switch
@@ -95,11 +92,27 @@ public sealed class MyTransactionService : ITransactionService
                 $"This service cannot provide isolation level {configuration.IsolationLevel}."),
         };
 
-        var transaction = await connection.BeginTransactionAsync(level, cancellationToken);
-
-        // ADO.NET has no transaction-wide timeout: apply configuration.Timeout as the CommandTimeout on
-        // the commands this transaction runs, or as a linked CancellationTokenSource around them.
-        return new MyTransaction(connection, transaction, configuration.Timeout);
+        var connection = connectionFactory();
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            var transaction = await connection.BeginTransactionAsync(level, cancellationToken);
+            try
+            {
+                // The wrapper owns both resources and enforces the timeout across commands.
+                return wrap(connection, transaction, configuration.Timeout);
+            }
+            catch
+            {
+                await transaction.DisposeAsync();
+                throw;
+            }
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
     }
 }
 ```
@@ -169,15 +182,24 @@ framework's scope option defaults to `Required`** — which means *enlist in an 
 exists, otherwise start one*. Open a scope, dispatch, complete:
 
 ```csharp
-using var scope = new TransactionScope(
-    TransactionScopeOption.Required,
-    new TransactionOptions { IsolationLevel = IsolationLevel.ReadCommitted },
-    TransactionScopeAsyncFlowOption.Enabled);   // required: the dispatches are async
+using System.Transactions;
 
-await dispatcher.SendAsync(new DebitAccount(from, amount), ct);
-await dispatcher.SendAsync(new CreditAccount(to, amount), ct);
+public static class Transfer
+{
+    public static async Task TransferAsync(Func<CancellationToken, Task> debit, Func<CancellationToken, Task> credit,
+        CancellationToken ct)
+    {
+        using var scope = new TransactionScope(
+            TransactionScopeOption.Required,
+            new System.Transactions.TransactionOptions { IsolationLevel = IsolationLevel.ReadCommitted },
+            TransactionScopeAsyncFlowOption.Enabled);   // required: the dispatches are async
 
-scope.Complete();   // both commands commit together; omit this and both roll back
+        await debit(ct);
+        await credit(ct);
+
+        scope.Complete();   // both commands commit together; omit this and both roll back
+    }
+}
 ```
 
 `TransactionScopeAsyncFlowOption.Enabled` is not optional here — without it the ambient transaction does
@@ -194,6 +216,10 @@ not flow across the first `await` and each command silently gets its own transac
 | `Suppress` | Runs with **no** ambient transaction | the work must not hold locks taken by the surrounding unit, or must be visible before it commits |
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Middleware.Transaction;
+using System.Transactions;
+
 // Written even if the enclosing transfer rolls back.
 [Transaction(ScopeOption = TransactionScopeOption.RequiresNew)]
 public sealed class RecordTransferAttempt : IDispatchMessage { }

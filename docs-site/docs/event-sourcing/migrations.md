@@ -553,6 +553,10 @@ cannot close that window — the host is already serving by the time the first p
 Three opt-in checks run once at host startup and refuse the start instead:
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
 builder.Services
     .AddEventStoreSchemaValidation()      // the event-store table
     .AddSnapshotStoreSchemaValidation()   // the snapshot table

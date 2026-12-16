@@ -132,7 +132,7 @@ Writing the provider is half of it; the framework has to resolve yours instead o
 cover all thirty-two, and the per-contract sections below name the exact call for each.
 
 **A dedicated registration method**, where one exists — `AddOutbox<TStore>`,
-`AddLeaderElection<TImplementation>`, `AddAuditLogging<TAuditStore>` and friends. Prefer these: they
+`AddAuditLogging<TAuditStore>` and friends. Prefer these: they
 register the contract *and* the surrounding machinery (options, hosted services, the capability checks
 that fail at startup rather than on first message) in one call.
 
@@ -143,12 +143,19 @@ your store declares no tenant mechanism. A tenant-owned store registered with a 
 how a multi-tenant host ends up serving one tenant's rows to another.
 
 ```csharp
+using Excalibur.EventSourcing;
 using Microsoft.Extensions.DependencyInjection;
 
-// Both overloads exist: container-activated, or your own factory.
-services.AddTenantAwareStore<ISnapshotStore, MySnapshotStore>();
-services.AddTenantAwareStore<ISnapshotStore, MySnapshotStore>(sp =>
-    new MySnapshotStore(sp.GetRequiredService<IMyConnectionFactory>()));
+public static class SnapshotStoreRegistration
+{
+    public static void Register<TSnapshotStore>(IServiceCollection services, Func<IServiceProvider, TSnapshotStore> factory)
+        where TSnapshotStore : class, ISnapshotStore
+    {
+        // Choose one registration. Use a factory when construction needs custom logic.
+        // services.AddTenantAwareStore<ISnapshotStore, TSnapshotStore>();
+        services.AddTenantAwareStore<ISnapshotStore, TSnapshotStore>(factory);
+    }
+}
 ```
 
 **A plain lifetime registration against the interface**, for the rest. The framework registers its own
@@ -202,11 +209,22 @@ optional `IOutboxStoreAdmin` facet, which the framework discovers through the st
 `IServiceProvider.GetService`. Implement it only if you want those operations.
 
 ```csharp
-services.AddOutbox<MyOutboxStore>();
-services.AddOutbox<MyOutboxStore>(options => options.ConsumerBatchSize = 50);
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
 
-// Or, paired with an inbox, for the deduplicating configuration:
-services.AddExactlyOnceMessaging<MyOutboxStore, MyInboxStore>();
+public static class OutboxStoreRegistration
+{
+    public static void Register<TOutboxStore, TInboxStore>(IServiceCollection services)
+        where TOutboxStore : class, IOutboxStore
+        where TInboxStore : class, IInboxStore
+    {
+        services.AddOutbox<TOutboxStore>();
+        services.AddOutbox<TOutboxStore>(options => options.ConsumerBatchSize = 50);
+
+        // Or, paired with an inbox, for the deduplicating configuration:
+        services.AddExactlyOnceMessaging<TOutboxStore, TInboxStore>();
+    }
+}
 ```
 
 Prove it: derive `OutboxStoreConformanceTestKit`.
@@ -241,7 +259,17 @@ public sealed class MyCloudOutboxStore : ICloudNativeOutboxStore
 ```
 
 ```csharp
-services.AddTenantAwareStore<ICloudNativeOutboxStore, MyCloudOutboxStore>();
+using Excalibur.Data.CloudNative;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class CloudOutboxStoreRegistration
+{
+    public static void Register<TCloudOutboxStore>(IServiceCollection services)
+        where TCloudOutboxStore : class, ICloudNativeOutboxStore
+    {
+        services.AddTenantAwareStore<ICloudNativeOutboxStore, TCloudOutboxStore>();
+    }
+}
 ```
 
 Prove it: derive `CloudNativeOutboxStoreConformanceTestKit`.
@@ -278,7 +306,17 @@ Counting and retention cleanup live on the optional `IDeadLetterStoreAdmin` face
 store's `GetService`.
 
 ```csharp
-services.AddTenantAwareStore<IDeadLetterStore, MyDeadLetterStore>();
+using Excalibur.Dispatch.ErrorHandling;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class DeadLetterStoreRegistration
+{
+    public static void Register<TDeadLetterStore>(IServiceCollection services)
+        where TDeadLetterStore : class, IDeadLetterStore
+    {
+        services.AddTenantAwareStore<IDeadLetterStore, TDeadLetterStore>();
+    }
+}
 ```
 
 Prove it: derive `DeadLetterStoreConformanceTestKit` and override
@@ -312,7 +350,17 @@ public sealed class MySagaStore : ISagaStore
 ```
 
 ```csharp
-services.AddTenantAwareStore<ISagaStore, MySagaStore>();
+using Excalibur.Dispatch.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class SagaStoreRegistration
+{
+    public static void Register<TSagaStore>(IServiceCollection services)
+        where TSagaStore : class, ISagaStore
+    {
+        services.AddTenantAwareStore<ISagaStore, TSagaStore>();
+    }
+}
 ```
 
 Prove it: derive `SagaStoreConformanceTestKit`. It is the one kit with no factory — override
@@ -340,7 +388,17 @@ public sealed class MyScheduleStore : IScheduleStore
 ```
 
 ```csharp
-services.AddDurableScheduleStore<MyScheduleStore>();
+using Excalibur.Dispatch.Delivery;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class ScheduleStoreRegistration
+{
+    public static void Register<TScheduleStore>(IServiceCollection services)
+        where TScheduleStore : class, IScheduleStore
+    {
+        services.AddDurableScheduleStore<TScheduleStore>();
+    }
+}
 ```
 
 Prove it: derive `ScheduleStoreConformanceTestKit`.
@@ -376,7 +434,17 @@ public sealed class MyScheduleExecutionStore : IScheduleExecutionStore
 ```
 
 ```csharp
-services.AddDurableScheduleStore<MyScheduleExecutionStore>();
+using Excalibur.Dispatch.Delivery;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class ScheduleExecutionStoreRegistration
+{
+    public static void Register<TScheduleExecutionStore>(IServiceCollection services)
+        where TScheduleExecutionStore : class, IScheduleExecutionStore
+    {
+        services.AddDurableScheduleStore<TScheduleExecutionStore>();
+    }
+}
 ```
 
 Prove it: derive `ScheduleExecutionStoreConformanceTestKit` and override
@@ -404,7 +472,17 @@ public sealed class MyRenewableScheduleStore : IScheduleExecutionLeaseRenewal
 ```
 
 ```csharp
-services.AddDurableScheduleStore<MyRenewableScheduleStore>();
+using Excalibur.Dispatch.Delivery;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class RenewableScheduleStoreRegistration
+{
+    public static void Register<TRenewableScheduleStore>(IServiceCollection services)
+        where TRenewableScheduleStore : class, IScheduleStore, IScheduleExecutionLeaseRenewal
+    {
+        services.AddDurableScheduleStore<TRenewableScheduleStore>();
+    }
+}
 ```
 
 Prove it: derive `ScheduleExecutionLeaseRenewalConformanceTestKit` and override
@@ -451,6 +529,10 @@ public sealed class RedisCacheTagTracker : ICacheTagTracker
 The framework registers its own tracker with `TryAddSingleton`, so register yours first:
 
 ```csharp
+using Excalibur.Dispatch.Caching;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddSingleton<ICacheTagTracker, RedisCacheTagTracker>();
 services.AddDispatchCaching();
 ```
@@ -495,7 +577,17 @@ public sealed class MyLeaderElection : ILeaderElection
 `false` when it fires — a handler that reads the property during the event is the normal case.
 
 ```csharp
-services.AddLeaderElection<MyLeaderElection>();
+using Excalibur.Dispatch.LeaderElection;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class LeaderElectionRegistration
+{
+    public static void Register<TLeaderElection>(IServiceCollection services)
+        where TLeaderElection : class, ILeaderElection
+    {
+        services.AddSingleton<ILeaderElection, TLeaderElection>();
+    }
+}
 ```
 
 Prove it: derive `LeaderElectionConformanceTestKit` and override
@@ -525,7 +617,17 @@ public sealed class MyFencingTokenProvider : IFencingTokenProvider
 ```
 
 ```csharp
-services.AddFencingTokenSupport<MyFencingTokenProvider>();
+using Excalibur.Dispatch.LeaderElection.Fencing;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class FencingTokenProviderRegistration
+{
+    public static void Register<TFencingTokenProvider>(IServiceCollection services)
+        where TFencingTokenProvider : class, IFencingTokenProvider
+    {
+        services.AddFencingTokenSupport<TFencingTokenProvider>();
+    }
+}
 ```
 
 Prove it: derive `FencingTokenProviderConformanceTestKit`. Point it at your real coordination service —
@@ -560,7 +662,17 @@ public sealed class MySnapshotStore : ISnapshotStore
 ```
 
 ```csharp
-services.AddTenantAwareStore<ISnapshotStore, MySnapshotStore>();
+using Excalibur.EventSourcing;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class SnapshotStoreRegistration
+{
+    public static void Register<TSnapshotStore>(IServiceCollection services)
+        where TSnapshotStore : class, ISnapshotStore
+    {
+        services.AddTenantAwareStore<ISnapshotStore, TSnapshotStore>();
+    }
+}
 ```
 
 Prove it: derive `SnapshotStoreConformanceTestKit`.
@@ -608,7 +720,17 @@ public sealed class MySubscriptionCheckpointStore : ISubscriptionCheckpointStore
 The framework registers an in-memory default with `TryAddSingleton`, so register yours first:
 
 ```csharp
-services.AddSingleton<ISubscriptionCheckpointStore, MySubscriptionCheckpointStore>();
+using Excalibur.EventSourcing.Subscriptions;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class SubscriptionCheckpointStoreRegistration
+{
+    public static void Register<TSubscriptionCheckpointStore>(IServiceCollection services)
+        where TSubscriptionCheckpointStore : class, ISubscriptionCheckpointStore
+    {
+        services.AddSingleton<ISubscriptionCheckpointStore, TSubscriptionCheckpointStore>();
+    }
+}
 ```
 
 Prove it: derive `SubscriptionCheckpointStoreConformanceTestKit`.
@@ -684,8 +806,17 @@ public sealed class MyPersistenceProvider : IPersistenceProvider
 Providers are keyed by name, so a host can hold several:
 
 ```csharp
-services.AddKeyedSingleton<IPersistenceProvider>(
-    "my-provider", (sp, key) => new MyPersistenceProvider((string)key!));
+using Excalibur.Data.Persistence;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class PersistenceRegistration
+{
+    public static void Configure(IServiceCollection services, Func<string, IPersistenceProvider> create)
+    {
+        services.AddKeyedSingleton<IPersistenceProvider>(
+            "my-provider", (sp, key) => create((string)key!));
+    }
+}
 ```
 
 Prove it: derive `PersistenceProviderConformanceTestKit` and override both
@@ -726,13 +857,23 @@ Retention purging is the optional `IAuditPurgeCapability` facet (`PurgeExpiredAs
 assuming.
 
 ```csharp
-// Registers the store plus the surrounding audit machinery.
-services.AddAuditLogging<MyAuditStore>();
-services.AddAuditLogging<MyAuditStore>(
-    configureAlerts: alerts => alerts.MaxAlertsPerMinute = 20);
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
 
-// Or swap only the store into an audit stack that is already configured:
-services.UseAuditStore<MyAuditStore>();
+public static class AuditStoreRegistration
+{
+    public static void Register<TAuditStore>(IServiceCollection services)
+        where TAuditStore : class, IAuditStore
+    {
+        // Registers the store plus the surrounding audit machinery.
+        services.AddAuditLogging<TAuditStore>();
+        services.AddAuditLogging<TAuditStore>(
+            configureAlerts: alerts => alerts.MaxAlertsPerMinute = 20);
+
+        // Or swap only the store into an audit stack that is already configured:
+        services.UseAuditStore<TAuditStore>();
+    }
+}
 ```
 
 Prove it: derive `AuditStoreConformanceTestKit`. It asks for four members rather than one, and the extra
@@ -770,7 +911,17 @@ public sealed class MyDataInventoryStore : IDataInventoryStore
 ```
 
 ```csharp
-services.AddTenantAwareStore<IDataInventoryStore, MyDataInventoryStore>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class DataInventoryStoreRegistration
+{
+    public static void Register<TDataInventoryStore>(IServiceCollection services)
+        where TDataInventoryStore : class, IDataInventoryStore
+    {
+        services.AddTenantAwareStore<IDataInventoryStore, TDataInventoryStore>();
+    }
+}
 ```
 
 Prove it: derive `DataInventoryStoreConformanceTestKit` and override both
@@ -802,7 +953,17 @@ public sealed class MyLegalHoldStore : ILegalHoldStore
 ```
 
 ```csharp
-services.AddTenantAwareStore<ILegalHoldStore, MyLegalHoldStore>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class LegalHoldStoreRegistration
+{
+    public static void Register<TLegalHoldStore>(IServiceCollection services)
+        where TLegalHoldStore : class, ILegalHoldStore
+    {
+        services.AddTenantAwareStore<ILegalHoldStore, TLegalHoldStore>();
+    }
+}
 ```
 
 Prove it: derive `LegalHoldStoreConformanceTestKit`.
@@ -838,9 +999,19 @@ public sealed class MyRetentionLedger
 The framework registers a default with `TryAddSingleton`, so register yours first:
 
 ```csharp
-services.AddSingleton<IErasureRetentionDeclarationLedger, MyRetentionLedger>();
-services.AddSingleton<IErasureRetentionWithdrawalAuthority>(
-    sp => (MyRetentionLedger)sp.GetRequiredService<IErasureRetentionDeclarationLedger>());
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class RetentionLedgerRegistration
+{
+    public static void Register<TRetentionLedger>(IServiceCollection services)
+        where TRetentionLedger : class, IErasureRetentionDeclarationLedger, IErasureRetentionWithdrawalAuthority
+    {
+        services.AddSingleton<IErasureRetentionDeclarationLedger, TRetentionLedger>();
+        services.AddSingleton<IErasureRetentionWithdrawalAuthority>(
+            sp => (TRetentionLedger)sp.GetRequiredService<IErasureRetentionDeclarationLedger>());
+    }
+}
 ```
 
 Prove it: derive `ErasureRetentionDeclarationLedgerConformanceTestKit` and override both
@@ -875,7 +1046,17 @@ Every member is called on the hot path and must not throw — a metrics failure 
 encryption failure is a worse outcome than a missing data point.
 
 ```csharp
-services.AddSingleton<IComplianceMetrics, MyComplianceMetrics>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class ComplianceMetricsRegistration
+{
+    public static void Register<TComplianceMetrics>(IServiceCollection services)
+        where TComplianceMetrics : class, IComplianceMetrics
+    {
+        services.AddSingleton<IComplianceMetrics, TComplianceMetrics>();
+    }
+}
 ```
 
 Prove it: derive `ComplianceMetricsConformanceTestKit`.
@@ -909,7 +1090,17 @@ public sealed class MyControlValidationService : IControlValidationService
 The framework registers a default with `TryAddScoped`, so register yours first, with the same lifetime:
 
 ```csharp
-services.AddScoped<IControlValidationService, MyControlValidationService>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class ControlValidationServiceRegistration
+{
+    public static void Register<TControlValidationService>(IServiceCollection services)
+        where TControlValidationService : class, IControlValidationService
+    {
+        services.AddScoped<IControlValidationService, TControlValidationService>();
+    }
+}
 ```
 
 Prove it: derive `ControlValidationServiceConformanceTestKit`.
@@ -947,7 +1138,17 @@ public sealed class MySoc2ReportGenerator : ISoc2ReportGenerator
 ```
 
 ```csharp
-services.AddScoped<ISoc2ReportGenerator, MySoc2ReportGenerator>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class Soc2ReportGeneratorRegistration
+{
+    public static void Register<TSoc2ReportGenerator>(IServiceCollection services)
+        where TSoc2ReportGenerator : class, ISoc2ReportGenerator
+    {
+        services.AddScoped<ISoc2ReportGenerator, TSoc2ReportGenerator>();
+    }
+}
 ```
 
 Prove it: derive `Soc2ReportGeneratorConformanceTestKit`.
@@ -979,7 +1180,17 @@ public sealed class MySoc2ReportStore : ISoc2ReportStore
 ```
 
 ```csharp
-services.AddSoc2ReportStore<MySoc2ReportStore>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class Soc2ReportStoreRegistration
+{
+    public static void Register<TSoc2ReportStore>(IServiceCollection services)
+        where TSoc2ReportStore : class, ISoc2ReportStore
+    {
+        services.AddSoc2ReportStore<TSoc2ReportStore>();
+    }
+}
 ```
 
 Prove it: derive `Soc2ReportStoreConformanceTestKit`.
@@ -994,7 +1205,9 @@ using Excalibur.Compliance;
 
 public sealed class MyFipsDetector : IFipsDetector
 {
-    private readonly FipsDetectionResult _result = DetectOnce();
+    private readonly FipsDetectionResult _result;
+
+    public MyFipsDetector(bool validated) => _result = DetectOnce(validated);
 
     public bool IsFipsEnabled => _result.IsFipsEnabled;
 
@@ -1002,14 +1215,17 @@ public sealed class MyFipsDetector : IFipsDetector
     // contract can be wrong, and it is the thing the kit checks hardest.
     public FipsDetectionResult GetStatus() => _result;
 
-    private static FipsDetectionResult DetectOnce() =>
-        MyPlatformProbe.IsValidated
+    private static FipsDetectionResult DetectOnce(bool validated) =>
+        validated
             ? FipsDetectionResult.Enabled("my-platform", "validated module loaded")
             : FipsDetectionResult.Disabled("my-platform", "no validated module");
 }
 ```
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddFipsValidation<MyFipsDetector>();
 ```
 
@@ -1046,10 +1262,19 @@ Register it through the encryption builder, which also decides which provider is
 kept for decrypting older payloads:
 
 ```csharp
-services.AddEncryption(encryption => encryption
-    .UseProvider("my-hsm", new MyHsmEncryptionProvider(/* ... */))
-    .SetAsPrimary("my-hsm")
-    .AddLegacy("aes-local"));
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class EncryptionRegistration
+{
+    public static void Configure(IServiceCollection services, IEncryptionProvider provider)
+    {
+        services.AddEncryption(encryption => encryption
+            .UseProvider("my-hsm", provider)
+            .SetAsPrimary("my-hsm")
+            .AddLegacy("aes-local"));
+    }
+}
 ```
 
 Prove it: derive `EncryptionProviderConformanceTestKit` and override
@@ -1088,7 +1313,17 @@ public sealed class MyEncryptionProviderRegistry : IEncryptionProviderRegistry
 ```
 
 ```csharp
-services.AddSingleton<IEncryptionProviderRegistry, MyEncryptionProviderRegistry>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class EncryptionProviderRegistryRegistration
+{
+    public static void Register<TEncryptionProviderRegistry>(IServiceCollection services)
+        where TEncryptionProviderRegistry : class, IEncryptionProviderRegistry
+    {
+        services.AddSingleton<IEncryptionProviderRegistry, TEncryptionProviderRegistry>();
+    }
+}
 ```
 
 Prove it: derive `EncryptionProviderRegistryConformanceTestKit` and override both
@@ -1120,7 +1355,17 @@ public sealed class MyEncryptionTelemetry : IEncryptionTelemetry
 As with the compliance metrics, no member may throw: these run inside every encrypt and decrypt.
 
 ```csharp
-services.AddSingleton<IEncryptionTelemetry, MyEncryptionTelemetry>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class EncryptionTelemetryRegistration
+{
+    public static void Register<TEncryptionTelemetry>(IServiceCollection services)
+        where TEncryptionTelemetry : class, IEncryptionTelemetry
+    {
+        services.AddSingleton<IEncryptionTelemetry, TEncryptionTelemetry>();
+    }
+}
 ```
 
 Prove it: derive `EncryptionTelemetryConformanceTestKit`.
@@ -1159,7 +1404,17 @@ Honour `KeyCacheOptions` if you take it — `DefaultTtl`, `UseSlidingExpiration`
 ignores `MaxEntries` is an unbounded one.
 
 ```csharp
-services.AddSingleton<IKeyCache, MyKeyCache>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class KeyCacheRegistration
+{
+    public static void Register<TKeyCache>(IServiceCollection services)
+        where TKeyCache : class, IKeyCache
+    {
+        services.AddSingleton<IKeyCache, TKeyCache>();
+    }
+}
 ```
 
 Prove it: derive `KeyCacheConformanceTestKit`.
@@ -1202,7 +1457,17 @@ public sealed class MyKeyEscrowService : IKeyEscrowService
 ```
 
 ```csharp
-services.AddSingleton<IKeyEscrowService, MyKeyEscrowService>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class KeyEscrowServiceRegistration
+{
+    public static void Register<TKeyEscrowService>(IServiceCollection services)
+        where TKeyEscrowService : class, IKeyEscrowService
+    {
+        services.AddSingleton<IKeyEscrowService, TKeyEscrowService>();
+    }
+}
 ```
 
 Prove it: derive `KeyEscrowServiceConformanceTestKit`.
@@ -1234,8 +1499,18 @@ public sealed class MyKeyRotationScheduler : IKeyRotationScheduler
 ```
 
 ```csharp
-services.AddKeyRotation<MyKeyRotationScheduler>();
-services.AddKeyRotation<MyKeyRotationScheduler>(options => options.CheckInterval = TimeSpan.FromHours(6));
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class KeyRotationSchedulerRegistration
+{
+    public static void Register<TKeyRotationScheduler>(IServiceCollection services)
+        where TKeyRotationScheduler : class, IKeyRotationScheduler
+    {
+        services.AddKeyRotation<TKeyRotationScheduler>();
+        services.AddKeyRotation<TKeyRotationScheduler>(options => options.CheckInterval = TimeSpan.FromHours(6));
+    }
+}
 ```
 
 Prove it: derive `KeyRotationSchedulerConformanceTestKit` and override
@@ -1271,11 +1546,20 @@ public sealed class MyKeyRotationAlertHandler : IKeyRotationAlertHandler
         KeyRotationSuccessNotification notification, CancellationToken cancellationToken) =>
         _pager.NoteAsync($"Key {notification.KeyId} rotated", cancellationToken);
 }
+
+public interface IMyPagerClient
+{
+    Task RaiseAsync(AlertSeverity severity, string message, CancellationToken cancellationToken);
+    Task NoteAsync(string message, CancellationToken cancellationToken);
+}
 ```
 
 A throwing handler must not fail the rotation it is reporting on — catch inside the handler.
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddKeyRotationAlertHandler<MyKeyRotationAlertHandler>();
 ```
 
@@ -1318,7 +1602,17 @@ public sealed class MyMasterKeyBackupService : IMasterKeyBackupService
 ```
 
 ```csharp
-services.AddSingleton<IMasterKeyBackupService, MyMasterKeyBackupService>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class MasterKeyBackupServiceRegistration
+{
+    public static void Register<TMasterKeyBackupService>(IServiceCollection services)
+        where TMasterKeyBackupService : class, IMasterKeyBackupService
+    {
+        services.AddSingleton<IMasterKeyBackupService, TMasterKeyBackupService>();
+    }
+}
 ```
 
 Prove it: derive `MasterKeyBackupServiceConformanceTestKit` and override both
@@ -1364,7 +1658,17 @@ public sealed class MyEncryptionMigrationService : IEncryptionMigrationService
 The framework registers a default with `TryAddSingleton`, so register yours first:
 
 ```csharp
-services.AddSingleton<IEncryptionMigrationService, MyEncryptionMigrationService>();
+using Excalibur.Compliance;
+using Microsoft.Extensions.DependencyInjection;
+
+public static class EncryptionMigrationServiceRegistration
+{
+    public static void Register<TEncryptionMigrationService>(IServiceCollection services)
+        where TEncryptionMigrationService : class, IEncryptionMigrationService
+    {
+        services.AddSingleton<IEncryptionMigrationService, TEncryptionMigrationService>();
+    }
+}
 ```
 
 Prove it: derive `EncryptionMigrationServiceConformanceTestKit` and override

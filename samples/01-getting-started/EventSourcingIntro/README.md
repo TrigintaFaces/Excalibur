@@ -78,6 +78,9 @@ public sealed record OrderCreated(Guid OrderId, string ProductId, int Quantity) 
 ### Creating an Aggregate Root
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+
 [StreamName("OrderAggregate")]
 public class OrderAggregate : AggregateRoot<Guid>
 {
@@ -85,7 +88,7 @@ public class OrderAggregate : AggregateRoot<Guid>
 
     public static OrderAggregate Create(Guid id, string productId, int quantity)
     {
-        var order = new OrderAggregate(id);
+        var order = new OrderAggregate();
         order.RaiseEvent(new OrderCreated(id, productId, quantity));
         return order;
     }
@@ -102,10 +105,30 @@ public class OrderAggregate : AggregateRoot<Guid>
     private bool ApplyOrderCreated(OrderCreated e)
     {
         Id = e.OrderId;
+        Quantity = e.Quantity;
         Status = OrderStatus.Created;
         return true;
     }
+
+    public int Quantity { get; private set; }
+    private bool ApplyOrderItemAdded(OrderItemAdded e) { Quantity += e.Quantity; return true; }
+    private bool ApplyOrderConfirmed(OrderConfirmed e) { Status = OrderStatus.Confirmed; return true; }
+    private bool ApplyOrderShipped(OrderShipped e) { Status = OrderStatus.Shipped; return true; }
 }
+
+public enum OrderStatus { Created, Confirmed, Shipped }
+
+[MessageName("Contoso.Orders.OrderCreated")]
+public sealed record OrderCreated(Guid OrderId, string ProductId, int Quantity) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderItemAdded")]
+public sealed record OrderItemAdded(Guid OrderId, int Quantity) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderConfirmed")]
+public sealed record OrderConfirmed(Guid OrderId) : DomainEvent;
+
+[MessageName("Contoso.Orders.OrderShipped")]
+public sealed record OrderShipped(Guid OrderId) : DomainEvent;
 ```
 
 ### Command Handler with Repository

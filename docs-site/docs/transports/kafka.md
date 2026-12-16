@@ -27,6 +27,10 @@ dotnet add package Excalibur.Dispatch.Kafka
 ```
 
 ```csharp
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddDispatchKafka(kafka =>
 {
     kafka.BootstrapServers("localhost:9092")
@@ -34,6 +38,8 @@ services.AddDispatchKafka(kafka =>
          .ConfigureConsumer(c => c.GroupId("order-service"))
          .MapTopic<OrderCreatedEvent>("orders");
 });
+
+public sealed record OrderCreatedEvent(Guid Id) : IDispatchEvent;
 ```
 
 `AddDispatchKafka` calls `AddDispatch` internally and configures `UseKafka`, `UseResilience`, and `UseObservability`. Pass an optional second parameter (`Action<IDispatchBuilder>`) for additional pipeline configuration. See [Package Guide](../package-guide.md#experience-metapackages) for details.
@@ -54,6 +60,10 @@ address arrives as a connection string. A .NET Aspire app host that adds a Kafka
 references your project writes `ConnectionStrings__messaging` into it, and this reads it:
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddKafkaTransport("kafka", kafka => kafka
     .BootstrapServers("localhost:9092")
     .RequireTls(false)); // Local Aspire broker only; configure TLS for production.
@@ -175,6 +185,10 @@ receiving: those calls bypass the framework's progress and ownership guarantees.
 
 ### Standalone Registration
 ```csharp
+using Excalibur.Dispatch;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 
 services.AddDispatch(dispatch =>
@@ -189,6 +203,8 @@ services.AddKafkaTransport(kafka =>
          .ConfigureConsumer(consumer => consumer.GroupId("order-service"))
          .MapTopic<OrderCreatedEvent>("dispatch.events");
 });
+
+public sealed record OrderCreatedEvent(Guid Id) : IDispatchEvent;
 ```
 
 Kafka registers a keyed `IMessageBus` named `kafka`:
@@ -204,6 +220,13 @@ reader and writer and uses that name's `KafkaOptions`, `KafkaCloudEventOptions`,
 explicitly; `MapTopic<T>` routes messages but does not select the manager's administrative topic.
 
 ```csharp
+using Confluent.Kafka;
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Transport;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddKafkaTransport("orders", kafka => kafka
     .BootstrapServers("broker:9093")
     .UseSecurityProtocol(SecurityProtocol.Ssl)
@@ -215,7 +238,10 @@ services.AddKafkaDeadLetterQueue("orders", options =>
 services.AddTransportInboundPump("orders");
 
 // Resolve from the application's built service provider.
+using var serviceProvider = services.BuildServiceProvider();
 var manager = serviceProvider.GetRequiredKeyedService<IDeadLetterQueueManager>("orders");
+
+public sealed record OrderCreatedEvent(Guid Id) : IDispatchEvent;
 ```
 
 The default suffix makes this manager inspect `orders.dead-letter`. If independent administrators
@@ -400,6 +426,10 @@ This example uses the default name `"kafka"`; substitute your registration name 
 Register this callback after `AddKafkaTransport` when it should override fluent settings:
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.Configure<KafkaOptions>("kafka", options =>
 {
     options.BootstrapServers = "broker1:9092,broker2:9092";
@@ -447,6 +477,10 @@ or binary mode.
 Configure CloudEvents via `ConfigureCloudEvents()` on the transport builder for delivery guarantees, partitioning, and topic creation:
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 services.AddKafkaTransport(kafka =>
 {
@@ -479,17 +513,27 @@ NativeAOT limitation still applies.
 :::
 
 ```csharp
-// Choose how CloudEvent payloads are serialized. This is required once, and the transport
-// registration below reports it at startup if you leave it out.
-//   - with a source-generated context: uses generated payload metadata
-//   - AddCloudEvents() with no argument: the reflective path, annotated so your build warns you
-services.AddDispatch(dispatch => dispatch.AddCloudEvents(MyPayloadContext.Default));
-services.AddCloudEventsForKafka();
-services.Configure<KafkaCloudEventOptions>("kafka", options =>
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Serialization;
+
+public static class KafkaCloudEvents
 {
-    options.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
-    options.Producer.AcknowledgmentLevel = KafkaAckLevel.All;
-});
+    public static void Configure(IServiceCollection services, JsonSerializerContext payloadContext)
+    {
+        // Choose how CloudEvent payloads are serialized. This is required once, and the transport
+        // registration below reports it at startup if you leave it out.
+        //   - with a source-generated context: uses generated payload metadata
+        //   - AddCloudEvents() with no argument: the reflective path, annotated so your build warns you
+        services.AddDispatch(dispatch => dispatch.AddCloudEvents(payloadContext));
+        services.AddCloudEventsForKafka();
+        services.Configure<KafkaCloudEventOptions>("kafka", options =>
+        {
+            options.PartitioningStrategy = KafkaPartitioningStrategy.CorrelationId;
+            options.Producer.AcknowledgmentLevel = KafkaAckLevel.All;
+        });
+    }
+}
 ```
 
 The callback overload of `AddCloudEventsForKafka(...)` configures unnamed options. Use the exact
@@ -499,6 +543,10 @@ transport name for settings consumed by a named bus or DLQ manager.
 Enable transactional publishing for exactly-once semantics:
 
 ```csharp
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 services.AddKafkaTransport(kafka =>
 {
@@ -547,6 +595,11 @@ services.AddOpenTelemetry()
 Add schema validation, evolution, and Confluent wire format interoperability with `UseConfluentSchemaRegistry()`:
 
 ```csharp
+using Excalibur.Dispatch;
+using Excalibur.Dispatch.Transport.Kafka;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
 services.AddPluggableSerialization(); // Transports don't seat a default serializer
 services.AddKafkaTransport("events", kafka =>
 {
@@ -560,6 +613,8 @@ services.AddKafkaTransport("events", kafka =>
          })
          .MapTopic<OrderCreated>("orders-topic");
 });
+
+public sealed record OrderCreated(Guid Id) : IDispatchEvent;
 ```
 
 Users who don't call `UseConfluentSchemaRegistry()` are unaffected -- standard JSON serialization is used.

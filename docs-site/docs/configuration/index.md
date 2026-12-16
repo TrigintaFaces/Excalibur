@@ -23,8 +23,12 @@ Excalibur uses Microsoft-style dependency injection with fluent builder patterns
 The `AddExcalibur()` extension method is the primary entry point for configuring all Excalibur subsystems:
 
 ```csharp
+using Excalibur.EventSourcing.SqlServer;
 using Microsoft.Extensions.DependencyInjection;
 
+var services = new ServiceCollection();
+var connectionString = Environment.GetEnvironmentVariable("DATABASE_CONNECTION")
+    ?? throw new InvalidOperationException("Set DATABASE_CONNECTION.");
 services.AddExcalibur(excalibur =>
 {
     excalibur
@@ -40,6 +44,8 @@ services.AddExcalibur(excalibur =>
             .UseSqlServer(sql => sql.ConnectionString(connectionString))
             .WithOptions(o => o.LeaseDuration = TimeSpan.FromSeconds(30)));
 });
+
+public sealed record Order(Guid Id);
 ```
 
 `AddExcalibur()` is provided by `Excalibur.Hosting`, while each `.AddXxx(...)` subsystem method is provided by its feature package.

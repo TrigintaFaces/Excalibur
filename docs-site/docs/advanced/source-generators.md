@@ -375,6 +375,8 @@ internal static class GeneratedResultFactoryRegistrations
         ResultFactoryRegistry.RegisterFactory<OrderDto>();
     }
 }
+
+public sealed record OrderDto(Guid Id);
 ```
 
 This result-only registry supplies declared-response factories for custom and remote execution paths. Local handler execution uses the result contract in the invocation record captured before handler effects. Neither path discovers a factory from the returned object's runtime type.
@@ -392,7 +394,7 @@ Generates DI registration code for types marked with `[AutoRegister]` attribute.
 ```csharp
 using Excalibur.Dispatch;
 
-// 1. Mark services for auto-registration
+// Mark services for auto-registration
 [AutoRegister]
 public sealed class OrderHandler : IActionHandler<CreateOrderCommand>
 {
@@ -401,9 +403,10 @@ public sealed class OrderHandler : IActionHandler<CreateOrderCommand>
         => ValueTask.CompletedTask;
 }
 
-// 2. Call the generated extension
-builder.Services.AddGeneratedServices();
+public sealed record CreateOrderCommand(Guid Id) : IDispatchAction;
 ```
+
+Call `builder.Services.AddGeneratedServices()` in the application startup code to use the generated registration.
 
 **The `[AutoRegister]` Attribute:**
 

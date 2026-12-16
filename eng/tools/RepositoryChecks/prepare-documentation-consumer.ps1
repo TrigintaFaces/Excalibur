@@ -28,10 +28,14 @@ if ($ProfileProject) {
     )
     if ($allowed -notcontains $ProfileProject) { throw 'Unknown documentation application profile.' }
     $project = [IO.Path]::GetFullPath((Join-Path $repo $ProfileProject))
+    # TestsOnly does not build every application profile. Generate the profile's
+    # imports from its evaluated Using items even on a clean runner.
+    $null = Invoke-Recorded 'profile-imports' (@('msbuild', $project, '-nologo',
+        '-target:PrepareForBuild,GenerateGlobalUsings', '-warnaserror') + $globals)
     $properties = (Invoke-Recorded 'profile-context' (@('msbuild', $project, '-nologo',
         '-getProperty:AssemblyName,GeneratedGlobalUsingsFile') + $globals) | ConvertFrom-Json).Properties
     $globalUsings = [IO.Path]::GetFullPath($properties.GeneratedGlobalUsingsFile, [IO.Path]::GetDirectoryName($project))
-    if (!(Test-Path -LiteralPath $globalUsings -PathType Leaf)) { throw 'Build the selected application profile before validating its documentation.' }
+    if (!(Test-Path -LiteralPath $globalUsings -PathType Leaf)) { throw "Profile $ProfileProject did not generate $globalUsings." }
     $applicationProfile = @{ project=$project; assemblyName=$properties.AssemblyName; globalUsingsFile=$globalUsings }
     if ($ProfileProject -eq 'samples/10-aot/Excalibur.Dispatch.Aot.Sample/Excalibur.Dispatch.Aot.Sample.csproj') {
         # This page needs existing runtime APIs plus actual generators/options/imports, not sample runtime dependencies.

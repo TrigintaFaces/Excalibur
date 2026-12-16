@@ -471,10 +471,19 @@ Registering the resolver in the container is not enough on its own — the provi
 options, so the two have to be connected. `UseRegisteredEventTypeInfoResolver` is that connection:
 
 ```csharp
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json.Serialization.Metadata;
+
+var services = new ServiceCollection();
 services.AddOptions<MyProviderOptions>()
     .UseRegisteredEventTypeInfoResolver(
         static o => o.EventTypeInfoResolver,              // read: has one already been set?
         static (o, r) => o.EventTypeInfoResolver = r);    // write: adopt the registered one
+
+public sealed class MyProviderOptions
+{
+    public IJsonTypeInfoResolver? EventTypeInfoResolver { get; set; }
+}
 ```
 
 The two delegates are the whole contract. The getter lets the method see whether you already configured a

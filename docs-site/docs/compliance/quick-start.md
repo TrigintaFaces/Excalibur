@@ -484,10 +484,16 @@ own table.
 :::
 
 ```csharp
+using Excalibur.Compliance;
+using Excalibur.Dispatch;
+using Excalibur.Domain.Model;
+using Excalibur.EventSourcing;
+
 // The type under test is an EVENT, and the host registered crypto-shredding for event sourcing.
 // The subject id names the key the annotated properties are encrypted under.
 // Derive from DomainEvent rather than implementing IDomainEvent directly: the base supplies EventId,
 // OccurredAt and Metadata, which the interface requires and which an event must not invent itself.
+[MessageName("Contoso.Clinical.PatientAdmitted")]
 public sealed record PatientAdmitted : DomainEvent
 {
     [DataSubjectId]
@@ -497,13 +503,33 @@ public sealed record PatientAdmitted : DomainEvent
     public string FirstName { get; init; } = string.Empty;
 }
 
-await _eventStore.AppendAsync(
-    streamId, [new PatientAdmitted { PatientId = id, FirstName = "John" }], expectedVersion, ct);
+[StreamName("Patient")]
+public sealed class Patient : AggregateRoot<Guid>
+{
+    public Patient(Guid id) : base(id) { }
+    public string FirstName { get; private set; } = string.Empty;
 
-// Inspect the RAW stored event payload, not the model you read back -- reading it back decrypts it,
-// so a round-trip assertion passes whether or not anything was encrypted.
-// Result: FirstName appears as Base64 ciphertext, and destroying the subject's key makes it
-// permanently unreadable.
+    public void Admit(string name) =>
+        RaiseEvent(new PatientAdmitted { PatientId = Id, FirstName = name });
+
+    protected override bool ApplyEventInternal(IDomainEvent change)
+    {
+        if (change is not PatientAdmitted admitted) return false;
+        FirstName = admitted.FirstName;
+        return true;
+    }
+}
+
+public static class AdmissionWriter
+{
+    public static async Task RecordAsync(IEventSourcedRepository<Patient, Guid> patients,
+        Guid id, CancellationToken ct)
+    {
+        var patient = new Patient(id);
+        patient.Admit("John");
+        await patients.SaveAsync(patient, ct);
+    }
+}
 ```
 
 To check your own tables instead, there is nothing to check: the framework never saw that write. Either
@@ -644,6 +670,8 @@ active, and reports nothing.
 separately choose the component that protects the data:
 
 ```csharp
+using Excalibur.Compliance;
+
 // Classification only. Erasure, masking and retention read this. NOTHING here encrypts.
 public class Patient
 {

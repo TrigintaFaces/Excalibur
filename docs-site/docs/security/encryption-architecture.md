@@ -492,7 +492,12 @@ To store a type's personal data in the clear deliberately, declare it rather tha
 refusal:
 
 ```csharp
-builder.Services.StorePersonalDataUnencrypted<AuditTrailEntry>();
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+services.StorePersonalDataUnencrypted<AuditTrailEntry>();
+
+public sealed record AuditTrailEntry(Guid Id);
 ```
 
 :::warning A checklist row is only as true as this page
@@ -516,10 +521,10 @@ public class PaymentInfo
     // An annotation on any other property type is REJECTED at construction rather
     // than skipped, so it cannot silently leave the value in plaintext.
     [EncryptedField(Purpose = "payment-data")]
-    public byte[] CardNumber { get; set; }
+    public required byte[] CardNumber { get; set; }
 
     [EncryptedField(Purpose = "payment-data")]
-    public string CVV { get; set; }
+    public required string CVV { get; set; }
 }
 ```
 
