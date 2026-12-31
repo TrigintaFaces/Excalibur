@@ -43,7 +43,7 @@
     "katex": "^0.18.2",
     "launch-editor": "^2.14.2",
     "joi": "^17.13.9",
-    "minimatch": "^11.0.10",
+    "minimatch": "^11.0.31",
     "postcss-selector-parser": "^7.1.6",
     "qs": "^6.17.1",
     "serialize-javascript": "^7.1.3",
